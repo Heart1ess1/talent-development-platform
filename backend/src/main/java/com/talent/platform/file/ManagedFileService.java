@@ -29,7 +29,9 @@ import java.util.UUID;
 @Service
 public class ManagedFileService {
   private static final Set<String> SCOPE_TYPES = Set.of(
-      "ALL", "ROLE", "BATCH", "BUSINESS_UNIT", "CLASS", "CLASS_POSITION", "STATION", "EMPLOYEE");
+      "ALL", "ROLE", "BATCH", "BUSINESS_UNIT", "STATION", "EMPLOYEE");
+  /** 当前支持的可见范围类型；历史 CLASS、CLASS_POSITION 数据保留但不参与解析。 */
+  private static final String SUPPORTED_SCOPE_TYPES = "'ALL','ROLE','BATCH','BUSINESS_UNIT','STATION','EMPLOYEE'";
   private static final Set<String> FILE_STATUSES = Set.of("DRAFT", "ACTIVE", "ARCHIVED");
 
   private final JdbcTemplate db;
@@ -349,7 +351,8 @@ public class ManagedFileService {
   }
 
   private void saveScopes(Long fileId, Set<String> scopes) {
-    db.update("delete from managed_file_scope where file_id=?", fileId);
+    // 只重建当前支持的范围；历史 CLASS、CLASS_POSITION 行保持原样，避免破坏旧文件数据。
+    db.update("delete from managed_file_scope where file_id=? and scope_type in (" + SUPPORTED_SCOPE_TYPES + ")", fileId);
     for (String item : scopes) {
       String[] parts = item.split("\\|", 2);
       db.update("insert into managed_file_scope(file_id,scope_type,scope_value) values(?,?,?)",
@@ -369,8 +372,6 @@ public class ManagedFileService {
       appendScope(sql, args, "EMPLOYEE", employee.get("id"));
       appendScope(sql, args, "BATCH", employee.get("batch_id"));
       appendScope(sql, args, "BUSINESS_UNIT", employee.get("business_unit_id"));
-      appendScope(sql, args, "CLASS", employee.get("class_id"));
-      appendScope(sql, args, "CLASS_POSITION", employee.get("class_position_id"));
       appendScope(sql, args, "STATION", employee.get("station_id"));
     }
     sql.append(")");
@@ -386,7 +387,7 @@ public class ManagedFileService {
 
   private Map<String, Object> employeeOf(Long userId) {
     var rows = db.queryForList("""
-        select id,batch_id,business_unit_id,class_id,class_position_id,station_id
+        select id,batch_id,business_unit_id,station_id
         from employee where user_id=?
         """, userId);
     return rows.isEmpty() ? null : rows.get(0);

@@ -12,14 +12,14 @@ const rows=ref<any[]>([]),summary=ref<any>({}),loading=ref(false)
 const keyword=ref(''),category=ref(''),status=ref(''),page=ref(1),size=ref(20),total=ref(0)
 const roleOptions=Object.entries(ROLE_LABELS).map(([value,label])=>({value,label}))
 const batches=ref<Option[]>([]),businessUnits=ref<Option[]>([]),stations=ref<Option[]>([])
-const classes=ref<Option[]>([]),classPositions=ref<Option[]>([]),employeeOptions=ref<Option[]>([])
+const employeeOptions=ref<Option[]>([])
 
 const dialogOpen=ref(false),dialogMode=ref<'create'|'edit'>('create'),editingId=ref<number|null>(null),saving=ref(false)
 const selectedFile=ref<File|null>(null)
 const form=reactive({
   category:'',description:'',requiresApproval:true,allVisible:false,
   roles:[] as string[],batchIds:[] as number[],businessUnitIds:[] as number[],stationIds:[] as number[],
-  classIds:[] as number[],classPositionIds:[] as number[],employeeIds:[] as number[]
+  employeeIds:[] as number[]
 })
 
 async function loadList(){
@@ -32,17 +32,14 @@ async function loadList(){
 }
 async function loadSummary(){summary.value=(await api.get<any,Envelope<any>>('/managed-files/summary')).data}
 async function loadOptions(){
-  const [batch,businessUnit,station,dictionaries]=await Promise.all([
+  const [batch,businessUnit,station]=await Promise.all([
     api.get<any,Envelope<Option[]>>('/batches'),
     api.get<any,Envelope<Option[]>>('/business-units'),
-    api.get<any,Envelope<Option[]>>('/stations'),
-    api.get<any,Envelope<any[]>>('/dictionaries')
+    api.get<any,Envelope<Option[]>>('/stations')
   ])
   batches.value=batch.data
   businessUnits.value=businessUnit.data
   stations.value=station.data
-  classes.value=(dictionaries.data.find(type=>type.code==='CLASS')?.items||[]).map((item:any)=>({id:item.id,label:item.label}))
-  classPositions.value=(dictionaries.data.find(type=>type.code==='CLASS_POSITION')?.items||[]).map((item:any)=>({id:item.id,label:item.label}))
 }
 async function searchEmployees(keyword:string){
   const result=(await api.get<any,Envelope<{records:any[]}>>('/employees',{params:{keyword:keyword||undefined,page:1,size:20}})).data
@@ -51,7 +48,7 @@ async function searchEmployees(keyword:string){
 function changeFilter(){page.value=1;void loadList()}
 
 function resetForm(){
-  Object.assign(form,{category:'',description:'',requiresApproval:true,allVisible:false,roles:[],batchIds:[],businessUnitIds:[],stationIds:[],classIds:[],classPositionIds:[],employeeIds:[]})
+  Object.assign(form,{category:'',description:'',requiresApproval:true,allVisible:false,roles:[],batchIds:[],businessUnitIds:[],stationIds:[],employeeIds:[]})
   selectedFile.value=null
 }
 function openCreate(){
@@ -69,8 +66,6 @@ async function openEdit(row:any){
     else if(scope.scope_type==='BATCH')form.batchIds.push(Number(scope.scope_value))
     else if(scope.scope_type==='BUSINESS_UNIT')form.businessUnitIds.push(Number(scope.scope_value))
     else if(scope.scope_type==='STATION')form.stationIds.push(Number(scope.scope_value))
-    else if(scope.scope_type==='CLASS')form.classIds.push(Number(scope.scope_value))
-    else if(scope.scope_type==='CLASS_POSITION')form.classPositionIds.push(Number(scope.scope_value))
     else if(scope.scope_type==='EMPLOYEE')form.employeeIds.push(Number(scope.scope_value))
   }
   for(const id of form.employeeIds){
@@ -86,8 +81,6 @@ function buildScopes(){
   form.batchIds.forEach(value=>scopes.push({type:'BATCH',value:String(value)}))
   form.businessUnitIds.forEach(value=>scopes.push({type:'BUSINESS_UNIT',value:String(value)}))
   form.stationIds.forEach(value=>scopes.push({type:'STATION',value:String(value)}))
-  form.classIds.forEach(value=>scopes.push({type:'CLASS',value:String(value)}))
-  form.classPositionIds.forEach(value=>scopes.push({type:'CLASS_POSITION',value:String(value)}))
   form.employeeIds.forEach(value=>scopes.push({type:'EMPLOYEE',value:String(value)}))
   return scopes
 }
@@ -215,8 +208,6 @@ onMounted(async()=>{await loadOptions();await Promise.all([loadList(),loadSummar
               <div class="scope-row"><label>批次</label><el-select v-model="form.batchIds" multiple collapse-tags placeholder="选择批次"><el-option v-for="item in batches" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
               <div class="scope-row"><label>板块</label><el-select v-model="form.businessUnitIds" multiple collapse-tags placeholder="选择板块"><el-option v-for="item in businessUnits" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
               <div class="scope-row"><label>服务站</label><el-select v-model="form.stationIds" multiple collapse-tags placeholder="选择服务站"><el-option v-for="item in stations" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
-              <div class="scope-row"><label>班级</label><el-select v-model="form.classIds" multiple collapse-tags placeholder="选择班级"><el-option v-for="item in classes" :key="item.id" :value="item.id" :label="item.label"/></el-select></div>
-              <div class="scope-row"><label>班级职务</label><el-select v-model="form.classPositionIds" multiple collapse-tags placeholder="选择班级职务"><el-option v-for="item in classPositions" :key="item.id" :value="item.id" :label="item.label"/></el-select></div>
               <div class="scope-row"><label>指定人员</label><el-select v-model="form.employeeIds" multiple filterable remote collapse-tags reserve-keyword placeholder="输入姓名或工号搜索" :remote-method="searchEmployees"><el-option v-for="item in employeeOptions" :key="item.id" :value="item.id" :label="`${item.name}（${item.employee_no}）`"/></el-select></div>
             </div>
           </div>
