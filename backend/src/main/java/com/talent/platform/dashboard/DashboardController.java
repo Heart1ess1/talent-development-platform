@@ -337,6 +337,10 @@ public class DashboardController {
       queue.add(queueItem("LEAVE_REVIEW","请假审批","处理指定给你的申请",leavePending,"/leave-requests","WARNING"));
       queue.add(queueItem("LEAVE_OVERDUE","逾期未销假","已超过预计返回时间，尚未销假",leaveOverdue,"/leave-requests","DANGER"));
     }
+    if (user.can(Permissions.FILE_APPROVE)) {
+      queue.add(queueItem("FILE_APPROVAL","文件下载审批","审批文件下载申请并发放一次性链接",fileApprovalPending(),
+          "/files/approvals","WARNING"));
+    }
     if (user.can(Permissions.TASK_SCORE)) queue.add(queueItem("TASK_REVIEW", "评分任务成果",
         "仅处理分配给你的成果评分", pendingTaskScores(user.id()),
         "/task-scoring?status=MY_PENDING", "WARNING"));
@@ -474,6 +478,10 @@ public class DashboardController {
   }
   private long leaveOverdue(Long userId) {
     Long count=db.queryForObject("select count(*) from leave_reminder where recipient_user_id=? and status='OPEN'",Long.class,userId);
+    return count==null?0:count;
+  }
+  private long fileApprovalPending() {
+    Long count=db.queryForObject("select count(*) from file_download_request where status='PENDING'",Long.class);
     return count==null?0:count;
   }
 

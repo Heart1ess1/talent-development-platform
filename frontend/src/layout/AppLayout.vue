@@ -53,6 +53,13 @@ const courseChildren=computed<MenuItem[]>(()=>{
   children.push({to:'/courses/attendance',label:auth.can('attendance:manage')?'签到管理':'签到记录'})
   return children
 })
+const fileChildren=computed<MenuItem[]>(()=>{
+  const children:MenuItem[]=[{to:'/files',label:'文件中心'}]
+  if(auth.can('file:manage'))children.push({to:'/files/manage',label:'文件管理'})
+  if(auth.can('file:approve'))children.push({to:'/files/approvals',label:'下载审批'})
+  children.push({to:'/files/my-requests',label:'我的下载申请'})
+  return children
+})
 const personnelChildren=computed<MenuItem[]>(()=>{
   const children:MenuItem[]=[
     {to:'/employee-directory',label:'人员台账'},
@@ -81,7 +88,8 @@ const menus=computed<MenuItem[]>(()=>{
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(auth.user?.role||''))return [
     {to:'/dashboard',label:'进度概览'},
     {label:'人员管理',children:personnelChildren.value},
-    {to:'/leave-requests',label:'请假审批'}
+    {to:'/leave-requests',label:'请假审批'},
+    {label:'文件中心',children:fileChildren.value}
   ]
   return [
   {to:'/dashboard',label:'进度概览'},
@@ -91,6 +99,7 @@ const menus=computed<MenuItem[]>(()=>{
   ),
   ...(isEmployee.value||auth.can('leave:view')?[{to:'/leave-requests',label:isEmployee.value?'我的请假':'请假审批'}]:[]),
   {label:isEmployee.value?'课程学习':'课程管理',children:courseChildren.value},
+  {label:'文件中心',children:fileChildren.value},
   ...(isEmployee.value
     ?[{to:'/tasks',label:'我的任务'}]
     :[{label:'闯关任务',children:[

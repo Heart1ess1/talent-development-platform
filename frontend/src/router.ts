@@ -46,6 +46,11 @@ const routes=[
     {path:'exams/plans',component:()=>import('@/views/exams/ExamPlansView.vue'),meta:{permission:'exam:manage',title:'考试计划'}},
     {path:'exams/daily-plans',component:()=>import('@/views/exams/DailyPracticePlansView.vue'),meta:{permission:'exam:manage',title:'每日练习计划'}},
     {path:'exams/results',component:()=>import('@/views/exams/ExamResultsView.vue'),meta:{title:'成绩管理'}},
+    {path:'files',component:()=>import('@/views/files/FileCenterView.vue'),meta:{permission:'file:view',title:'文件中心'}},
+    {path:'files/manage',component:()=>import('@/views/files/FileManagementView.vue'),meta:{permission:'file:manage',title:'文件管理'}},
+    {path:'files/approvals',component:()=>import('@/views/files/FileDownloadApprovalsView.vue'),meta:{permission:'file:approve',title:'下载审批'}},
+    {path:'files/my-requests',component:()=>import('@/views/files/MyDownloadRequestsView.vue'),meta:{permission:'file:view',title:'我的下载申请'}},
+    {path:'files/download/:token',component:()=>import('@/views/files/DownloadLinkView.vue'),meta:{title:'文件下载'}},
     {path:'station-change-review',component:()=>import('@/views/StationChangeReviewView.vue'),meta:{permission:'master:manage',title:'调站审批'}},
     {path:'dictionaries',component:()=>import('@/views/DictionaryManagementView.vue'),meta:{permission:'master:manage',title:'字典值管理'}},
     {path:'users',component:()=>import('@/views/UsersView.vue'),meta:{permission:'user:employee:manage',title:'账号管理'}},
@@ -60,12 +65,13 @@ const router=createRouter({history:createWebHistory(),routes});
  * 路由守卫与“切换身份后重新校验当前页面”共用这一份规则，避免两处判断漂移。
  * meta.allowedRoles 用于没有对应权限、但属于自助场景的角色（如 EMPLOYEE 访问请假页）。
  */
-export function resolveAccessRedirect(to:{path:string;meta:RouteMeta},a=useAuthStore()):RouteLocationRaw|null{
-  if(to.path!='/login'&&!a.user)return '/login';
+export function resolveAccessRedirect(to:{path:string;fullPath?:string;meta:RouteMeta},a=useAuthStore()):RouteLocationRaw|null{
+  if(to.path!='/login'&&!a.user)return {path:'/login',query:{redirect:to.fullPath||to.path}};
   if(to.path==='/login'&&a.user)return '/dashboard';
   if(a.user?.mustChangePassword&&to.path!='/profile')return '/profile';
   const role=a.user?.role;
-  if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
+  const filesAllowed=to.path==='/files'||to.path.startsWith('/files/');
+  if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!filesAllowed&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
   if(role==='EMPLOYEE'&&to.path==='/employee-directory')return '/profile';
   if(role==='EMPLOYEE'&&to.path.startsWith('/evaluation/')&&to.path!=='/evaluation/results')return '/evaluation/results';
   if(role==='EMPLOYEE'&&['/courses/manage','/courses/sessions','/courses/materials'].includes(to.path))return '/courses/learning';
