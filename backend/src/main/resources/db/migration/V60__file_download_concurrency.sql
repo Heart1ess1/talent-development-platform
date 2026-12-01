@@ -5,7 +5,7 @@ ALTER TABLE file_download_request
   ADD COLUMN active_key VARCHAR(128) NULL COMMENT '活跃申请唯一键：file_id:requester_user_id，处理完成后置空',
   ADD UNIQUE KEY uk_file_download_request_active(active_key);
 
--- 历史数据回填：每个文件+申请人按 MAX(id) 保留一条活跃申请参与去重，其余保持 NULL。
+-- 历史数据回填：每个文件+申请人只保留最新一条活跃申请参与去重，其余保持 NULL。
 CREATE TEMPORARY TABLE tmp_file_request_active (
   id BIGINT PRIMARY KEY,
   active_key VARCHAR(128) NOT NULL
@@ -30,7 +30,7 @@ SET f.active_key = t.active_key;
 
 DROP TEMPORARY TABLE tmp_file_request_active;
 
--- 历史令牌去重：每个申请按 MAX(id) 保留一条未使用令牌，其余标记为已撤销。
+-- 历史令牌去重：每个申请只保留最新的一个未使用令牌，其余标记为已撤销。
 CREATE TEMPORARY TABLE tmp_file_token_keep (
   request_id BIGINT PRIMARY KEY,
   keep_id CHAR(36) NOT NULL
