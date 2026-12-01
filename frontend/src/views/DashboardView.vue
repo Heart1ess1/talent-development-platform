@@ -3,7 +3,7 @@ import {computed,onMounted,ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {
   Calendar,ChatDotRound,CircleCheck,Clock,Collection,DataAnalysis,DocumentChecked,
-  EditPen,Histogram,List,Medal,Refresh,Right,School,TrendCharts,UserFilled,Warning
+  EditPen,FolderOpened,Histogram,List,Medal,Refresh,Right,School,TrendCharts,UserFilled,Warning
 } from '@element-plus/icons-vue'
 import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
@@ -45,7 +45,7 @@ function dateTime(value:any){if(!value)return '时间待定';return new Intl.Dat
 function shortDate(value:any){if(!value)return '—';return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value))}
 function statusLabel(value:string){return ({PENDING:'待返回／销假',OVERDUE:'已逾期',RETURNED:'需修改',NOT_SUBMITTED:'待提交',PENDING_REVIEW:'待审核',IN_PROGRESS:'进行中',UPCOMING:'即将开始',READY:'可参加'} as AnyRecord)[value]||value}
 function statusType(value:string){return ['OVERDUE','RETURNED'].includes(value)?'danger':['PENDING_REVIEW','UPCOMING'].includes(value)?'warning':'primary'}
-function queueIcon(code:string){return code==='TASK_REVIEW'?List:code.startsWith('EXAM')?DocumentChecked:code==='ATTENDANCE'?School:EditPen}
+function queueIcon(code:string){return code==='TASK_REVIEW'?List:code==='FILE_APPROVAL'?FolderOpened:code.startsWith('EXAM')?DocumentChecked:code==='ATTENDANCE'?School:EditPen}
 function scheduleIcon(type:string){return type==='COURSE'?School:DocumentChecked}
 function riskType(level:string){return level==='HIGH'?'danger':level==='MEDIUM'?'warning':'info'}
 function riskLabel(level:string){return level==='HIGH'?'重点关注':level==='MEDIUM'?'持续跟进':'常规提醒'}

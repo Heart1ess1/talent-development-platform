@@ -2,7 +2,11 @@
 import {onMounted,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
+import {useAuthStore} from '@/stores/auth'
+import {clearRoleTodos} from '@/utils/roleTodo'
 import {formatCourseDate,formatFileSize} from '@/utils/course'
+
+const auth=useAuthStore()
 
 const rows=ref<any[]>([]),loading=ref(false),status=ref('PENDING'),page=ref(1),size=ref(20),total=ref(0)
 const statusOptions=[{value:'PENDING',label:'待审批'},{value:'APPROVED',label:'已通过'},{value:'REJECTED',label:'已驳回'},{value:'',label:'全部'}]
@@ -22,6 +26,7 @@ async function approve(row:any){
   if(!result)return
   await api.post(`/managed-files/download-requests/${row.id}/approve`,{comment:result.value||''})
   ElMessage.success('已通过')
+  clearRoleTodos(auth.user?.id)
   await load()
 }
 async function reject(row:any){
@@ -29,6 +34,7 @@ async function reject(row:any){
   if(!result)return
   await api.post(`/managed-files/download-requests/${row.id}/reject`,{comment:result.value})
   ElMessage.success('已驳回')
+  clearRoleTodos(auth.user?.id)
   await load()
 }
 onMounted(load)
