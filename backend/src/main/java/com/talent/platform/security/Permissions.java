@@ -23,4 +23,7 @@ public final class Permissions {
   public static final String MASTER_MANAGE="master:manage";
   public static final String AUDIT_READ="audit:read";
   public static final String LEAVE_VIEW="leave:view";
+  public static final String FILE_VIEW="file:view";
+  public static final String FILE_MANAGE="file:manage";
+  public static final String FILE_APPROVE="file:approve";
 }

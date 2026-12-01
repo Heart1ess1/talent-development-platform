@@ -2,7 +2,7 @@
 import {reactive,ref} from 'vue'
 import type {FormInstance,FormRules} from 'element-plus'
 import {Lock,User} from '@element-plus/icons-vue'
-import {useRouter} from 'vue-router'
+import {useRoute,useRouter} from 'vue-router'
 import {useAuthStore} from '@/stores/auth'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
 import talentGrowthImage from '@/assets/login/talent-growth-v2.webp'
@@ -15,7 +15,7 @@ const formRef=ref<FormInstance>()
 const form=reactive({username:rememberedUsername,password:''})
 const rememberUsername=ref(Boolean(rememberedUsername))
 const loading=ref(false),error=ref(''),capsLocked=ref(false)
-const router=useRouter(),auth=useAuthStore()
+const router=useRouter(),route=useRoute(),auth=useAuthStore()
 const rules:FormRules={
   username:[{required:true,message:'请输入账号',trigger:'blur'}],
   password:[{required:true,message:'请输入密码',trigger:'blur'}]
@@ -40,7 +40,8 @@ async function submit(){
     authNotice.value=''
     if(rememberUsername.value)localStorage.setItem('rememberedUsername',username)
     else localStorage.removeItem('rememberedUsername')
-    await router.push(auth.user?.mustChangePassword?'/profile':'/dashboard')
+    const redirect=typeof route.query.redirect==='string'&&route.query.redirect.startsWith('/')?route.query.redirect:null
+    await router.push(auth.user?.mustChangePassword?'/profile':(redirect||'/dashboard'))
   }catch(e){
     error.value=loginErrorMessage(e)
   }finally{

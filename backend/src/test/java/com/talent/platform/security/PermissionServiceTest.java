@@ -6,7 +6,7 @@ class PermissionServiceTest {
   private final PermissionService service=new PermissionService(mock(JdbcTemplate.class));
   @AfterEach void clear(){SecurityContextHolder.clearContext();}
   @Test void fixedRolePermissionMatrix(){
-    assertThat(service.permissions("EMPLOYEE")).containsExactly(Permissions.EMPLOYEE_READ,Permissions.EVALUATION_VIEW);
+    assertThat(service.permissions("EMPLOYEE")).containsExactly(Permissions.EMPLOYEE_READ,Permissions.FILE_VIEW,Permissions.EVALUATION_VIEW);
     assertThat(service.permissions("MENTOR")).contains(Permissions.EMPLOYEE_READ,Permissions.EMPLOYEE_PORTRAIT_VIEW,Permissions.EVALUATION_SUBMIT,Permissions.TASK_SCORE).doesNotContain(Permissions.TASK_MANAGE,Permissions.TASK_REVIEW);
     assertThat(service.permissions("STATION_MANAGER")).contains(Permissions.EMPLOYEE_PORTRAIT_VIEW,Permissions.EVALUATION_SUBMIT,Permissions.TASK_SCORE).doesNotContain(Permissions.ATTENDANCE_MANAGE);
     assertThat(service.permissions("TRAINING_ADMIN")).contains(Permissions.EMPLOYEE_UPDATE,Permissions.COURSE_MANAGE,Permissions.TASK_MANAGE,Permissions.TASK_REVIEW,Permissions.TASK_SCORE,Permissions.EXAM_MANAGE).doesNotContain(Permissions.EMPLOYEE_WRITE,Permissions.USER_EMPLOYEE_MANAGE);

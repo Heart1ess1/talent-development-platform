@@ -1,12 +1,12 @@
 package com.talent.platform.course;
 
+import com.talent.platform.storage.DocumentConversionService;
 import com.talent.platform.storage.FileStorageService;
 import org.junit.jupiter.api.io.TempDir;
 import org.ofdrw.layout.OFDDoc;
 import org.ofdrw.layout.element.Paragraph;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -35,7 +35,7 @@ class CourseMaterialPreviewServiceTest {
 
     FileStorageService storage = mock(FileStorageService.class);
     when(storage.load("materials/sample.png")).thenReturn(new ByteArrayResource(bytes.toByteArray()));
-    var service = new CourseMaterialPreviewService(storage);
+    var service = new CourseMaterialPreviewService(new DocumentConversionService(storage));
 
     byte[] rendered = service.renderPage("materials/sample.png", "sample.png", 0, "张三（E001）");
     var image = ImageIO.read(new ByteArrayInputStream(rendered));
@@ -55,8 +55,9 @@ class CourseMaterialPreviewServiceTest {
 
     FileStorageService storage = mock(FileStorageService.class);
     when(storage.load("materials/sample.ofd")).thenReturn(new ByteArrayResource(bytes.toByteArray()));
-    var service = new CourseMaterialPreviewService(storage);
-    ReflectionTestUtils.setField(service, "cacheRoot", temporaryDirectory.toString());
+    var conversion = new DocumentConversionService(
+        storage, temporaryDirectory.toString(), "libreoffice");
+    var service = new CourseMaterialPreviewService(conversion);
 
     assertThat(service.pageCount("materials/sample.ofd", "sample.ofd")).isEqualTo(1);
     byte[] rendered = service.renderPage("materials/sample.ofd", "sample.ofd", 0, "李四（E002）");
