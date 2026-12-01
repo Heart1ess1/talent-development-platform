@@ -164,7 +164,7 @@ onMounted(async()=>{await loadOptions();await Promise.all([loadList(),loadSummar
       <div class="toolbar">
         <el-input v-model="keyword" clearable :prefix-icon="Search" placeholder="搜索文件名、分类或说明" @keyup.enter="changeFilter" @clear="changeFilter"/>
         <el-input v-model="category" clearable placeholder="分类" @keyup.enter="changeFilter" @clear="changeFilter"/>
-        <el-select v-model="status" clearable placeholder="状态" @change="changeFilter">
+        <el-select v-model="status" clearable filterable placeholder="状态" @change="changeFilter">
           <el-option value="DRAFT" label="草稿"/><el-option value="ACTIVE" label="已上架"/><el-option value="ARCHIVED" label="已归档"/>
         </el-select>
         <el-button type="primary" @click="changeFilter">查询</el-button>
@@ -204,10 +204,10 @@ onMounted(async()=>{await loadOptions();await Promise.all([loadList(),loadSummar
           <div class="scope-editor">
             <el-checkbox v-model="form.allVisible">全部可见（所有已登录账号）</el-checkbox>
             <div v-if="!form.allVisible" class="scope-grid">
-              <div class="scope-row"><label>角色</label><el-select v-model="form.roles" multiple collapse-tags placeholder="选择角色"><el-option v-for="item in roleOptions" :key="item.value" :value="item.value" :label="item.label"/></el-select></div>
-              <div class="scope-row"><label>批次</label><el-select v-model="form.batchIds" multiple collapse-tags placeholder="选择批次"><el-option v-for="item in batches" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
-              <div class="scope-row"><label>板块</label><el-select v-model="form.businessUnitIds" multiple collapse-tags placeholder="选择板块"><el-option v-for="item in businessUnits" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
-              <div class="scope-row"><label>服务站</label><el-select v-model="form.stationIds" multiple collapse-tags placeholder="选择服务站"><el-option v-for="item in stations" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
+              <div class="scope-row"><label>角色</label><el-select v-model="form.roles" multiple filterable collapse-tags placeholder="选择角色"><el-option v-for="item in roleOptions" :key="item.value" :value="item.value" :label="item.label"/></el-select></div>
+              <div class="scope-row"><label>批次</label><el-select v-model="form.batchIds" multiple filterable collapse-tags placeholder="选择批次"><el-option v-for="item in batches" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
+              <div class="scope-row"><label>板块</label><el-select v-model="form.businessUnitIds" multiple filterable collapse-tags placeholder="选择板块"><el-option v-for="item in businessUnits" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
+              <div class="scope-row"><label>服务站</label><el-select v-model="form.stationIds" multiple filterable collapse-tags placeholder="选择服务站"><el-option v-for="item in stations" :key="item.id" :value="item.id" :label="item.name"/></el-select></div>
               <div class="scope-row"><label>指定人员</label><el-select v-model="form.employeeIds" multiple filterable remote collapse-tags reserve-keyword placeholder="输入姓名或工号搜索" :remote-method="searchEmployees"><el-option v-for="item in employeeOptions" :key="item.id" :value="item.id" :label="`${item.name}（${item.employee_no}）`"/></el-select></div>
             </div>
           </div>
