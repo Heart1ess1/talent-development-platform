@@ -472,6 +472,38 @@ Authorization: Bearer <token>
 
 历史导入记录使用独立数据表，不创建在线考试答卷、题目答案或监考事件。考试模板只有“历史成绩”页签，工号和姓名均必填且须与员工台账匹配，发布前会重新核对，空成绩按缺考处理。综合评价模板只有“历史评价”页签，每行代表一个员工期间的评分项。发布后的考试成绩会合并到成绩查询、成绩导出和员工培养画像；历史评价会生成只读的 `score_summary` 快照。重复文件按 `type + SHA-256` 幂等，已发布记录通过修订批次形成新版本，不再使用来源系统字段。
 
+## 文件管理
+
+以下路径均以 `/api/v1/managed-files` 为前缀。文件中心与课件模块相互独立，复用同一文件存储和文档转换能力。
+
+| 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/managed-files` | `file:manage` | 管理端分页查询文件 | 可选 `keyword`、`category`、`status`、`page`、`size` | 分页文件列表 |
+| `GET` | `/api/v1/managed-files/summary` | `file:manage` | 文件管理统计 | 无 | 总数、待审批申请数等统计 |
+| `POST` | `/api/v1/managed-files` | `file:manage` | 创建文件草稿并保存可见范围 | `originalName`、`contentType`、`size`、`category`、`description`、`requiresApproval`、`scopes` | 文件 ID |
+| `POST` | `/api/v1/managed-files/{id}/content` | `file:manage` | 本地存储方式上传文件内容 | `multipart/form-data` 字段 `file` | 空 |
+| `POST` | `/api/v1/managed-files/{id}/upload-ticket` | `file:manage` | 直传方式签发上传票据 | `originalName`、`contentType`、`size` | 上传票据 |
+| `POST` | `/api/v1/managed-files/{id}/upload-complete/{ticketId}` | `file:manage` | 直传完成后确认入库 | 路径 `id`、`ticketId` | 空 |
+| `GET` | `/api/v1/managed-files/{id}` | `file:manage` | 查看文件详情与全部可见范围 | 路径 `id` | 文件详情、范围行 |
+| `PUT` | `/api/v1/managed-files/{id}` | `file:manage` | 修改文件信息、免审批开关和可见范围 | `category`、`description`、`requiresApproval`、`scopes` | 空 |
+| `PUT` | `/api/v1/managed-files/{id}/status` | `file:manage` | 上架、下架或归档 | `status=ACTIVE\|INACTIVE\|ARCHIVED` | 空 |
+| `DELETE` | `/api/v1/managed-files/{id}` | `file:manage` | 归档文件 | 路径 `id` | 空 |
+| `GET` | `/api/v1/managed-files/available` | `file:view` | 查询当前生效身份可见的文件 | 可选 `keyword`、`page`、`size` | 分页文件列表 |
+| `GET` | `/api/v1/managed-files/{id}/preview/info` | `file:view` | 查询预览能力与总页数 | 路径 `id` | `previewable`、`pageCount` |
+| `GET` | `/api/v1/managed-files/{id}/preview/pages/{pageNumber}` | `file:view` | 获取指定页 PNG（1 起，无水印） | 路径 `id`、`pageNumber` | `image/png`，`no-store` |
+| `POST` | `/api/v1/managed-files/{fileId}/download-requests` | `file:view` | 发起下载申请；免审批文件自动通过 | `reason` 可选 | `id`、`status`、`reused` |
+| `GET` | `/api/v1/managed-files/download-requests/mine` | `file:view` | 查询本人的下载申请 | 可选 `status`、`page`、`size` | 分页申请列表 |
+| `POST` | `/api/v1/managed-files/download-requests/{id}/token` | `file:view` | 为已通过、未消费的申请签发一次性链接 | 路径 `id` | `token`、`url`、`expiresAt` |
+| `POST` | `/api/v1/managed-files/download-requests/{id}/cancel` | `file:view` | 撤销本人待审批申请 | 路径 `id` | 空 |
+| `GET` | `/api/v1/managed-files/download-requests` | `file:approve` | 审批列表 | 可选 `status`、`page`、`size` | 分页申请列表 |
+| `POST` | `/api/v1/managed-files/download-requests/{id}/approve` | `file:approve` | 通过申请 | `comment` 可选 | 空；已被他人处理返回 409 |
+| `POST` | `/api/v1/managed-files/download-requests/{id}/reject` | `file:approve` | 驳回申请 | `comment` 必填 | 空；已被他人处理返回 409 |
+| `GET` | `/api/v1/managed-files/download/{token}` | `file:view` | 登录后消费一次性链接并下载文件流 | 路径 `token` | 文件流；无效或已使用返回 410 |
+
+可见范围 `scopes` 为 `{type,value}` 数组，`type` 支持 `ALL`、`ROLE`、`BATCH`、`BUSINESS_UNIT`、`STATION`、`EMPLOYEE`；历史 `CLASS`、`CLASS_POSITION` 行保留在数据库中但不参与匹配。单文件上限 50MB，允许 pdf/doc/docx/xls/xlsx/ppt/pptx/ofd/png/jpg/jpeg/zip；PDF 最多 500 页，上传时校验 OLE 魔数、OOXML/OFD/zip 包结构和图片可解码。
+
+审批通过或驳回按更新影响行数判定，只有真正更新到 `PENDING` 记录的一方成功，并发重复审批的另一方返回 409「该申请已被处理」，且不写审计。申请去重由 `file_download_request.active_key` 唯一键兜底：同一文件同一申请人并发提交时只有一条活跃申请，冲突方返回同一申请的 `reused=true`。令牌签发由 `file_download_token` 的活跃令牌唯一索引兜底（未使用且未撤销时取 `request_id`，否则为 NULL）：同一申请同一时刻最多一个未使用令牌，并发冲突返回 409。令牌有效期 24 小时，库中只保存 SHA-256，单次消费且绑定申请人。
+
 ## 账号管理
 
 | 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |

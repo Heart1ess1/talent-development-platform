@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -35,13 +37,15 @@ import static org.mockito.Mockito.when;
 class FileDownloadServiceTest {
   private JdbcTemplate db;
   private ManagedFileService files;
+  private AuditService audit;
   private FileDownloadService service;
 
   @BeforeEach
   void setUp() {
     db = mock(JdbcTemplate.class);
     files = mock(ManagedFileService.class);
-    service = new FileDownloadService(db, files, mock(AuditService.class), mock(HttpServletRequest.class));
+    audit = mock(AuditService.class);
+    service = new FileDownloadService(db, files, audit, mock(HttpServletRequest.class));
     var user = new CurrentUser(
         7L, "employee", "张三", "EMPLOYEE", false, 1,
         Set.of(Permissions.FILE_VIEW), "SELF"
@@ -107,6 +111,61 @@ class FileDownloadServiceTest {
     assertThatThrownBy(() -> service.consume("abc123"))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("无效");
+  }
+
+  @Test
+  void approveConflictsWhenRequestAlreadyProcessed() {
+    when(db.queryForList(anyString(), any(Object[].class)))
+        .thenReturn(List.of(request(5L, 10L, 7L, "PENDING")));
+    when(db.update(contains("update file_download_request"), any(Object[].class))).thenReturn(0);
+
+    assertThatThrownBy(() -> service.approve(5L, "同意"))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("该申请已被处理");
+    verify(audit, never()).log(anyString(), anyString(), any(), any(), any());
+  }
+
+  @Test
+  void issueTokenConflictsWhenConcurrentTokenExists() {
+    when(db.queryForList(anyString(), any(Object[].class)))
+        .thenReturn(List.of(request(5L, 10L, 7L, "APPROVED")));
+    when(db.queryForObject(contains("select count(*) from file_download_token"),
+        eq(Integer.class), any(Object[].class))).thenReturn(0);
+    when(db.update(contains("update file_download_token set revoked_at"),
+        any(Object[].class))).thenReturn(0);
+    when(db.update(contains("insert into file_download_token"), any(Object[].class)))
+        .thenThrow(new DuplicateKeyException("dup"));
+
+    assertThatThrownBy(() -> service.issueToken(5L))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("冲突");
+  }
+
+  @Test
+  void createRequestReusesExistingRequestWhenInsertConflicts() {
+    when(files.requireVisible(10L)).thenReturn(new HashMap<>(Map.of(
+        "id", 10L, "status", "ACTIVE", "requires_approval", true)));
+    when(db.queryForList(contains("from file_download_request where active_key=?"),
+        any(Object[].class)))
+        .thenReturn(List.of(), List.of(request(5L, 10L, 7L, "PENDING")));
+    when(db.update(contains("insert into file_download_request"), any(Object[].class)))
+        .thenThrow(new DuplicateKeyException("dup"));
+
+    var result = service.createRequest(10L, "查看资料");
+
+    assertThat(result.get("id")).isEqualTo(5L);
+    assertThat(result.get("status")).isEqualTo("PENDING");
+    assertThat(result.get("reused")).isEqualTo(true);
+    verify(audit, never()).log(anyString(), anyString(), any(), any(), any());
+  }
+
+  private Map<String, Object> request(Long id, Long fileId, Long requesterUserId, String status) {
+    var row = new HashMap<String, Object>();
+    row.put("id", id);
+    row.put("file_id", fileId);
+    row.put("requester_user_id", requesterUserId);
+    row.put("status", status);
+    return row;
   }
 
   private Map<String, Object> token(LocalDateTime expiresAt, LocalDateTime usedAt,
