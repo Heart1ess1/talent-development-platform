@@ -486,7 +486,7 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/managed-files/{id}/upload-complete/{ticketId}` | `file:manage` | 直传完成后确认入库 | 路径 `id`、`ticketId` | 空 |
 | `GET` | `/api/v1/managed-files/{id}` | `file:manage` | 查看文件详情与全部可见范围 | 路径 `id` | 文件详情、范围行 |
 | `PUT` | `/api/v1/managed-files/{id}` | `file:manage` | 修改文件信息、免审批开关和可见范围 | `category`、`description`、`requiresApproval`、`scopes` | 空 |
-| `PUT` | `/api/v1/managed-files/{id}/status` | `file:manage` | 上架、下架或归档 | `status=ACTIVE\|INACTIVE\|ARCHIVED` | 空 |
+| `PUT` | `/api/v1/managed-files/{id}/status` | `file:manage` | 上架或归档 | `status=ACTIVE\|ARCHIVED` | 空 |
 | `DELETE` | `/api/v1/managed-files/{id}` | `file:manage` | 归档文件 | 路径 `id` | 空 |
 | `GET` | `/api/v1/managed-files/available` | `file:view` | 查询当前生效身份可见的文件 | 可选 `keyword`、`page`、`size` | 分页文件列表 |
 | `GET` | `/api/v1/managed-files/{id}/preview/info` | `file:view` | 查询预览能力与总页数 | 路径 `id` | `previewable`、`pageCount` |

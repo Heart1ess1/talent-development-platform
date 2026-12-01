@@ -63,9 +63,10 @@ public class FileDownloadService {
           """, fileId, user.id(), employeeId(user.id()), trimToNull(reason), status, auto,
           auto ? LocalDateTime.now() : null, activeKey);
     } catch (DuplicateKeyException duplicate) {
-      // 并发提交撞上唯一键：以已存在的活跃申请为准，返回复用结果。
+      // 并发提交撞上唯一键：加锁读当前已提交的最新行。普通快照读在 REPEATABLE READ 下
+      // 可能看不到对方刚提交的数据，导致误报冲突。
       var rows = db.queryForList(
-          "select * from file_download_request where active_key=?", activeKey);
+          "select * from file_download_request where active_key=? for update", activeKey);
       if (rows.isEmpty()) throw duplicate;
       return reused(rows.get(0));
     }
