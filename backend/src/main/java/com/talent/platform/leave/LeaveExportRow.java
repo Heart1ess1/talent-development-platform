@@ -47,7 +47,7 @@ public class LeaveExportRow {
     item.days=BigDecimal.valueOf(((Number)row.get("day_units")).longValue()).divide(BigDecimal.valueOf(2));
     item.destination=text(row,"destination");item.returnLocation=text(row,"return_location");
     item.reason=text(row,"reason");item.supplementalReason=text(row,"supplemental_reason");
-    item.level=switch(text(row,"approver_level")){case "STATION_MANAGER"->"站长";case "AREA_MANAGER"->"区域经理";default->"培训管理员";};
+    item.level=switch(text(row,"approver_level")){case "STATION_MANAGER"->"站长";case "AREA_MANAGER"->"区域经理";case "FINAL_REVIEW"->"区域经理/培训管理员（或签）";default->"培训管理员";};
     item.approver=text(row,"approver_name");item.reviewer=text(row,"reviewer_name");
     item.approvalStatus=status(text(row,"status"));item.requestStatus=status(text(row,"request_status"));
     item.overdue=Boolean.TRUE.equals(row.get("overdue"))||"1".equals(text(row,"overdue"))?"是":"否";

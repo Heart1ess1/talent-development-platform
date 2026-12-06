@@ -334,7 +334,7 @@ public class DashboardController {
     long leavePending = leavePending(user.id());
     long leaveOverdue = leaveOverdue(user.id());
     if (user.can(Permissions.LEAVE_VIEW)) {
-      queue.add(queueItem("LEAVE_REVIEW","请假审批","处理指定给你的申请",leavePending,"/leave-requests","WARNING"));
+      queue.add(queueItem("LEAVE_REVIEW","请假审批","处理待你审核的请假申请",leavePending,"/leave-requests","WARNING"));
       queue.add(queueItem("LEAVE_OVERDUE","逾期未销假","已超过预计返回时间，尚未销假",leaveOverdue,"/leave-requests","DANGER"));
     }
     if (user.can(Permissions.FILE_APPROVE)) {
@@ -473,7 +473,14 @@ public class DashboardController {
   }
 
   private long leavePending(Long userId) {
-    Long count=db.queryForObject("select count(*) from leave_request_version where approver_user_id=? and status='PENDING'",Long.class,userId);
+    Long count=db.queryForObject("""
+        select count(*) from leave_request_version v
+        where v.status='PENDING' and (
+          (v.approver_user_id=? and v.approver_level<>'FINAL_REVIEW')
+          or (v.approver_level='FINAL_REVIEW' and (
+            exists(select 1 from sys_user_role r where r.user_id=? and r.role_code='TRAINING_ADMIN')
+            or exists(select 1 from area_manager_scope a where a.user_id=? and a.station_id=v.station_id))))
+        """,Long.class,userId,userId,userId);
     return count==null?0:count;
   }
   private long leaveOverdue(Long userId) {

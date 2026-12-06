@@ -8,11 +8,10 @@ import {clearRoleTodos} from '@/utils/roleTodo'
 import {useRoute} from 'vue-router'
 
 type Row=Record<string,any>
-type Preview={halfDays:number;days:number;level:string;periods:string[];approvers:{id:number;display_name:string;role:string}[]}
+type Preview={halfDays:number;days:number;level:string;periods:string[];approvers:{id:number;display_name:string;role:string}[];multiStage?:boolean}
 const auth=useAuthStore()
 const route=useRoute()
 const employee=computed(()=>auth.user?.role==='EMPLOYEE')
-const administrator=computed(()=>['ADMIN','SUPER_ADMIN'].includes(auth.user?.role||''))
 const tabs=employee.value?['全部','待审批','待销假','已销假']:['待我审批','我已审批','逾期未销假',...(auth.can('leave:view')?['管理范围记录']:[])]
 const tab=ref(tabs[0])
 const rows=ref<Row[]>([]),total=ref(0),page=ref(1),loading=ref(false),exporting=ref(false)
@@ -20,15 +19,13 @@ const keyword=ref(''),status=ref('')
 const filters=reactive({stationId:null as number|null,scenario:'',approvalStatus:'',returnStatus:'',dates:[] as string[]})
 const context=ref<{employee:Row;stations:{id:number;name:string}[]}>({employee:{},stations:[]})
 const draftAvailable=ref(false)
-const transferOpen=ref(false),transferRow=ref<Row|null>(null),transferPeople=ref<Row[]>([])
-const transferForm=reactive({approverUserId:null as number|null,reason:''})
 const formOpen=ref(false),noticeOpen=ref(false),detailOpen=ref(false),returnOpen=ref(false),busy=ref(false)
 const changing=ref<number|null>(null),detail=ref<any>(null),preview=ref<Preview|null>(null),ack=ref(false)
 const expectedVersion=ref<number|null>(null),requestKey=ref('')
 let previewSequence=0
 const form=reactive({scenario:'FIELD_ABSENCE',leaveType:'PERSONAL',startAt:'',endAt:'',destination:'',returnLocation:'',reason:'',supplementalReason:'',approverUserId:null as number|null})
 const returnForm=reactive({actualReturnAt:'',actualReturnLocation:'',explanation:''})
-const levelLabel:Record<string,string>={STATION_MANAGER:'站长',AREA_MANAGER:'区域经理',TRAINING_DIRECTOR:'培训管理员'}
+const levelLabel:Record<string,string>={STATION_MANAGER:'站长',AREA_MANAGER:'区域经理',TRAINING_DIRECTOR:'培训管理员',FINAL_REVIEW:'区域经理/培训管理员（或签）'}
 const statusLabel:Record<string,string>={PENDING:'待审批',APPROVED:'已批准',REJECTED:'已驳回',WITHDRAWN:'已撤回',CANCELLED:'已取消',RETURNED:'已销假'}
 const scenarioLabel:Record<string,string>={FIELD_ABSENCE:'现场临时不上班',RETURN_COMPANY:'返司',RETURN_HOME:'返家',OTHER:'其他'}
 const actionLabel:Record<string,string>={SUBMIT:'提交申请',CHANGE_SUBMIT:'提交变更',APPROVED:'审批通过',REJECTED:'审批驳回',WITHDRAW:'撤回申请',CANCEL:'取消请假',RETURN:'完成销假',TRANSFER:'转交责任',CHANGE_CLOSED:'结束变更'}
@@ -37,7 +34,7 @@ function dateTime(value:any){return value?String(value).replace('T',' ').slice(0
 function reasonText(value:any){return value?String(value):'-'}
 function iso(value:string){return value.replace(' ','T')}
 function truth(value:any){return value===true||value===1}
-function canReview(row:Row){return row.status==='PENDING'&&Number(row.approver_user_id)===auth.user?.id}
+function canReview(row:Row){return Boolean(row.can_review)}
 function canCancel(row:Row){return row.request_status==='APPROVED'&&new Date(String(row.start_at).replace(' ','T')).getTime()>Date.now()}
 function queryParams(){return {view:requestView.value,keyword:keyword.value||undefined,status:status.value||undefined,stationId:filters.stationId||undefined,scenario:filters.scenario||undefined,approvalStatus:filters.approvalStatus||undefined,returnStatus:filters.returnStatus||undefined,dateFrom:filters.dates?.[0]||undefined,dateTo:filters.dates?.[1]||undefined}}
 async function exportRecords(){
@@ -120,8 +117,6 @@ async function submitReturn(){
   busy.value=true
   try{await api.post(`/leave-requests/${detail.value.request_id}/return`,{...returnForm,actualReturnAt:iso(returnForm.actualReturnAt),expectedVersion:detail.value.current_version});returnOpen.value=false;ElMessage.success('销假已完成');clearRoleTodos(auth.user?.id);await load()}finally{busy.value=false}
 }
-async function openTransfer(row:Row){const response=await api.get<any,Envelope<Row[]>>(`/leave-requests/${row.request_id}/versions/${row.version_no}/approvers`);transferPeople.value=response.data.filter(x=>x.id!==row.approver_user_id);transferRow.value=row;Object.assign(transferForm,{approverUserId:null,reason:''});transferOpen.value=true}
-async function submitTransfer(){if(!transferRow.value||!transferForm.approverUserId||!transferForm.reason.trim())return ElMessage.warning('请选择接收人并填写转交原因');busy.value=true;try{await api.post(`/leave-requests/${transferRow.value.request_id}/versions/${transferRow.value.version_no}/transfer`,transferForm);transferOpen.value=false;ElMessage.success('责任已转交');await load()}finally{busy.value=false}}
 onMounted(async()=>{const response=await api.get<any,Envelope<typeof context.value>>('/leave-requests/context');context.value=response.data;if(employee.value){const draft=await api.get<any,Envelope<Row>>('/leave-requests/draft');draftAvailable.value=Object.keys(draft.data).length>0}await load();if(route.query.requestId)await openDetail({request_id:Number(route.query.requestId)})})
 </script>
 
@@ -162,7 +157,6 @@ onMounted(async()=>{const response=await api.get<any,Envelope<typeof context.val
         <template v-else>
           <el-button v-if="canReview(row)" link type="success" @click="review(row,'APPROVE')">同意</el-button>
           <el-button v-if="canReview(row)" link type="danger" @click="review(row,'REJECT')">驳回</el-button>
-          <el-button v-if="administrator&&(row.status==='PENDING'||row.request_status==='APPROVED')" link @click="openTransfer(row)">转交</el-button>
         </template>
       </template></el-table-column>
       <template #empty><el-empty description="暂无请假记录"/></template>
@@ -173,16 +167,15 @@ onMounted(async()=>{const response=await api.get<any,Envelope<typeof context.val
       <p class="identity">{{context.employee.name}} · {{context.employee.employee_no}} · {{context.employee.station_name||'未分配服务站'}}</p>
       <el-form label-position="top"><div class="two"><el-form-item label="请假场景" required><el-select filterable v-model="form.scenario"><el-option v-for="(label,key) in scenarioLabel" :key="key" :label="label" :value="key"/></el-select></el-form-item><el-form-item label="请假性质" required><el-segmented v-model="form.leaveType" :options="[{label:'因私',value:'PERSONAL'},{label:'因公',value:'OFFICIAL'}]"/></el-form-item></div>
       <div class="two"><el-form-item label="开始时间" required><el-date-picker v-model="form.startAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm" placeholder="选择开始时间"/></el-form-item><el-form-item label="结束及预计回段时间" required><el-date-picker v-model="form.endAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm" placeholder="选择结束时间"/></el-form-item></div>
-      <div v-if="preview" class="calculation">{{preview.periods.join('、')}}，共 {{preview.days}} 天，需 {{levelLabel[preview.level]}}审批。<span v-if="!context.employee.station_id">未分配服务站，请自选培训管理员。</span></div>
+      <div v-if="preview" class="calculation">{{preview.periods.join('、')}}，共 {{preview.days}} 天，需 {{levelLabel[preview.level]}}审批。<span v-if="preview.multiStage">站长审核通过后，将同时流转区域经理和培训管理员，任一方同意即通过。</span><span v-else-if="!context.employee.station_id">未分配服务站，请自选培训管理员。</span></div>
       <div class="two"><el-form-item label="请假去向地点" required><el-input v-model="form.destination" maxlength="128"/></el-form-item><el-form-item label="预计回段地点" required><el-input v-model="form.returnLocation" maxlength="128"/></el-form-item></div>
       <el-form-item label="请假原因" required><el-input v-model="form.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit/></el-form-item>
       <el-form-item v-if="form.startAt&&new Date(form.startAt.replace(' ','T')).getTime()<Date.now()" label="补提说明" required><el-input v-model="form.supplementalReason" type="textarea" maxlength="500"/></el-form-item>
       <el-form-item :label="`选择${levelLabel[preview?.level||'']||''}审批人`" required><el-select v-model="form.approverUserId" filterable placeholder="选择审批人员"><el-option v-for="person in preview?.approvers||[]" :key="person.id" :label="`${person.display_name} · ${preview?.level==='TRAINING_DIRECTOR'?'全部员工':context.employee.station_name}`" :value="person.id"/></el-select><span v-if="preview&&!preview.approvers.length" class="warning">{{preview.level==='TRAINING_DIRECTOR'?'当前没有启用的培训管理员账号，请联系管理员。':`当前缺少${levelLabel[preview.level]}审批账号或服务站范围配置，请联系管理员。`}}</span></el-form-item></el-form>
       <template #footer><el-button @click="formOpen=false">关闭</el-button><el-button @click="saveDraft">保存草稿</el-button><el-button type="primary" @click="validate">提交申请</el-button></template>
     </el-dialog>
-    <el-dialog v-model="noticeOpen" title="请假须知" width="min(500px,94vw)" append-to-body><ol><li>未分配服务站的员工，不限请假天数，统一自选培训管理员审批；已分配服务站的员工，半天需站长审批，一天需区域经理审批，一天以上需培训管理员审批。</li><li>因私请假不报销差旅费和交通费用。</li><li>赴段后需进行销假。</li></ol><el-checkbox v-model="ack">我已阅读并知悉</el-checkbox><template #footer><el-button @click="noticeOpen=false">返回修改</el-button><el-button type="primary" :disabled="!ack" :loading="busy" @click="submit">确认提交</el-button></template></el-dialog>
+    <el-dialog v-model="noticeOpen" title="请假须知" width="min(500px,94vw)" append-to-body><ol><li>未分配服务站的员工，不限请假天数，统一自选培训管理员审批；已分配服务站的员工，半天由站长审批；一天及以上先由站长审核，通过后同时流转区域经理和培训管理员，任一方同意即通过。</li><li>因私请假不报销差旅费和交通费用。</li><li>赴段后需进行销假。</li></ol><el-checkbox v-model="ack">我已阅读并知悉</el-checkbox><template #footer><el-button @click="noticeOpen=false">返回修改</el-button><el-button type="primary" :disabled="!ack" :loading="busy" @click="submit">确认提交</el-button></template></el-dialog>
     <el-dialog v-model="returnOpen" title="办理销假" width="min(480px,94vw)"><el-form label-position="top"><el-form-item label="实际返回时间" required><el-date-picker v-model="returnForm.actualReturnAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm"/></el-form-item><el-form-item label="实际返回地点" required><el-input v-model="returnForm.actualReturnLocation" maxlength="128"/></el-form-item><el-form-item label="晚归或地点变化说明"><el-input v-model="returnForm.explanation" type="textarea" maxlength="1000"/></el-form-item></el-form><template #footer><el-button @click="returnOpen=false">取消</el-button><el-button type="primary" :loading="busy" @click="submitReturn">确认销假</el-button></template></el-dialog>
-    <el-dialog v-model="transferOpen" title="转交请假责任" width="min(480px,94vw)"><el-form label-position="top"><el-form-item label="同级接收人" required><el-select v-model="transferForm.approverUserId" filterable><el-option v-for="person in transferPeople" :key="person.id" :label="person.display_name" :value="person.id"/></el-select></el-form-item><el-form-item label="转交原因" required><el-input v-model="transferForm.reason" type="textarea" maxlength="500"/></el-form-item></el-form><template #footer><el-button @click="transferOpen=false">取消</el-button><el-button type="primary" :loading="busy" @click="submitTransfer">确认转交</el-button></template></el-dialog>
     <el-drawer v-model="detailOpen" title="请假详情" size="min(560px,100vw)"><template v-if="detail?.request"><p><strong>当前状态：</strong>{{statusLabel[detail.request.status]}}</p><h3>申请版本</h3><article v-for="version in detail.versions" :key="version.id" class="detail-item"><strong>第 {{version.version_no}} 版 · {{statusLabel[version.status]}}</strong><p>{{dateTime(version.start_at)}} 至 {{dateTime(version.end_at)}} · {{version.day_units/2}} 天</p><p>请假去向：{{version.destination}}；预计回段：{{version.return_location}}</p><p>原因：{{version.reason}}</p><p v-if="version.supplemental_reason">补提说明：{{version.supplemental_reason}}</p><p>审批人：{{version.approver_name}}</p><p>计假依据：{{version.calculation_periods?.join('、')}} · {{version.rule_version}}</p><p>须知确认：{{dateTime(version.notice_acknowledged_at)}} · {{version.notice_version}}</p></article><h3>操作记录</h3><article v-for="action in detail.actions" :key="action.id" class="detail-item">{{dateTime(action.created_at)}} · {{action.actor_name}} · {{actionLabel[action.action]||action.action}}<p v-if="action.comment">{{action.comment}}</p><p v-if="action.actual_return_at">实际返回：{{dateTime(action.actual_return_at)}} · {{action.actual_return_location}}</p><el-tag v-if="truth(action.actual_late_return)" type="danger">实际晚归</el-tag><el-tag v-if="truth(action.late_filing)" type="warning">按时返回，销假填报较晚</el-tag></article><h3 v-if="detail.movements?.length">关联实际轨迹</h3><article v-for="movement in detail.movements" :key="movement.id" class="detail-item">{{dateTime(movement.occurred_at)}} · {{movement.to_location}}</article></template></el-drawer>
   </div>
 </template>

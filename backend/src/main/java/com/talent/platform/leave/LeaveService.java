@@ -40,9 +40,17 @@ public class LeaveService {
     ownEmployee();
     var duration=LeaveDuration.calculate(start,end);
     Long station=employeeStation(SecurityUtils.current().id());
-    String level=approvalLevel(duration.level(),station);
-    return Map.of("halfDays",duration.halfDays(),"days",duration.halfDays()/2.0,
-        "level",level,"periods",duration.periods(),"approvers",candidates(level,station));
+    boolean multiStage=useMultiStage(station,duration.halfDays());
+    String level=multiStage?"STATION_MANAGER":approvalLevel(duration.level(),station);
+    var result=new java.util.LinkedHashMap<String,Object>();
+    result.put("halfDays",duration.halfDays());
+    result.put("days",duration.halfDays()/2.0);
+    result.put("level",level);
+    result.put("periods",duration.periods());
+    result.put("approvers",candidates(level,station));
+    result.put("multiStage",multiStage);
+    if(multiStage) result.put("finalLevels",List.of("AREA_MANAGER","TRAINING_DIRECTOR"));
+    return result;
   }
 
   public Map<String,Object> context() {
@@ -59,7 +67,9 @@ public class LeaveService {
   public List<Map<String,Object>> transferCandidates(long id,int number){
     if(!SecurityUtils.admin(SecurityUtils.current()))throw new BusinessException(403,"仅管理员可转交");
     var row=version(id,number);
-    return candidates(String.valueOf(row.get("approver_level")),stationId(row));
+    String level=String.valueOf(row.get("approver_level"));
+    if("FINAL_REVIEW".equals(level))throw bad("当前由区域经理与培训管理员或签，无需转交");
+    return candidates(level,stationId(row));
   }
 
   public Map<String,Object> draft() {
@@ -118,7 +128,9 @@ public class LeaveService {
     Long station=employeeStation(user.id());
     db.queryForList("select id from sys_user where id=? for update",form.approverUserId());
     var duration=LeaveDuration.calculate(form.startAt(),form.endAt());
-    String level=approvalLevel(duration.level(),station);
+    boolean multiStage=useMultiStage(station,duration.halfDays());
+    String level=multiStage?"STATION_MANAGER":approvalLevel(duration.level(),station);
+    if(multiStage && !hasFinalApprover(station)) throw bad("当前缺少区域经理或培训管理员审批账号，请联系管理员配置");
     if (candidates(level,station).stream().noneMatch(x -> ((Number)x.get("id")).longValue()==form.approverUserId()))
       throw bad("审批人不在当前层级或服务站范围内，请重新选择");
     boolean supplemental=form.startAt().isBefore(now());
@@ -141,12 +153,16 @@ public class LeaveService {
     db.update("""
         insert into leave_request_version(request_id,version_no,scenario,leave_type,start_at,end_at,destination,
           return_location,reason,supplemental_reason,is_supplemental,day_units,approver_level,approver_user_id,
-          station_id,status,notice_version,notice_acknowledged_at,created_by)
-        values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING','V1',now(),?)
+          station_id,status,notice_version,rule_version,notice_acknowledged_at,created_by)
+        values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING','V1',?,now(),?)
         """,requestId,version,form.scenario(),form.leaveType(),form.startAt(),form.endAt(),
         form.destination().trim(),form.returnLocation().trim(),form.reason().trim(),
         supplemental?form.supplementalReason().trim():null,supplemental,duration.halfDays(),level,
-        form.approverUserId(),station,user.id());
+        form.approverUserId(),station,multiStage?"MULTI_STAGE_V2":"HALFDAY_V1",user.id());
+    if(multiStage) {
+      db.update("insert into leave_approval_stage(request_id,version_no,stage_no,stage_type,status,approver_user_id) values(?,?,1,'STATION_MANAGER','PENDING',?)",requestId,version,form.approverUserId());
+      db.update("insert into leave_approval_stage(request_id,version_no,stage_no,stage_type,status) values(?,?,2,'FINAL_REVIEW','WAITING')",requestId,version);
+    }
     action(requestId,version,user.id(),version==1?"SUBMIT":"CHANGE_SUBMIT",null,null,null);
     db.update("update leave_submission_key set request_id=? where user_id=? and request_key=?",requestId,user.id(),form.requestKey());
     db.update("delete from leave_draft where employee_id=?",employee);
@@ -158,24 +174,19 @@ public class LeaveService {
     var request=locked(requestId);
     var candidate=version(requestId,version);
     CurrentUser user=SecurityUtils.current();
-    if (((Number)candidate.get("approver_user_id")).longValue()!=user.id()) throw new BusinessException(403,"仅指定审批人可审批");
     db.queryForList("select id from sys_user where id=? for update",user.id());
     if(form==null||form.action()==null||!List.of("APPROVE","REJECT").contains(form.action()))throw bad("审批操作无效");
     String state="APPROVE".equals(form.action())?"APPROVED":"REJECTED";
     if(state.equals(candidate.get("status")))return;
     if (!"PENDING".equals(candidate.get("status"))) throw bad("该申请已处理");
+    if (isMultiStage(candidate)) { reviewMultiStage(requestId,version,request,candidate,form,user); return; }
+    if (((Number)candidate.get("approver_user_id")).longValue()!=user.id()) throw new BusinessException(403,"仅指定审批人可审批");
     Long station=stationId(candidate);
     if (candidates(String.valueOf(candidate.get("approver_level")),station).stream().noneMatch(x -> ((Number)x.get("id")).longValue()==user.id()))
       throw new BusinessException(403,"审批资格或管理范围已变更");
     if ("REJECT".equals(form.action()) && blank(form.comment())) throw bad("驳回原因必填");
     if(form.comment()!=null&&form.comment().length()>1000)throw bad("审批意见最多1000字");
-    if("APPROVED".equals(state)) {
-      rejectOverlap(((Number)request.get("employee_id")).longValue(),local(candidate.get("start_at")),local(candidate.get("end_at")),requestId);
-      if(!local(candidate.get("start_at")).isAfter(now())) {
-        Integer unsettled=db.queryForObject("select count(*) from leave_request r join leave_request_version v on v.request_id=r.id and v.version_no=r.current_version where r.employee_id=? and r.id<>? and r.status='APPROVED' and v.start_at<=?",Integer.class,request.get("employee_id"),requestId,now());
-        if(unsettled!=null&&unsettled>0)throw bad("该员工尚有未销假单据，请先完成旧单销假");
-      }
-    }
+    if("APPROVED".equals(state)) validateFinalApproval(request,candidate,requestId);
     db.update("update leave_request_version set status=?,reviewed_at=now() where request_id=? and version_no=?",state,requestId,version);
     if ("APPROVED".equals(state)) {
       db.update("update leave_request set current_version=?,status='APPROVED' where id=?",version,requestId);
@@ -185,12 +196,77 @@ public class LeaveService {
     action(requestId,version,user.id(),state,form.comment(),null,null);
   }
 
+  private void reviewMultiStage(long requestId,int version,Map<String,Object> request,Map<String,Object> candidate,ReviewForm form,CurrentUser user) {
+    String state="APPROVE".equals(form.action())?"APPROVED":"REJECTED";
+    var pendingRows=db.queryForList("select * from leave_approval_stage where request_id=? and version_no=? and status='PENDING' order by stage_no limit 1",requestId,version);
+    if(pendingRows.isEmpty()) {
+      var last=db.queryForList("select status,decided_by_user_id from leave_approval_stage where request_id=? and version_no=? order by stage_no desc limit 1",requestId,version);
+      if(!last.isEmpty() && last.get(0).get("decided_by_user_id") instanceof Number decided && decided.longValue()==user.id()
+          && state.equals(last.get(0).get("status"))) return;
+      throw bad("该申请已处理");
+    }
+    var stage=pendingRows.get(0);
+    int stageNo=((Number)stage.get("stage_no")).intValue();
+    if(stageNo==1) {
+      if(!(stage.get("approver_user_id") instanceof Number approver) || approver.longValue()!=user.id())
+        throw new BusinessException(403,"仅指定审批人可审批");
+      Long station=stationId(candidate);
+      if (candidates("STATION_MANAGER",station).stream().noneMatch(x -> ((Number)x.get("id")).longValue()==user.id()))
+        throw new BusinessException(403,"审批资格或管理范围已变更");
+      if("REJECT".equals(form.action())) { rejectMultiStage(requestId,version,stage,form,user); return; }
+      validateComment(form);
+      finishStage(stage,user.id(),"APPROVED");
+      db.update("update leave_approval_stage set status='PENDING' where request_id=? and version_no=? and stage_no=2 and status='WAITING'",requestId,version);
+      db.update("update leave_request_version set approver_level='FINAL_REVIEW' where request_id=? and version_no=?",requestId,version);
+      action(requestId,version,user.id(),"APPROVED",form.comment(),null,null);
+      return;
+    }
+    Long station=stationId(candidate);
+    if(!isFinalApprover(user.id(),station)) throw new BusinessException(403,"仅区域经理或培训管理员可审批");
+    if("REJECT".equals(form.action())) { rejectMultiStage(requestId,version,stage,form,user); return; }
+    validateComment(form);
+    validateFinalApproval(request,candidate,requestId);
+    finishStage(stage,user.id(),"APPROVED");
+    String finalLevel=isAreaManagerFor(user.id(),station)?"AREA_MANAGER":"TRAINING_DIRECTOR";
+    db.update("update leave_request_version set status='APPROVED',reviewed_at=now(),approver_level=?,approver_user_id=? where request_id=? and version_no=?",finalLevel,user.id(),requestId,version);
+    db.update("update leave_request set current_version=?,status='APPROVED' where id=?",version,requestId);
+    db.update("update leave_reminder set status='CLOSED',completed_at=now() where request_id=? and status='OPEN'",requestId);
+    overdueOne(requestId);
+    action(requestId,version,user.id(),"APPROVED",form.comment(),null,null);
+  }
+
+  private void rejectMultiStage(long requestId,int version,Map<String,Object> stage,ReviewForm form,CurrentUser user) {
+    if(blank(form.comment())) throw bad("驳回原因必填");
+    validateComment(form);
+    finishStage(stage,user.id(),"REJECTED");
+    db.update("update leave_request_version set status='REJECTED',reviewed_at=now() where request_id=? and version_no=?",requestId,version);
+    if(version==1) db.update("update leave_request set status='REJECTED' where id=?",requestId);
+    action(requestId,version,user.id(),"REJECTED",form.comment(),null,null);
+  }
+
+  private void validateComment(ReviewForm form) {
+    if(form.comment()!=null&&form.comment().length()>1000)throw bad("审批意见最多1000字");
+  }
+
+  private void finishStage(Map<String,Object> stage,long userId,String status) {
+    db.update("update leave_approval_stage set status=?,decided_by_user_id=?,decided_at=now() where id=?",status,userId,stage.get("id"));
+  }
+
+  private void validateFinalApproval(Map<String,Object> request,Map<String,Object> candidate,long requestId) {
+    rejectOverlap(((Number)request.get("employee_id")).longValue(),local(candidate.get("start_at")),local(candidate.get("end_at")),requestId);
+    if(!local(candidate.get("start_at")).isAfter(now())) {
+      Integer unsettled=db.queryForObject("select count(*) from leave_request r join leave_request_version v on v.request_id=r.id and v.version_no=r.current_version where r.employee_id=? and r.id<>? and r.status='APPROVED' and v.start_at<=?",Integer.class,request.get("employee_id"),requestId,now());
+      if(unsettled!=null&&unsettled>0)throw bad("该员工尚有未销假单据，请先完成旧单销假");
+    }
+  }
+
   @Transactional(isolation=Isolation.READ_COMMITTED)
   public void withdraw(long id,int version) {
     var request=locked(id); owner(request,SecurityUtils.current());
     var row=version(id,version);
     if (!"PENDING".equals(row.get("status"))) throw bad("只能撤回待审批申请");
     db.update("update leave_request_version set status='WITHDRAWN' where request_id=? and version_no=?",id,version);
+    db.update("update leave_approval_stage set status='CANCELLED' where request_id=? and version_no=? and status in ('PENDING','WAITING')",id,version);
     if (version==1) db.update("update leave_request set status='WITHDRAWN' where id=?",id);
     action(id,version,SecurityUtils.current().id(),"WITHDRAW",null,null,null);
   }
@@ -227,6 +303,7 @@ public class LeaveService {
     Integer pending=pendingVersion(id);
     if (pending!=null) {
       db.update("update leave_request_version set status='WITHDRAWN' where request_id=? and version_no=?",id,pending);
+      db.update("update leave_approval_stage set status='CANCELLED' where request_id=? and version_no=? and status in ('PENDING','WAITING')",id,pending);
       action(id,pending,SecurityUtils.current().id(),"CHANGE_CLOSED","已销假，自动结束待审批变更",null,null);
     }
     db.update("update leave_request set status='RETURNED' where id=?",id);
@@ -248,12 +325,14 @@ public class LeaveService {
     var request=locked(id);
     var row=version(id,version);
     if (!"PENDING".equals(row.get("status")) && !("APPROVED".equals(request.get("status"))&&((Number)request.get("current_version")).intValue()==version)) throw bad("该版本不能转交");
+    if ("FINAL_REVIEW".equals(String.valueOf(row.get("approver_level")))) throw bad("当前由区域经理与培训管理员或签，无需转交");
     if (blank(form.reason()) || form.approverUserId()==null) throw bad("转交人员和原因必填");
     if(form.reason().length()>500)throw bad("转交原因最多500字");
     db.queryForList("select id from sys_user where id=? for update",form.approverUserId());
     if (candidates(String.valueOf(row.get("approver_level")),stationId(row)).stream()
         .noneMatch(x -> ((Number)x.get("id")).longValue()==form.approverUserId())) throw bad("接收人资格或范围不符");
     db.update("update leave_request_version set approver_user_id=? where request_id=? and version_no=?",form.approverUserId(),id,version);
+    db.update("update leave_approval_stage set approver_user_id=? where request_id=? and version_no=? and stage_no=1 and status='PENDING'",form.approverUserId(),id,version);
     db.update("update leave_reminder set status='CLOSED',completed_at=now() where request_id=? and version_no=? and status='OPEN'",id,version);
     action(id,version,SecurityUtils.current().id(),"TRANSFER","原审批人ID："+row.get("approver_user_id")+"；新审批人ID："+form.approverUserId()+"；"+form.reason(),null,null);
     overdueOne(id);
@@ -266,6 +345,8 @@ public class LeaveService {
     Long total=db.queryForObject("select count(*)"+query.sql(),Long.class,query.args().toArray());
     var args=new ArrayList<>(query.args());args.add(limit);args.add(offset);
     var rows=db.queryForList(listColumns()+query.sql()+" order by v.created_at desc,v.id desc limit ? offset ?",args.toArray());
+    CurrentUser user=SecurityUtils.current();
+    for(var row:rows)row.put("can_review",canReviewRow(row,user));
     return new PageResult<>(rows,total==null?0:total,page,limit);
   }
 
@@ -292,8 +373,16 @@ public class LeaveService {
       if ("returned".equals(view)) where+=" and r.status='RETURNED' and v.version_no=r.current_version";
     }
     else if ("pending".equals(view) || "reviewed".equals(view) || "overdue".equals(view)) {
-      where+="reviewed".equals(view)?" and exists(select 1 from leave_action a where a.request_id=r.id and a.version_no=v.version_no and a.actor_user_id=? and a.action in ('APPROVED','REJECTED'))":" and v.approver_user_id=?"; args.add(user.id());
-      where+="pending".equals(view)?" and v.status='PENDING'":"reviewed".equals(view)?" and v.status in ('APPROVED','REJECTED')":" and r.status='APPROVED' and v.version_no=r.current_version and v.end_at<now()";
+      if ("reviewed".equals(view)) {
+        where+=" and exists(select 1 from leave_action a where a.request_id=r.id and a.version_no=v.version_no and a.actor_user_id=? and a.action in ('APPROVED','REJECTED'))";
+        args.add(user.id());
+      } else if ("pending".equals(view)) {
+        where+=" and ((v.approver_user_id=? and v.approver_level<>'FINAL_REVIEW')"
+            +" or (v.approver_level='FINAL_REVIEW' and (exists(select 1 from sys_user_role ur where ur.user_id=? and ur.role_code='TRAINING_ADMIN')"
+            +" or exists(select 1 from area_manager_scope ams where ams.user_id=? and ams.station_id=v.station_id))))";
+        args.add(user.id());args.add(user.id());args.add(user.id());
+      }
+      where+="pending".equals(view)?" and v.status='PENDING'":("overdue".equals(view)?" and r.status='APPROVED' and v.version_no=r.current_version and v.end_at<now()":"");
     } else {
       if (!user.can("leave:view")) throw new BusinessException(403,"无权查看请假记录");
       var scope=permissions.employeeFilter("e"); where+=scope.sql(); args.addAll(scope.args());
@@ -316,7 +405,7 @@ public class LeaveService {
   private String listColumns() {
     return "select r.id request_id,r.status request_status,r.current_version,e.name employee_name,e.employee_no,"+
         "v.*,(select name from service_station where id=v.station_id) station_name,"+
-        "(select display_name from sys_user where id=v.approver_user_id) approver_name,"+
+        "(case when v.approver_level='FINAL_REVIEW' then '区域经理/培训管理员（或签）' else (select display_name from sys_user where id=v.approver_user_id) end) approver_name,"+
         "(select u.display_name from leave_action a join sys_user u on u.id=a.actor_user_id where a.request_id=r.id and a.version_no=v.version_no and a.action in ('APPROVED','REJECTED') order by a.id desc limit 1) reviewer_name,"+
         "(select a.actual_return_at from leave_action a where a.request_id=r.id and a.version_no=v.version_no and a.action='RETURN' order by a.id desc limit 1) actual_return_at,"+
         "(select a.actual_return_location from leave_action a where a.request_id=r.id and a.version_no=v.version_no and a.action='RETURN' order by a.id desc limit 1) actual_return_location,"+
@@ -331,9 +420,10 @@ public class LeaveService {
     CurrentUser user=SecurityUtils.current();
     if (!user.id().equals(((Number)row.get("user_id")).longValue()) && !SecurityUtils.admin(user)) {
       boolean selected=db.queryForObject("select count(*) from leave_request_version where request_id=? and approver_user_id=?",Integer.class,id,user.id())>0;
+      if (!selected) selected=db.queryForObject("select count(*) from leave_approval_stage where request_id=? and approver_user_id=?",Integer.class,id,user.id())>0;
       if (!selected) {permissions.require("leave:view");permissions.requireEmployee(((Number)row.get("employee_id")).longValue());}
     }
-    var versions=db.queryForList("select v.*,u.display_name approver_name from leave_request_version v join sys_user u on u.id=v.approver_user_id where v.request_id=? order by v.version_no desc",id);
+    var versions=db.queryForList("select v.*,case when v.approver_level='FINAL_REVIEW' then '区域经理/培训管理员（或签）' else u.display_name end approver_name from leave_request_version v join sys_user u on u.id=v.approver_user_id where v.request_id=? order by v.version_no desc",id);
     for(var item:versions)item.put("calculation_periods",LeaveDuration.calculate(local(item.get("start_at")),local(item.get("end_at"))).periods());
     return Map.of("request",row,
         "versions",versions,
@@ -405,6 +495,24 @@ public class LeaveService {
   private long employeeId(long user) {var rows=db.queryForList("select id from employee where user_id=? and status='ACTIVE'",Long.class,user);if(rows.isEmpty())throw bad("在职员工信息不存在");return rows.get(0);}
   private Long employeeStation(long user) {var rows=db.queryForList("select station_id from employee where user_id=? and status='ACTIVE'",Long.class,user);if(rows.isEmpty())throw bad("在职员工信息不存在");return rows.get(0);}
   private String approvalLevel(String durationLevel,Long station) {return station==null?"TRAINING_DIRECTOR":durationLevel;}
+  private boolean useMultiStage(Long station,int halfDays) {return station!=null&&halfDays>=2;}
+  private boolean isMultiStage(Map<String,Object> row) {return "MULTI_STAGE_V2".equals(String.valueOf(row.get("rule_version")));}
+  private boolean hasFinalApprover(Long station) {
+    if(station!=null && db.queryForObject("select count(*) from area_manager_scope a join sys_user u on u.id=a.user_id where a.station_id=? and u.enabled=true",Integer.class,station)>0) return true;
+    return db.queryForObject("select count(*) from sys_user_role r join sys_user u on u.id=r.user_id where r.role_code='TRAINING_ADMIN' and u.enabled=true",Integer.class)>0;
+  }
+  private boolean isFinalApprover(long userId,Long station) {
+    if(db.queryForObject("select count(*) from sys_user where id=? and enabled=true",Integer.class,userId)==0) return false;
+    return isAreaManagerFor(userId,station)||db.queryForObject("select count(*) from sys_user_role where user_id=? and role_code='TRAINING_ADMIN'",Integer.class,userId)>0;
+  }
+  private boolean isAreaManagerFor(long userId,Long station) {
+    return station!=null&&db.queryForObject("select count(*) from area_manager_scope where user_id=? and station_id=?",Integer.class,userId,station)>0;
+  }
+  private boolean canReviewRow(Map<String,Object> row,CurrentUser user) {
+    if(!"PENDING".equals(String.valueOf(row.get("status"))))return false;
+    if("FINAL_REVIEW".equals(String.valueOf(row.get("approver_level"))))return isFinalApprover(user.id(),stationId(row));
+    return row.get("approver_user_id") instanceof Number approver&&approver.longValue()==user.id();
+  }
   private Long stationId(Map<String,Object> row) {return row.get("station_id") instanceof Number value?value.longValue():null;}
   private void lockEmployee(long employee) {db.queryForMap("select id from employee where id=? for update",employee);}
   private Map<String,Object> locked(long id) {var employees=db.queryForList("select employee_id from leave_request where id=?",Long.class,id);if(employees.isEmpty())throw new BusinessException(404,"请假单不存在");lockEmployee(employees.get(0));return db.queryForMap("select * from leave_request where id=? for update",id);}
