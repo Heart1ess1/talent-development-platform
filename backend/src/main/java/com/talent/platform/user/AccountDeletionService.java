@@ -163,7 +163,7 @@ public class AccountDeletionService {
           and trim(json_value(raw_json,'$.employeeNo'))=?
           and cast(trim(json_value(raw_json,'$.employeeName')) as binary)=cast(? as binary))
         """,id,employeeNo,employeeName.trim());
-    for(String table:List.of("leave_reminder","leave_action","leave_request_version"))
+    for(String table:List.of("leave_approval_stage","leave_reminder","leave_action","leave_request_version"))
       db.update("delete d from "+table+" d join leave_request r on r.id=d.request_id where r.employee_id=?",id);
     db.update("delete k from leave_submission_key k join leave_request r on r.id=k.request_id where r.employee_id=?",id);
     db.update("delete from leave_request where employee_id=?",id);

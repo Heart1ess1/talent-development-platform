@@ -78,6 +78,10 @@ class AccountDeletionIntegrationTest {
     db.update("insert into leave_reminder(request_id,version_no,recipient_user_id,status) values(?,1,?,'CLOSED')",request,account);
     return request;
   }
+  void addMultiStage(long request,String firstStatus,String secondStatus) {
+    db.update("insert into leave_approval_stage(request_id,version_no,stage_no,stage_type,status,approver_user_id,decided_by_user_id,decided_at) values(?,1,1,'STATION_MANAGER',?,?,?,now())",request,firstStatus,account,account);
+    db.update("insert into leave_approval_stage(request_id,version_no,stage_no,stage_type,status,decided_by_user_id,decided_at) values(?,1,2,'FINAL_REVIEW',?,?,case when ?='WAITING' then null else now() end)",request,secondStatus,"WAITING".equals(secondStatus)?null:operator,secondStatus);
+  }
 
   @Test void employeeDeletionCleansPersonalRecordsAndPreservesOtherEmployeesAndSharedResources() {
     long task=insert("insert into challenge_task(title,description,deadline,created_by) values(?,'test',now(),?)",tag,operator);
@@ -205,6 +209,47 @@ class AccountDeletionIntegrationTest {
     long leave=completedLeave();
     db.update("update leave_request_version set status='PENDING',approver_user_id=? where request_id=?",account,leave);
     assertThatThrownBy(()->service.deleteAccount(account)).isInstanceOf(BusinessException.class).hasMessageContaining("审批");
+  }
+
+  @Test void employeeDeletionCleansMultiStageApprovalHistory() {
+    long returned=completedLeave();
+    addMultiStage(returned,"APPROVED","APPROVED");
+    long rejected=completedLeave();
+    db.update("update leave_request set status='REJECTED' where id=?",rejected);
+    db.update("update leave_request_version set status='REJECTED' where request_id=?",rejected);
+    addMultiStage(rejected,"REJECTED","WAITING");
+
+    service.deleteEmployee(employee);
+
+    assertThat(count("select count(*) from leave_approval_stage where request_id in (?,?)",returned,rejected)).isZero();
+    for(String table:List.of("leave_request_version","leave_action","leave_reminder"))
+      assertThat(count("select count(*) from "+table+" where request_id in (?,?)",returned,rejected)).as(table).isZero();
+    assertThat(count("select count(*) from leave_request where id in (?,?)",returned,rejected)).isZero();
+    assertThat(count("select count(*) from sys_user where id=?",account)).isZero();
+  }
+
+  @Test void accountDeletionCleansMultiStageApprovalHistory() {
+    long returned=completedLeave();
+    addMultiStage(returned,"APPROVED","APPROVED");
+
+    service.deleteAccount(account);
+
+    assertThat(count("select count(*) from leave_approval_stage where request_id=?",returned)).isZero();
+    for(String table:List.of("leave_request_version","leave_action","leave_reminder"))
+      assertThat(count("select count(*) from "+table+" where request_id=?",returned)).as(table).isZero();
+    assertThat(count("select count(*) from leave_request where id=?",returned)).isZero();
+    assertThat(count("select count(*) from sys_user where id=?",account)).isZero();
+  }
+
+  @Test void deletingApproverAccountKeepsStageHistoryWithoutAccountLink() {
+    long request=insert("insert into leave_request(employee_id,status) values(?,'RETURNED')",otherEmployee);
+    db.update("insert into leave_approval_stage(request_id,version_no,stage_no,stage_type,status,approver_user_id,decided_by_user_id,decided_at) values(?,1,1,'STATION_MANAGER','APPROVED',?,?,now())",request,account,account);
+
+    service.deleteAccount(account);
+
+    assertThat(count("select count(*) from leave_approval_stage where request_id=? and approver_user_id is null and decided_by_user_id is null and status='APPROVED'",request)).isEqualTo(1);
+    assertThat(count("select count(*) from leave_request where id=?",request)).isEqualTo(1);
+    assertThat(count("select count(*) from sys_user where id=?",account)).isZero();
   }
 
   @Test void unexpectedForeignReferenceRollsBackEveryPersonalDeletion() {

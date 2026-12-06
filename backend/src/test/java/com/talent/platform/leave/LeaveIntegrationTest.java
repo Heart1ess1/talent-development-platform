@@ -205,14 +205,28 @@ class LeaveIntegrationTest {
     assertThat(db.queryForObject("select status from leave_request where id=?",String.class,id)).isEqualTo("RETURNED");
   }
 
-  @Test void assignedEmployeeStillUsesDurationAndStationScope(){
+  @Test void assignedEmployeeUsesStationFirstThenAreaTrainingOrSign(){
     var start=day().plusDays(1).atTime(8,0);
-    assertThat(service.preview(start,start.withHour(12))).containsEntry("level","STATION_MANAGER");
-    assertThat(service.preview(start,start.withHour(18))).containsEntry("level","AREA_MANAGER");
-    assertThat(service.preview(start,start.plusDays(1).withHour(18))).containsEntry("level","TRAINING_DIRECTOR");
-    long id=service.submit(form(start,start.plusDays(1).withHour(18),director,null),null);
+    assertThat(service.preview(start,start.withHour(12))).containsEntry("level","STATION_MANAGER").containsEntry("multiStage",false);
+    assertThat(service.preview(start,start.withHour(18))).containsEntry("level","STATION_MANAGER").containsEntry("multiStage",true);
+    assertThat(service.preview(start,start.plusDays(1).withHour(18))).containsEntry("level","STATION_MANAGER").containsEntry("multiStage",true);
+    long id=service.submit(form(start,start.plusDays(1).withHour(18),stationManager,null),null);
+    approve(id,1,stationManager);
+    assertThat(db.queryForObject("select status from leave_request_version where request_id=? and version_no=1",String.class,id)).isEqualTo("PENDING");
+    assertThat(db.queryForObject("select approver_level from leave_request_version where request_id=? and version_no=1",String.class,id)).isEqualTo("FINAL_REVIEW");
+    login(areaManager);
+    var areaPending=service.list("pending",tag,null,null,null,null,null,null,null,1,20).records();
+    assertThat(areaPending).extracting(r->((Number)r.get("request_id")).longValue()).contains(id);
+    assertThat(areaPending).allMatch(r->Boolean.TRUE.equals(r.get("can_review")));
+    login(director);
+    var directorPending=service.list("pending",tag,null,null,null,null,null,null,null,1,20).records();
+    assertThat(directorPending).extracting(r->((Number)r.get("request_id")).longValue()).contains(id);
+    assertThat(directorPending).allMatch(r->Boolean.TRUE.equals(r.get("can_review")));
     approve(id,1,director);
     assertThat(db.queryForObject("select status from leave_request where id=?",String.class,id)).isEqualTo("APPROVED");
+    assertThat(db.queryForObject("select approver_level from leave_request_version where request_id=?",String.class,id)).isEqualTo("TRAINING_DIRECTOR");
+    login(areaManager);
+    assertThat(service.list("pending",tag,null,null,null,null,null,null,null,1,20).total()).isZero();
   }
 
   @Test void trainingApprovalExcludesDisabledAndUnrelatedRoles(){
@@ -260,24 +274,49 @@ class LeaveIntegrationTest {
 
   @Test void exactApprovalLevelAndScopeAreEnforced(){
     var start=day().plusDays(2).atTime(8,0);var end=start.withHour(18);
-    assertThatThrownBy(()->service.submit(form(start,end,stationManager,null),null)).isInstanceOf(BusinessException.class).hasMessageContaining("审批人");
+    assertThatThrownBy(()->service.submit(form(start,end,areaManager,null),null)).isInstanceOf(BusinessException.class).hasMessageContaining("审批人");
     assertThatThrownBy(()->service.submit(form(start,end,otherArea,null),null)).isInstanceOf(BusinessException.class);
-    long id=service.submit(form(start,end,areaManager,null),null);
-    login(stationManager);assertThatThrownBy(()->service.review(id,1,new LeaveService.ReviewForm("APPROVE",""))).isInstanceOf(BusinessException.class);
+    long id=service.submit(form(start,end,stationManager,null),null);
+    login(areaManager);assertThatThrownBy(()->service.review(id,1,new LeaveService.ReviewForm("APPROVE",""))).isInstanceOf(BusinessException.class);
+    approve(id,1,stationManager);
+    login(otherArea);assertThatThrownBy(()->service.review(id,1,new LeaveService.ReviewForm("APPROVE",""))).isInstanceOf(BusinessException.class);
     approve(id,1,areaManager);
-    login(employeeUser);assertThatThrownBy(()->service.submit(form(start.plusHours(1),end.plusHours(1),areaManager,null),null)).isInstanceOf(BusinessException.class).hasMessageContaining("时间段");
+    login(employeeUser);assertThatThrownBy(()->service.submit(form(start.plusHours(1),end.plusHours(1),stationManager,null),null)).isInstanceOf(BusinessException.class).hasMessageContaining("时间段");
     assertThat(permissions.permissions("AREA_MANAGER")).doesNotContain(Permissions.TASK_SCORE,Permissions.EVALUATION_MANAGE,Permissions.EXAM_MANAGE,Permissions.COURSE_MANAGE);
     assertThat(permissions.permissions("UNRECOGNIZED")).isEmpty();
   }
 
+  @Test void finalStageOrSignRejectClosesRequestAndClearsOtherTodo(){
+    var start=day().plusDays(4).atTime(8,0);
+    long id=service.submit(form(start,start.withHour(18),stationManager,null),null);
+    approve(id,1,stationManager);
+    login(director);
+    assertThat(service.list("pending",tag,null,null,null,null,null,null,null,1,20).total()).isEqualTo(1);
+    service.review(id,1,new LeaveService.ReviewForm("REJECT","不同意"));
+    assertThat(db.queryForObject("select status from leave_request where id=?",String.class,id)).isEqualTo("REJECTED");
+    login(areaManager);
+    assertThat(service.list("pending",tag,null,null,null,null,null,null,null,1,20).total()).isZero();
+  }
+
+  @Test void legacyInFlightSingleApproverFlowStillWorks(){
+    var start=day().plusDays(5).atTime(8,0);
+    long id=service.submit(form(start,start.withHour(18),stationManager,null),null);
+    db.update("update leave_request_version set rule_version='HALFDAY_V1',approver_level='AREA_MANAGER',approver_user_id=? where request_id=? and version_no=1",areaManager,id);
+    db.update("delete from leave_approval_stage where request_id=?",id);
+    approve(id,1,areaManager);
+    assertThat(db.queryForObject("select status from leave_request where id=?",String.class,id)).isEqualTo("APPROVED");
+  }
+
   @Test void changeKeepsOldDeadlineUntilApprovalAndRejectDoesNotReplaceIt(){
     long id=submitPast();approve(id,1,stationManager);login(employeeUser);
-    service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),director,1),id);
+    service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),stationManager,1),id);
     assertThat(count("select current_version from leave_request where id=?",id)).isEqualTo(1);
     assertThat(count("select count(*) from leave_reminder where request_id=? and status='OPEN'",id)).isEqualTo(2);
+    approve(id,2,stationManager);
     login(director);service.review(id,2,new LeaveService.ReviewForm("REJECT","理由不充分"));
     assertThat(count("select current_version from leave_request where id=?",id)).isEqualTo(1);
-    login(employeeUser);service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),director,1),id);
+    login(employeeUser);service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),stationManager,1),id);
+    approve(id,3,stationManager);
     approve(id,3,director);
     assertThat(count("select current_version from leave_request where id=?",id)).isEqualTo(3);
     assertThat(count("select count(*) from leave_reminder where request_id=? and status='OPEN'",id)).isZero();
@@ -286,7 +325,7 @@ class LeaveIntegrationTest {
 
   @Test void returnClosesPendingChange(){
     long id=submitPast();approve(id,1,stationManager);login(employeeUser);
-    service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),director,1),id);
+    service.submit(form(day().minusDays(1).atTime(8,0),day().plusDays(2).atTime(12,0),stationManager,1),id);
     service.returnFromLeave(id,new LeaveService.ReturnForm(day().minusDays(1).atTime(13,0),"测试回段地点","延迟返回",1));
     assertThat(db.queryForObject("select status from leave_request_version where request_id=? and version_no=2",String.class,id)).isEqualTo("WITHDRAWN");
     login(director);assertThatThrownBy(()->service.review(id,2,new LeaveService.ReviewForm("APPROVE",""))).isInstanceOf(BusinessException.class);
