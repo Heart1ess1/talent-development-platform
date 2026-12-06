@@ -267,14 +267,14 @@ header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;displ
   --el-menu-sub-item-height:var(--app-sidebar-sub-item-height);
   --el-menu-item-font-size:var(--app-sidebar-font-size);
   --el-menu-base-level-padding:var(--app-sidebar-padding-x);
-  padding:8px 10px 16px;
+  padding:var(--app-sidebar-menu-padding);
   border-right:0;
   background:transparent;
 }
 .sidebar :deep(.el-menu-item),
 .sidebar :deep(.el-sub-menu__title){
   height:var(--app-sidebar-item-height);
-  margin:2px 0;
+  margin:var(--app-sidebar-item-gap-y) 0;
   padding:0 var(--app-sidebar-padding-x);
   border-radius:var(--app-sidebar-radius);
   color:var(--app-sidebar-text-strong);
@@ -283,18 +283,23 @@ header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;displ
   line-height:var(--app-sidebar-item-height);
   transition:background-color var(--app-sidebar-transition),color var(--app-sidebar-transition);
 }
-.sidebar :deep(.el-sub-menu__title){padding-right:calc(var(--app-sidebar-padding-x) + 18px)}
+.sidebar :deep(.el-sub-menu__title){padding-right:calc(var(--app-sidebar-padding-x) + var(--app-sidebar-arrow-space))}
 .sidebar :deep(.el-menu-item:hover),
 .sidebar :deep(.el-sub-menu__title:hover){background:var(--app-sidebar-hover-bg)}
-.sidebar :deep(.menu-icon){width:18px;margin-right:10px;color:inherit;font-size:18px;opacity:.75;transition:opacity var(--app-sidebar-transition)}
+.sidebar :deep(.el-menu-item:focus-visible),
+.sidebar :deep(.el-sub-menu__title:focus-visible){
+  outline:var(--app-sidebar-focus-width) solid var(--app-primary);
+  outline-offset:var(--app-sidebar-focus-offset);
+}
+.sidebar :deep(.menu-icon){width:var(--app-sidebar-icon-size);margin-right:var(--app-sidebar-icon-gap);color:inherit;font-size:var(--app-sidebar-icon-size);opacity:.75;transition:opacity var(--app-sidebar-transition)}
 .sidebar :deep(.el-sub-menu__icon-arrow){right:var(--app-sidebar-padding-x);color:inherit;opacity:.5;transition:transform var(--el-transition-duration),opacity var(--app-sidebar-transition)}
-.sidebar :deep(.el-menu--inline){position:relative;padding:2px 0 6px}
-.sidebar :deep(.el-menu--inline)::before{content:"";position:absolute;top:4px;bottom:10px;left:calc(var(--app-sidebar-padding-x) + 9px);width:1px;background:var(--app-sidebar-guide)}
+.sidebar :deep(.el-menu--inline){position:relative;padding:var(--app-sidebar-inline-padding)}
+.sidebar :deep(.el-menu--inline)::before{content:"";position:absolute;top:var(--app-sidebar-guide-top);bottom:var(--app-sidebar-guide-bottom);left:calc(var(--app-sidebar-padding-x) + var(--app-sidebar-guide-offset));width:var(--app-sidebar-guide-width);background:var(--app-sidebar-guide)}
 .sidebar :deep(.el-menu--inline .el-menu-item){
   height:auto;
   min-height:var(--app-sidebar-sub-item-height);
-  margin:1px 0;
-  padding:7px var(--app-sidebar-padding-x) 7px var(--app-sidebar-sub-indent);
+  margin:var(--app-sidebar-sub-item-gap-y) 0;
+  padding:var(--app-sidebar-sub-padding-y) var(--app-sidebar-padding-x) var(--app-sidebar-sub-padding-y) var(--app-sidebar-sub-indent);
   border-radius:var(--app-sidebar-radius);
   color:var(--app-sidebar-text);
   font-size:var(--app-sidebar-sub-font-size);
@@ -302,14 +307,14 @@ header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;displ
   line-height:1.5;
   white-space:normal;
 }
-.sidebar :deep(.el-menu > .el-sub-menu){margin:4px 0 6px}
+.sidebar :deep(.el-menu > .el-sub-menu){margin:var(--app-sidebar-submenu-margin-top) 0 var(--app-sidebar-submenu-margin-bottom)}
 .sidebar :deep(.el-menu-item.is-active){
   background:var(--app-sidebar-active-bg);
   color:var(--app-primary);
   font-weight:600;
 }
 .sidebar :deep(.el-menu > .el-menu-item.is-active)::before{
-  content:"";position:absolute;top:50%;left:0;width:3px;height:18px;border-radius:0 3px 3px 0;background:var(--app-sidebar-indicator);transform:translateY(-50%);
+  content:"";position:absolute;top:50%;left:0;width:var(--app-sidebar-indicator-width);height:var(--app-sidebar-indicator-height);border-radius:0 var(--app-sidebar-indicator-radius) var(--app-sidebar-indicator-radius) 0;background:var(--app-sidebar-indicator);transform:translateY(-50%);
 }
 .sidebar :deep(.el-sub-menu.is-active > .el-sub-menu__title){color:var(--app-primary)}
 .sidebar :deep(.el-menu-item.is-active .menu-icon),
