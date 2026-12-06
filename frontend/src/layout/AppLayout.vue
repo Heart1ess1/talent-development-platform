@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
+import {computed,ref,type Component} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
-import {ArrowDown,CircleCheck,Loading,Lock,SwitchButton} from '@element-plus/icons-vue'
+import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
 import {useAuthStore} from '@/stores/auth'
 import {resolveAccessRedirect} from '@/router'
 import {avatarUrl,nameInitial} from '@/utils/avatar'
@@ -23,7 +23,7 @@ const accountEntryDescription=computed(()=>isEmployee.value
   ?'修改证件照、个人资料与登录密码'
   :'修改头像与登录密码'
 )
-type MenuItem={to?:string;label:string;permission?:string;children?:MenuItem[]}
+type MenuItem={to?:string;label:string;icon?:Component;permission?:string;children?:MenuItem[]}
 const examChildren=computed<MenuItem[]>(()=>{
   const children:MenuItem[]=auth.can('exam:manage')
     ?[
@@ -86,23 +86,23 @@ const evaluationChildren=computed<MenuItem[]>(()=>{
 })
 const menus=computed<MenuItem[]>(()=>{
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(auth.user?.role||''))return [
-    {to:'/dashboard',label:'进度概览'},
-    {label:'人员管理',children:personnelChildren.value},
-    {to:'/leave-requests',label:'请假审批'},
-    {label:'文件中心',children:fileChildren.value}
+    {to:'/dashboard',label:'进度概览',icon:Odometer},
+    {label:'人员管理',icon:User,children:personnelChildren.value},
+    {to:'/leave-requests',label:'请假审批',icon:Calendar},
+    {label:'文件中心',icon:FolderOpened,children:fileChildren.value}
   ]
   return [
-  {to:'/dashboard',label:'进度概览'},
+  {to:'/dashboard',label:'进度概览',icon:Odometer},
   ...(isEmployee.value
-    ?[{to:'/location-reports',label:'位置报备',permission:'employee:read'}]
-    :[{label:'人员管理',permission:'employee:read',children:personnelChildren.value}]
+    ?[{to:'/location-reports',label:'位置报备',permission:'employee:read',icon:Location}]
+    :[{label:'人员管理',permission:'employee:read',icon:User,children:personnelChildren.value}]
   ),
-  ...(isEmployee.value||auth.can('leave:view')?[{to:'/leave-requests',label:isEmployee.value?'我的请假':'请假审批'}]:[]),
-  {label:isEmployee.value?'课程学习':'课程管理',children:courseChildren.value},
-  {label:'文件中心',children:fileChildren.value},
+  ...(isEmployee.value||auth.can('leave:view')?[{to:'/leave-requests',label:isEmployee.value?'我的请假':'请假审批',icon:Calendar}]:[]),
+  {label:isEmployee.value?'课程学习':'课程管理',icon:Reading,children:courseChildren.value},
+  {label:'文件中心',icon:FolderOpened,children:fileChildren.value},
   ...(isEmployee.value
-    ?[{to:'/tasks',label:'我的任务'}]
-    :[{label:'闯关任务',children:[
+    ?[{to:'/tasks',label:'我的任务',icon:Tickets}]
+    :[{label:'闯关任务',icon:Aim,children:[
       ...(auth.can('task:manage')?[
         {to:'/training-plans/manage',label:'任务管理'},
         {to:'/training-plans/tasks',label:'任务编排'},
@@ -112,12 +112,12 @@ const menus=computed<MenuItem[]>(()=>{
       {to:'/task-scoring',label:'任务评分',permission:'task:score'}
     ]}]
   ),
-  {label:'综合评价',permission:'evaluation:view',children:evaluationChildren.value},
+  {label:'综合评价',icon:DataAnalysis,permission:'evaluation:view',children:evaluationChildren.value},
   ...(isEmployee.value
-    ?[{to:'/exams/my',label:'我的考试'},{to:'/exams/daily',label:'每日练习'}]
-    :[{label:'考试中心',children:examChildren.value}]
+    ?[{to:'/exams/my',label:'我的考试',icon:EditPen},{to:'/exams/daily',label:'每日练习',icon:Notebook}]
+    :[{label:'考试中心',icon:EditPen,children:examChildren.value}]
   ),
-  {to:'/users',label:'账号管理',permission:'user:employee:manage'}
+  {to:'/users',label:'账号管理',permission:'user:employee:manage',icon:Setting}
 ].filter(x=>!x.permission||auth.can(x.permission))})
 const activeMenuGroups=computed(()=>menus.value
   .filter(item=>item.children?.some(child=>child.to===route.path))
@@ -180,10 +180,16 @@ function handleUserCommand(command:string){
       <el-menu :default-active="route.path" :default-openeds="activeMenuGroups" router>
         <template v-for="m in menus" :key="m.to||m.label">
           <el-sub-menu v-if="m.children?.length" :index="m.label">
-            <template #title>{{m.label}}</template>
+            <template #title>
+              <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
+              <span class="menu-label">{{m.label}}</span>
+            </template>
             <el-menu-item v-for="child in m.children" :key="child.to" :index="child.to">{{child.label}}</el-menu-item>
           </el-sub-menu>
-          <el-menu-item v-else :index="m.to">{{m.label}}</el-menu-item>
+          <el-menu-item v-else :index="m.to">
+            <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
+            <span class="menu-label">{{m.label}}</span>
+          </el-menu-item>
         </template>
       </el-menu>
     </el-aside>
@@ -247,15 +253,67 @@ function handleUserCommand(command:string){
 
 <style scoped>
 .shell{min-height:100vh}
-.sidebar{background:#f7f7f7;border-right:1px solid var(--app-border)}
+.sidebar{background:var(--app-sidebar-bg);border-right:1px solid var(--app-border)}
 .brand,.mobile-brand{height:64px;display:flex;align-items:center;font-size:20px;font-weight:700;padding:0 22px;color:var(--app-primary)}
 header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;display:flex;align-items:center;justify-content:space-between}
 .brand{background:var(--app-primary);color:#fff}
 .mobile-brand{padding:0;color:#fff}
-.sidebar :deep(.el-menu){border-right:0;background:transparent;--el-menu-item-font-size:18px;--el-menu-text-color:#606060;--el-menu-hover-bg-color:#eeeeee}
-.sidebar :deep(.el-menu-item),.sidebar :deep(.el-sub-menu__title){font-size:18px;font-weight:500}
-.sidebar :deep(.el-sub-menu .el-menu-item){height:auto;min-height:50px;padding:12px 16px 12px 32px;line-height:1.5;white-space:normal}
-.sidebar :deep(.el-menu-item.is-active){border-left:4px solid var(--app-primary);background:var(--app-primary-soft);color:var(--app-primary);font-weight:600}
+.sidebar :deep(.el-menu){
+  --el-menu-bg-color:transparent;
+  --el-menu-text-color:var(--app-sidebar-text);
+  --el-menu-active-color:var(--app-primary);
+  --el-menu-hover-bg-color:var(--app-sidebar-hover-bg);
+  --el-menu-item-height:var(--app-sidebar-item-height);
+  --el-menu-sub-item-height:var(--app-sidebar-sub-item-height);
+  --el-menu-item-font-size:var(--app-sidebar-font-size);
+  --el-menu-base-level-padding:var(--app-sidebar-padding-x);
+  padding:8px 10px 16px;
+  border-right:0;
+  background:transparent;
+}
+.sidebar :deep(.el-menu-item),
+.sidebar :deep(.el-sub-menu__title){
+  height:var(--app-sidebar-item-height);
+  margin:2px 0;
+  padding:0 var(--app-sidebar-padding-x);
+  border-radius:var(--app-sidebar-radius);
+  color:var(--app-sidebar-text-strong);
+  font-size:var(--app-sidebar-font-size);
+  font-weight:600;
+  line-height:var(--app-sidebar-item-height);
+  transition:background-color var(--app-sidebar-transition),color var(--app-sidebar-transition);
+}
+.sidebar :deep(.el-sub-menu__title){padding-right:calc(var(--app-sidebar-padding-x) + 18px)}
+.sidebar :deep(.el-menu-item:hover),
+.sidebar :deep(.el-sub-menu__title:hover){background:var(--app-sidebar-hover-bg)}
+.sidebar :deep(.menu-icon){width:18px;margin-right:10px;color:inherit;font-size:18px;opacity:.75;transition:opacity var(--app-sidebar-transition)}
+.sidebar :deep(.el-sub-menu__icon-arrow){right:var(--app-sidebar-padding-x);color:inherit;opacity:.5;transition:transform var(--el-transition-duration),opacity var(--app-sidebar-transition)}
+.sidebar :deep(.el-menu--inline){position:relative;padding:2px 0 6px}
+.sidebar :deep(.el-menu--inline)::before{content:"";position:absolute;top:4px;bottom:10px;left:calc(var(--app-sidebar-padding-x) + 9px);width:1px;background:var(--app-sidebar-guide)}
+.sidebar :deep(.el-menu--inline .el-menu-item){
+  height:auto;
+  min-height:var(--app-sidebar-sub-item-height);
+  margin:1px 0;
+  padding:7px var(--app-sidebar-padding-x) 7px var(--app-sidebar-sub-indent);
+  border-radius:var(--app-sidebar-radius);
+  color:var(--app-sidebar-text);
+  font-size:var(--app-sidebar-sub-font-size);
+  font-weight:400;
+  line-height:1.5;
+  white-space:normal;
+}
+.sidebar :deep(.el-menu > .el-sub-menu){margin:4px 0 6px}
+.sidebar :deep(.el-menu-item.is-active){
+  background:var(--app-sidebar-active-bg);
+  color:var(--app-primary);
+  font-weight:600;
+}
+.sidebar :deep(.el-menu > .el-menu-item.is-active)::before{
+  content:"";position:absolute;top:50%;left:0;width:3px;height:18px;border-radius:0 3px 3px 0;background:var(--app-sidebar-indicator);transform:translateY(-50%);
+}
+.sidebar :deep(.el-sub-menu.is-active > .el-sub-menu__title){color:var(--app-primary)}
+.sidebar :deep(.el-menu-item.is-active .menu-icon),
+.sidebar :deep(.el-sub-menu.is-active > .el-sub-menu__title .menu-icon){opacity:1}
 .profile-trigger{position:relative;display:flex;align-items:center;gap:10px;min-height:46px;padding:5px 8px 5px 6px;border:0;border-radius:10px;color:inherit;background:transparent;font:inherit;text-align:left;cursor:pointer;transition:background .18s ease}
 .profile-trigger:hover{background:rgba(255,255,255,.14)}
 .profile-trigger:focus-visible{background:rgba(255,255,255,.14);outline:2px solid #fff;outline-offset:2px}

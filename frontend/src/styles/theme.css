@@ -9,6 +9,23 @@
   --app-text: #303030;
   --app-text-muted: #858585;
 
+  /* Shared sidebar navigation scale: reuse these tokens for follow-up page polish. */
+  --app-sidebar-bg: #f7f7f7;
+  --app-sidebar-text: #5a5a5a;
+  --app-sidebar-text-strong: #2f2f2f;
+  --app-sidebar-hover-bg: #ededed;
+  --app-sidebar-active-bg: var(--app-primary-soft);
+  --app-sidebar-indicator: var(--app-primary);
+  --app-sidebar-guide: #dedede;
+  --app-sidebar-radius: 8px;
+  --app-sidebar-item-height: 44px;
+  --app-sidebar-sub-item-height: 38px;
+  --app-sidebar-padding-x: 12px;
+  --app-sidebar-sub-indent: 52px;
+  --app-sidebar-font-size: 16px;
+  --app-sidebar-sub-font-size: 14px;
+  --app-sidebar-transition: 160ms ease;
+
   --el-color-primary: var(--app-primary);
   --el-color-primary-rgb: 217, 0, 27;
   --el-color-primary-light-3: #e44d5f;
