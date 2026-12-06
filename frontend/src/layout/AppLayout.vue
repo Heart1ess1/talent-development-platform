@@ -13,22 +13,38 @@ import ComplianceFooter from '@/components/ComplianceFooter.vue'
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
 /** 让 Element Plus 菜单项与子菜单标题进入 Tab 顺序，并支持回车/空格激活。 */
 const menuKeyboardCleanup=new WeakMap<HTMLElement,()=>void>()
+const menuKeyboardTargets=new WeakMap<HTMLElement,HTMLElement>()
+function syncSubmenuSemantics(el:HTMLElement,title:HTMLElement){
+  title.setAttribute('role','button')
+  title.setAttribute('aria-haspopup','true')
+  const expanded=el.getAttribute('aria-expanded')==='true'||el.classList.contains('is-opened')
+  title.setAttribute('aria-expanded',expanded?'true':'false')
+}
 const vMenuKeyboard:Directive<HTMLElement>={
   mounted(el){
-    const target=el.matches('.el-menu-item')?el:el.querySelector<HTMLElement>(':scope > .el-sub-menu__title')
+    const isMenuItem=el.matches('.el-menu-item')
+    const target=isMenuItem?el:el.querySelector<HTMLElement>(':scope > .el-sub-menu__title')
     if(!target)return
+    menuKeyboardTargets.set(el,target)
     target.tabIndex=0
+    if(!isMenuItem)syncSubmenuSemantics(el,target)
     const onKeydown=(event:KeyboardEvent)=>{
-      if(event.repeat||(event.key!=='Enter'&&event.key!==' '&&event.key!=='Spacebar'))return
+      if(event.key!=='Enter'&&event.key!==' '&&event.key!=='Spacebar')return
       event.preventDefault()
+      if(event.repeat)return
       target.click()
     }
     target.addEventListener('keydown',onKeydown)
     menuKeyboardCleanup.set(el,()=>target.removeEventListener('keydown',onKeydown))
   },
+  updated(el){
+    const target=menuKeyboardTargets.get(el)
+    if(target&&!el.matches('.el-menu-item'))syncSubmenuSemantics(el,target)
+  },
   unmounted(el){
     menuKeyboardCleanup.get(el)?.()
     menuKeyboardCleanup.delete(el)
+    menuKeyboardTargets.delete(el)
   }
 }
 const userInitials=computed(()=>{
