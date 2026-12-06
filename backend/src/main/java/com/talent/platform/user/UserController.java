@@ -402,5 +402,5 @@ public class UserController {
     Integer count=db.queryForObject("select count(*) from leave_request_version v join leave_request r on r.id=v.request_id where v.approver_user_id=? and v.approver_level=? and (v.status='PENDING' or (v.version_no=r.current_version and r.status='APPROVED'))",Integer.class,id,level);
     if(count!=null&&count>0)throw new BusinessException(409,"该身份仍有请假审批或未销假责任，请先转交");
   }
-  private void ensureLeaveTransfer(Long id){db.queryForList("select id from sys_user where id=? for update",id);Integer n=db.queryForObject("select count(*) from leave_request_version v join leave_request r on r.id=v.request_id where v.approver_user_id=? and (v.status='PENDING' or (v.version_no=r.current_version and r.status='APPROVED'))",Integer.class,id);if(n!=null&&n>0)throw new BusinessException(409,"该账号仍有请假审批或未销假责任，请先转交");}
+  private void ensureLeaveTransfer(Long id){db.queryForList("select id from sys_user where id=? for update",id);Integer n=db.queryForObject("select count(*) from leave_request_version v join leave_request r on r.id=v.request_id where v.approver_user_id=? and v.approver_level<>'FINAL_REVIEW' and (v.status='PENDING' or (v.version_no=r.current_version and r.status='APPROVED'))",Integer.class,id);if(n!=null&&n>0)throw new BusinessException(409,"该账号仍有请假审批或未销假责任，请先转交");}
 }
