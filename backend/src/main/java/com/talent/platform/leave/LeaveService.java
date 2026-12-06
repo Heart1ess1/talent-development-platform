@@ -216,6 +216,7 @@ public class LeaveService {
       if("REJECT".equals(form.action())) { rejectMultiStage(requestId,version,stage,form,user); return; }
       validateComment(form);
       finishStage(stage,user.id(),"APPROVED");
+      if(!hasFinalApprover(station)) throw bad("当前没有可用的区域经理或培训管理员审批账号，请联系管理员先配置末级审批人");
       db.update("update leave_approval_stage set status='PENDING' where request_id=? and version_no=? and stage_no=2 and status='WAITING'",requestId,version);
       db.update("update leave_request_version set approver_level='FINAL_REVIEW' where request_id=? and version_no=?",requestId,version);
       action(requestId,version,user.id(),"APPROVED",form.comment(),null,null);

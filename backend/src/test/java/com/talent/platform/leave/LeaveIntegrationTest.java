@@ -361,6 +361,31 @@ class LeaveIntegrationTest {
     assertThat(count("select count(*) from leave_reminder where request_id=? and recipient_user_id=? and status='OPEN'",id,replacement)).isEqualTo(1);
   }
 
+  @Test void stationManagerCanBeDisabledAfterCompletingFirstStage(){
+    var start=day().plusDays(2).atTime(8,0);
+    long id=service.submit(form(start,start.withHour(18),stationManager,null),null);
+    approve(id,1,stationManager);
+    long superAdmin=user("-super","SUPER_ADMIN");login(superAdmin);
+    accounts.enabled(stationManager,new UserController.EnableRequest(false));
+    assertThat(count("select count(*) from sys_user where id=? and enabled=false",stationManager)).isEqualTo(1);
+    login(areaManager);
+    service.review(id,1,new LeaveService.ReviewForm("APPROVE","同意"));
+    assertThat(db.queryForObject("select status from leave_request where id=?",String.class,id)).isEqualTo("APPROVED");
+  }
+
+  @Test void firstStageCannotAdvanceWhenNoFinalApproverRemains(){
+    var start=day().plusDays(2).atTime(8,0);
+    long id=service.submit(form(start,start.withHour(18),stationManager,null),null);
+    db.update("delete from area_manager_scope where station_id=?",station);
+    db.update("update sys_user set enabled=false where id in (select user_id from sys_user_role where role_code='TRAINING_ADMIN')");
+    login(stationManager);
+    assertThatThrownBy(()->service.review(id,1,new LeaveService.ReviewForm("APPROVE","同意")))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("末级审批人");
+    assertThat(count("select count(*) from leave_approval_stage where request_id=? and stage_no=1 and status='PENDING'",id)).isEqualTo(1);
+    assertThat(count("select count(*) from leave_approval_stage where request_id=? and stage_no=2 and status='WAITING'",id)).isEqualTo(1);
+    assertThat(count("select count(*) from leave_request_version where request_id=? and approver_level='STATION_MANAGER' and status='PENDING'",id)).isEqualTo(1);
+  }
+
   @Test void outsidersCannotReadAndRejectedHistoryRemainsVisible(){
     long id=submitPast();login(otherArea);
     assertThatThrownBy(()->service.detail(id)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
