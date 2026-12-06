@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,type Component} from 'vue'
+import {computed,ref,type Component,type Directive} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
@@ -11,6 +11,26 @@ import {clearRoleTodos,loadRoleTodos} from '@/utils/roleTodo'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
 
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
+/** 让 Element Plus 菜单项与子菜单标题进入 Tab 顺序，并支持回车/空格激活。 */
+const menuKeyboardCleanup=new WeakMap<HTMLElement,()=>void>()
+const vMenuKeyboard:Directive<HTMLElement>={
+  mounted(el){
+    const target=el.matches('.el-menu-item')?el:el.querySelector<HTMLElement>(':scope > .el-sub-menu__title')
+    if(!target)return
+    target.tabIndex=0
+    const onKeydown=(event:KeyboardEvent)=>{
+      if(event.repeat||(event.key!=='Enter'&&event.key!==' '&&event.key!=='Spacebar'))return
+      event.preventDefault()
+      target.click()
+    }
+    target.addEventListener('keydown',onKeydown)
+    menuKeyboardCleanup.set(el,()=>target.removeEventListener('keydown',onKeydown))
+  },
+  unmounted(el){
+    menuKeyboardCleanup.get(el)?.()
+    menuKeyboardCleanup.delete(el)
+  }
+}
 const userInitials=computed(()=>{
   const name=auth.user?.displayName?.trim()||auth.user?.username||'用户'
   return nameInitial(name)
@@ -179,14 +199,14 @@ function handleUserCommand(command:string){
       <div class="brand">人才培养平台</div>
       <el-menu :default-active="route.path" :default-openeds="activeMenuGroups" router>
         <template v-for="m in menus" :key="m.to||m.label">
-          <el-sub-menu v-if="m.children?.length" :index="m.label">
+          <el-sub-menu v-if="m.children?.length" v-menu-keyboard :index="m.label">
             <template #title>
               <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
               <span class="menu-label">{{m.label}}</span>
             </template>
-            <el-menu-item v-for="child in m.children" :key="child.to" :index="child.to">{{child.label}}</el-menu-item>
+            <el-menu-item v-for="child in m.children" :key="child.to" v-menu-keyboard :index="child.to">{{child.label}}</el-menu-item>
           </el-sub-menu>
-          <el-menu-item v-else :index="m.to">
+          <el-menu-item v-else v-menu-keyboard :index="m.to">
             <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
             <span class="menu-label">{{m.label}}</span>
           </el-menu-item>
