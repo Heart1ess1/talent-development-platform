@@ -5,7 +5,9 @@
 --
 -- 执行方式（项目根目录，PowerShell）：
 --   docker cp backend\dev-scripts\demo-portrait\cleanup-demo-portrait.sql talent-platform-mysql-1:/tmp/cleanup-demo-portrait.sql
---   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "source /tmp/cleanup-demo-portrait.sql"
+--   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "SET @demo_portrait_confirmed=1; source /tmp/cleanup-demo-portrait.sql"
+-- 注意：脚本开头的护栏要求 DATABASE() 为 talent_platform 且已显式传入 @demo_portrait_confirmed=1，
+--       任一条件不满足会直接报错中止，不会执行任何删除。
 --
 -- 删除范围：
 --   1) 名称带 [DEMO] 前缀的课程/场次/课件/培养计划/闯关任务/试卷/考试计划及其全部子数据；
@@ -16,15 +18,43 @@
 USE talent_platform;
 SET NAMES utf8mb4;
 
+-- -------------------------------------------------------------------------------------
+-- 0. 环境护栏：必须是本地演示库且调用方显式确认；
+--    任一条件不满足时下面的动态语句会引用不存在的表而报错，mysql 客户端随即中止脚本。
+-- -------------------------------------------------------------------------------------
+SET @demo_guard := IF(DATABASE() = 'talent_platform' AND IFNULL(@demo_portrait_confirmed, 0) = 1,
+                      'SELECT 1',
+                      'SELECT 1 FROM `ABORT_非本地演示库或未显式确认_脚本已中止`');
+PREPARE demo_guard_stmt FROM @demo_guard;
+EXECUTE demo_guard_stmt;
+DEALLOCATE PREPARE demo_guard_stmt;
+
 SET @admin := 3;
+
+-- 绩效分组只删“成员全部是演示员工”的组：先把这些组 id 落到临时表，再按 id 删成员和分组；
+-- 含真实成员的分组保持不动（成员表 group_id 外键为 RESTRICT，必须先删成员再删分组）。
+DROP TEMPORARY TABLE IF EXISTS demo_perf_group_ids;
+CREATE TEMPORARY TABLE demo_perf_group_ids (id BIGINT PRIMARY KEY);
+INSERT INTO demo_perf_group_ids(id)
+SELECT g.id FROM monthly_performance_group g
+ WHERE g.talent_batch_id = 1 AND g.version = 1 AND g.created_by = @admin
+   AND g.period_month BETWEEN '2026-07-01' AND '2026-11-01'
+   AND EXISTS (SELECT 1 FROM monthly_performance_member m JOIN employee e ON e.id = m.employee_id
+                WHERE m.group_id = g.id AND e.employee_no LIKE 'DEMO2026%')
+   AND NOT EXISTS (SELECT 1 FROM monthly_performance_member m JOIN employee e ON e.id = m.employee_id
+                    WHERE m.group_id = g.id AND e.employee_no NOT LIKE 'DEMO2026%');
+
+DELETE m FROM monthly_performance_member m
+  JOIN demo_perf_group_ids d ON d.id = m.group_id;
+
+DELETE g FROM monthly_performance_group g
+  JOIN demo_perf_group_ids d ON d.id = g.id;
+
+DROP TEMPORARY TABLE demo_perf_group_ids;
 
 DELETE m FROM monthly_performance_member m
   JOIN employee e ON e.id = m.employee_id
  WHERE e.employee_no LIKE 'DEMO2026%';
-
-DELETE g FROM monthly_performance_group g
- WHERE g.talent_batch_id = 1 AND g.version = 1 AND g.created_by = @admin
-   AND g.period_month BETWEEN '2026-07-01' AND '2026-11-01';
 
 DELETE ss FROM score_summary ss
   JOIN employee e ON e.id = ss.employee_id

@@ -5,7 +5,9 @@
 --
 -- 执行方式（项目根目录，PowerShell；已在本地验证）：
 --   docker cp backend\dev-scripts\demo-portrait\seed-demo-portrait.sql talent-platform-mysql-1:/tmp/seed-demo-portrait.sql
---   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "source /tmp/seed-demo-portrait.sql"
+--   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "SET @demo_portrait_confirmed=1; source /tmp/seed-demo-portrait.sql"
+-- 注意：脚本开头的护栏要求 DATABASE() 为 talent_platform 且已显式传入 @demo_portrait_confirmed=1，
+--       任一条件不满足会直接报错中止，不会执行任何删除或写入。
 --
 -- 幂等性：脚本第 1 段先删除自己上次写入的数据（[DEMO] 前缀的课程/任务/考试实体 +
 --         DEMO2026* 演示员工的过程数据），再重新生成；重复执行不会产生重复或错乱数据。
@@ -21,20 +23,48 @@
 USE talent_platform;
 SET NAMES utf8mb4;
 
+-- -------------------------------------------------------------------------------------
+-- 0. 环境护栏：必须是本地演示库且调用方显式确认；
+--    任一条件不满足时下面的动态语句会引用不存在的表而报错，mysql 客户端随即中止脚本。
+-- -------------------------------------------------------------------------------------
+SET @demo_guard := IF(DATABASE() = 'talent_platform' AND IFNULL(@demo_portrait_confirmed, 0) = 1,
+                      'SELECT 1',
+                      'SELECT 1 FROM `ABORT_非本地演示库或未显式确认_脚本已中止`');
+PREPARE demo_guard_stmt FROM @demo_guard;
+EXECUTE demo_guard_stmt;
+DEALLOCATE PREPARE demo_guard_stmt;
+
 SET @ref    := '2026-12-16 00:00:00';   -- 演示数据参照“今天”
 SET @admin  := 3;                        -- sys_user: 培训管理员，作为创建人/签到操作人
 SET @mentor := 4;                        -- sys_user: 导师，作为评分人与调站审批人
 
 -- -------------------------------------------------------------------------------------
 -- 1. 删除本脚本上次写入的数据（与 cleanup-demo-portrait.sql 完全一致）
+--    绩效分组只删“成员全部是演示员工”的组：先把这些组 id 落到临时表，再按 id 删成员和分组；
+--    含真实成员的分组保持不动（成员表 group_id 外键为 RESTRICT，必须先删成员再删分组）。
 -- -------------------------------------------------------------------------------------
+DROP TEMPORARY TABLE IF EXISTS demo_perf_group_ids;
+CREATE TEMPORARY TABLE demo_perf_group_ids (id BIGINT PRIMARY KEY);
+INSERT INTO demo_perf_group_ids(id)
+SELECT g.id FROM monthly_performance_group g
+ WHERE g.talent_batch_id = 1 AND g.version = 1 AND g.created_by = @admin
+   AND g.period_month BETWEEN '2026-07-01' AND '2026-11-01'
+   AND EXISTS (SELECT 1 FROM monthly_performance_member m JOIN employee e ON e.id = m.employee_id
+                WHERE m.group_id = g.id AND e.employee_no LIKE 'DEMO2026%')
+   AND NOT EXISTS (SELECT 1 FROM monthly_performance_member m JOIN employee e ON e.id = m.employee_id
+                    WHERE m.group_id = g.id AND e.employee_no NOT LIKE 'DEMO2026%');
+
+DELETE m FROM monthly_performance_member m
+  JOIN demo_perf_group_ids d ON d.id = m.group_id;
+
+DELETE g FROM monthly_performance_group g
+  JOIN demo_perf_group_ids d ON d.id = g.id;
+
+DROP TEMPORARY TABLE demo_perf_group_ids;
+
 DELETE m FROM monthly_performance_member m
   JOIN employee e ON e.id = m.employee_id
  WHERE e.employee_no LIKE 'DEMO2026%';
-
-DELETE g FROM monthly_performance_group g
- WHERE g.talent_batch_id = 1 AND g.version = 1 AND g.created_by = @admin
-   AND g.period_month BETWEEN '2026-07-01' AND '2026-11-01';
 
 DELETE ss FROM score_summary ss
   JOIN employee e ON e.id = ss.employee_id
