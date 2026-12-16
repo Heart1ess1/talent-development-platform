@@ -72,7 +72,7 @@ public class PermissionService {
     if(KNOWN_ROLES.contains(role))p.add(Permissions.EMPLOYEE_READ);
     if(KNOWN_ROLES.contains(role))p.add(Permissions.FILE_VIEW);
     if(!List.of("AREA_MANAGER","TRAINING_DIRECTOR").contains(role))p.add(Permissions.EVALUATION_VIEW);
-    if(List.of("MENTOR","STATION_MANAGER","AREA_MANAGER","TRAINING_DIRECTOR","TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(role))p.add(Permissions.EMPLOYEE_PORTRAIT_VIEW);
+    if(List.of("EMPLOYEE","MENTOR","STATION_MANAGER","AREA_MANAGER","TRAINING_DIRECTOR","TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(role))p.add(Permissions.EMPLOYEE_PORTRAIT_VIEW);
     if(List.of("MENTOR","STATION_MANAGER","TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(role))p.add(Permissions.TASK_SCORE);
     if(List.of("STATION_MANAGER","AREA_MANAGER","TRAINING_DIRECTOR","TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(role))p.add(Permissions.LEAVE_VIEW);
     if(List.of("MENTOR","STATION_MANAGER","TRAINING_ADMIN").contains(role))p.add(Permissions.EVALUATION_SUBMIT);

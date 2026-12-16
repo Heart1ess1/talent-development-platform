@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,reactive,ref} from 'vue'
+import {useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
-import {Delete,Upload} from '@element-plus/icons-vue'
+import {DataAnalysis,Delete,Upload} from '@element-plus/icons-vue'
 import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
 import {avatarUrl,nameInitial} from '@/utils/avatar'
@@ -9,6 +10,7 @@ import {roleLabel} from '@/utils/role'
 import {loadDictionaryValues,type DictionaryOption} from '@/utils/masterData'
 
 const auth=useAuthStore()
+const router=useRouter()
 const isEmployee=computed(()=>auth.user?.role==='EMPLOYEE')
 const stations=ref<any[]>([])
 const educationOptions=ref<DictionaryOption[]>([])
@@ -145,6 +147,7 @@ onMounted(async()=>{
         <h2>{{isEmployee?'个人资料':'账号设置'}}</h2>
 
       </div>
+      <el-button v-if="isEmployee" type="primary" :icon="DataAnalysis" @click="router.push('/my-portrait')">查看我的培养画像</el-button>
     </div>
     <el-alert v-if="auth.user?.mustChangePassword" title="当前使用临时密码，修改后才能使用其他功能" type="warning" show-icon :closable="false"/>
     <el-row :gutter="16" style="margin-top:16px">

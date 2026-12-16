@@ -55,6 +55,7 @@ const routes=[
     {path:'dictionaries',component:()=>import('@/views/DictionaryManagementView.vue'),meta:{permission:'master:manage',title:'字典值管理'}},
     {path:'users',component:()=>import('@/views/UsersView.vue'),meta:{permission:'user:employee:manage',title:'账号管理'}},
     {path:'profile',component:()=>import('@/views/ProfileView.vue'),meta:{title:'账号设置'}},
+    {path:'my-portrait',component:()=>import('@/views/MyPortraitView.vue'),meta:{title:'我的培养画像'}},
     {path:':pathMatch(.*)*',component:()=>import('@/views/NotFoundView.vue'),meta:{title:'页面不存在'}}
   ]}
 ];
@@ -73,6 +74,7 @@ export function resolveAccessRedirect(to:{path:string;fullPath?:string;meta:Rout
   const filesAllowed=to.path==='/files'||to.path.startsWith('/files/');
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!filesAllowed&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
   if(role==='EMPLOYEE'&&to.path==='/employee-directory')return '/profile';
+  if(role!=='EMPLOYEE'&&to.path==='/my-portrait')return '/dashboard';
   if(role==='EMPLOYEE'&&to.path.startsWith('/evaluation/')&&to.path!=='/evaluation/results')return '/evaluation/results';
   if(role==='EMPLOYEE'&&['/courses/manage','/courses/sessions','/courses/materials'].includes(to.path))return '/courses/learning';
   if(role!=='EMPLOYEE'&&['/courses/my','/courses/learning'].includes(to.path))return a.can('course:manage')?'/courses/manage':'/courses/attendance';

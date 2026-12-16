@@ -15,9 +15,11 @@ public final class EmployeePortraitDtos {
   public record Metric(String key,String label,BigDecimal value,Long numerator,Long denominator,
       String unit,String state,String note) {}
   public record ChartItem(String key,String label,BigDecimal value,BigDecimal maxValue,String meta) {}
+  public record ExamTrendItem(String key,String label,BigDecimal value,BigDecimal maxValue,String meta,
+      Integer rank,Integer participants) {}
   public record Overview(EmployeeSummary employee,LatestLocation latestLocation,List<Metric> metrics,
-      List<ChartItem> taskStatus,List<ChartItem> courseParticipation,List<ChartItem> examTrend,
-      List<ChartItem> monthlyEvaluationTrend,List<ChartItem> quarterlyEvaluationTrend,
+      List<ChartItem> taskStatus,List<ChartItem> courseParticipation,List<ExamTrendItem> examTrend,
+      List<ChartItem> practiceTrend,List<ChartItem> monthlyEvaluationTrend,List<ChartItem> quarterlyEvaluationTrend,
       LocalDateTime fetchedAt) {}
 
   public record CourseSession(Long id,String courseName,String sessionTitle,LocalDateTime startsAt,
