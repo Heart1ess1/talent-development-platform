@@ -57,55 +57,45 @@ class EmployeePortraitServiceTest {
     assertThat(service.stations(3L).history()).singleElement().extracting(EmployeePortraitDtos.StationHistory::comment).isEqualTo("内部审批意见");
   }
 
-  @Test void examRankHandlesTiesAndSingleParticipant(){
-    var scores=List.of(new BigDecimal("90"),new BigDecimal("80"),new BigDecimal("80"),new BigDecimal("70"));
-    var first=EmployeePortraitService.examRank(scores,new BigDecimal("90"));
-    assertThat(first.rank()).isEqualTo(1);assertThat(first.participants()).isEqualTo(4);
-    var tied=EmployeePortraitService.examRank(scores,new BigDecimal("80"));
-    assertThat(tied.rank()).isEqualTo(2);assertThat(tied.participants()).isEqualTo(4);
-    var afterTie=EmployeePortraitService.examRank(scores,new BigDecimal("70"));
-    assertThat(afterTie.rank()).isEqualTo(4);assertThat(afterTie.participants()).isEqualTo(4);
-    var single=EmployeePortraitService.examRank(List.of(new BigDecimal("95")),new BigDecimal("95"));
-    assertThat(single.rank()).isEqualTo(1);assertThat(single.participants()).isEqualTo(1);
-    assertThat(EmployeePortraitService.examRank(List.of(),new BigDecimal("95"))).isNull();
-    assertThat(EmployeePortraitService.examRank(scores,null)).isNull();
-    assertThat(EmployeePortraitService.examRank(scores,new BigDecimal("60"))).isNull();
-  }
-
   @Test void overviewExamTrendCarriesRankAndParticipants(){
     var q=mock(EmployeePortraitQuery.class);var service=new EmployeePortraitService(q);
-    when(q.employee(4L)).thenReturn(new HashMap<>(Map.of("id",4L,"employee_no","004","name","赵六")));
-    when(q.latestLocation(4L)).thenReturn(Map.of());
-    when(q.taskMetrics(4L)).thenReturn(Map.of("total",0L,"approved",0L,"not_submitted",0L,"pending_review",0L,"returned_count",0L,"overdue",0L));
-    when(q.materialMetrics(4L)).thenReturn(Map.of("total",0L,"viewed",0L));
-    when(q.examMetrics(4L)).thenReturn(Map.of("total",1L,"completed",1L,"absent",0L));
-    when(q.publishedExamTrend(4L)).thenReturn(List.of(Map.of("plan_id",2L,"source_type","ONLINE","name","考试","attempt_no",1,"total_score",new BigDecimal("80"),"max_score",new BigDecimal("100"),"score_month","2026-01")));
-    when(q.publishedExamScores(List.of(2L))).thenReturn(List.of(
-      Map.of("plan_id",2L,"employee_id",4L,"score",new BigDecimal("80")),
-      Map.of("plan_id",2L,"employee_id",5L,"score",new BigDecimal("90")),
-      Map.of("plan_id",2L,"employee_id",6L,"score",new BigDecimal("80"))));
-    when(q.evaluationTrend(4L,"MONTH")).thenReturn(List.of());when(q.evaluationTrend(4L,"QUARTER")).thenReturn(List.of());when(q.courseParticipation(4L)).thenReturn(List.of());
+    stubOverview(q,4L,List.of(Map.of("plan_id",2L,"source_type","ONLINE","name","考试","attempt_no",1,"total_score",new BigDecimal("80"),"max_score",new BigDecimal("100"),"score_month","2026-01")));
+    when(q.publishedExamRanking(List.of(2L),4L)).thenReturn(List.of(Map.of("plan_id",2L,"rank_no",2,"participants",3)));
     var item=service.overview(4L).examTrend().get(0);
-    assertThat(item.label()).isEqualTo("考试");assertThat(item.value()).isEqualByComparingTo("80");
+    assertThat(item.key()).isEqualTo("ONLINE:2");assertThat(item.label()).isEqualTo("考试");assertThat(item.value()).isEqualByComparingTo("80");
     assertThat(item.rank()).isEqualTo(2);assertThat(item.participants()).isEqualTo(3);
   }
 
-  @Test void practiceTrendIsAscendingWithCorrectCountOnly(){
+  @Test void examTrendSeparatesOnlinePlanAndLegacyExamWithSameId(){
     var q=mock(EmployeePortraitQuery.class);var service=new EmployeePortraitService(q);
-    when(q.employee(5L)).thenReturn(new HashMap<>(Map.of("id",5L,"employee_no","005","name","钱七")));
-    when(q.latestLocation(5L)).thenReturn(Map.of());
-    when(q.taskMetrics(5L)).thenReturn(Map.of("total",0L,"approved",0L,"not_submitted",0L,"pending_review",0L,"returned_count",0L,"overdue",0L));
-    when(q.materialMetrics(5L)).thenReturn(Map.of("total",0L,"viewed",0L));
-    when(q.examMetrics(5L)).thenReturn(Map.of("total",0L,"completed",0L,"absent",0L));
-    when(q.publishedExamTrend(5L)).thenReturn(List.of());
-    Map<String,Object> noCorrect=new HashMap<>();
-    noCorrect.put("id",1L);noCorrect.put("practice_date",Date.valueOf("2026-12-03"));noCorrect.put("total_score",new BigDecimal("60"));
-    noCorrect.put("correct_count",null);noCorrect.put("question_count",20L);noCorrect.put("score_per_question",new BigDecimal("5.00"));
+    stubOverview(q,6L,List.of(
+      Map.of("plan_id",5L,"source_type","ONLINE","name","在线考试","attempt_no",1,"total_score",new BigDecimal("80"),"max_score",new BigDecimal("100"),"score_month","2026-02"),
+      Map.of("plan_id",5L,"source_type","LEGACY","name","历史考试","attempt_no",1,"total_score",new BigDecimal("60"),"max_score",new BigDecimal("100"),"score_month","2025-12")));
+    when(q.publishedExamRanking(List.of(5L),6L)).thenReturn(List.of(Map.of("plan_id",5L,"rank_no",2,"participants",4)));
+    when(q.legacyExamRanking(List.of(5L),6L)).thenReturn(List.of(Map.of("plan_id",5L,"rank_no",1,"participants",2)));
+    var trend=service.overview(6L).examTrend();
+    assertThat(trend).extracting(EmployeePortraitDtos.ExamTrendItem::key).containsExactly("ONLINE:5","LEGACY:5");
+    assertThat(trend.get(0).rank()).isEqualTo(2);assertThat(trend.get(0).participants()).isEqualTo(4);
+    assertThat(trend.get(1).rank()).isEqualTo(1);assertThat(trend.get(1).participants()).isEqualTo(2);
+  }
+
+  @Test void examTrendLeavesRankEmptyWhenEmployeeHasNoPublishedRank(){
+    var q=mock(EmployeePortraitQuery.class);var service=new EmployeePortraitService(q);
+    stubOverview(q,7L,List.of(Map.of("plan_id",8L,"source_type","ONLINE","name","考试","attempt_no",1,"total_score",new BigDecimal("70"),"max_score",new BigDecimal("100"),"score_month","2026-03")));
+    var item=service.overview(7L).examTrend().get(0);
+    assertThat(item.rank()).isNull();assertThat(item.participants()).isNull();
+  }
+
+  @Test void practiceTrendIsAscendingWithSessionFullScore(){
+    var q=mock(EmployeePortraitQuery.class);var service=new EmployeePortraitService(q);
+    stubOverview(q,5L,List.of());
+    Map<String,Object> partial=new HashMap<>();
+    partial.put("id",1L);partial.put("practice_date",Date.valueOf("2026-12-03"));partial.put("total_score",new BigDecimal("20"));
+    partial.put("correct_count",null);partial.put("question_count",5L);partial.put("max_score",new BigDecimal("25"));
     when(q.dailyPracticeTrend(5L,10)).thenReturn(List.of(
-      Map.of("id",3L,"practice_date",Date.valueOf("2026-12-06"),"total_score",new BigDecimal("90"),"correct_count",18L,"question_count",20L,"score_per_question",new BigDecimal("5.00")),
-      Map.of("id",2L,"practice_date",Date.valueOf("2026-12-05"),"total_score",new BigDecimal("75"),"correct_count",15L,"question_count",20L,"score_per_question",new BigDecimal("5.00")),
-      noCorrect));
-    when(q.evaluationTrend(5L,"MONTH")).thenReturn(List.of());when(q.evaluationTrend(5L,"QUARTER")).thenReturn(List.of());when(q.courseParticipation(5L)).thenReturn(List.of());
+      Map.of("id",3L,"practice_date",Date.valueOf("2026-12-06"),"total_score",new BigDecimal("90"),"correct_count",18L,"question_count",20L,"max_score",new BigDecimal("100.00")),
+      Map.of("id",2L,"practice_date",Date.valueOf("2026-12-05"),"total_score",new BigDecimal("75"),"correct_count",15L,"question_count",20L,"max_score",new BigDecimal("100.00")),
+      partial));
     var trend=service.overview(5L).practiceTrend();
     assertThat(trend).extracting(EmployeePortraitDtos.ChartItem::label).containsExactly("12-03","12-05","12-06");
     assertThat(trend.get(2).meta()).isEqualTo("正确 18/20");
@@ -113,6 +103,19 @@ class EmployeePortraitServiceTest {
     assertThat(trend.get(0).meta()).isNull();
     assertThat(trend).allSatisfy(item->{if(item.meta()!=null){assertThat(item.meta()).doesNotContain("分");assertThat(item.meta()).doesNotContain("秒");}});
     assertThat(trend.get(2).maxValue()).isEqualByComparingTo("100");
+    // 满分跟随场次快照：5 题 × 5 分 = 25，而不是按计划当前每题分值推算
+    assertThat(trend.get(0).maxValue()).isEqualByComparingTo("25");
+  }
+
+  /** 概览其余查询统一桩，用例只关注考试趋势与练习趋势。 */
+  private void stubOverview(EmployeePortraitQuery q,long id,List<Map<String,Object>> examTrend){
+    when(q.employee(id)).thenReturn(new HashMap<>(Map.of("id",id,"employee_no","00"+id,"name","员工"+id)));
+    when(q.latestLocation(id)).thenReturn(Map.of());
+    when(q.taskMetrics(id)).thenReturn(Map.of("total",0L,"approved",0L,"not_submitted",0L,"pending_review",0L,"returned_count",0L,"overdue",0L));
+    when(q.materialMetrics(id)).thenReturn(Map.of("total",0L,"viewed",0L));
+    when(q.examMetrics(id)).thenReturn(Map.of("total",0L,"completed",0L,"absent",0L));
+    when(q.publishedExamTrend(id)).thenReturn(examTrend);
+    when(q.evaluationTrend(id,"MONTH")).thenReturn(List.of());when(q.evaluationTrend(id,"QUARTER")).thenReturn(List.of());when(q.courseParticipation(id)).thenReturn(List.of());
   }
 
   private void authenticate(String role,String scope){SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new CurrentUser(7L,"u","U",role,false,1,Set.of(),scope),null,List.of()));}
