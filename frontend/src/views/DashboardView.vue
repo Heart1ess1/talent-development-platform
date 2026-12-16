@@ -101,7 +101,7 @@ onMounted(load)
         <aside class="dashboard-panel dashboard-growth-panel">
           <div class="dashboard-panel-head"><div><h2>学习成长概览</h2></div><span class="growth-score"><small>最新月度评价</small><strong>{{score(metrics.latest_month_score)}}</strong></span></div>
           <div class="growth-progress"><div><span>任务完成率 <b>{{percent(metrics.task_completion_rate)}}</b></span><el-progress :percentage="Number(metrics.task_completion_rate||0)" :show-text="false"/></div><div><span>课程出勤率 <b>{{percent(metrics.course_attendance_rate)}}</b></span><el-progress :percentage="Number(metrics.course_attendance_rate||0)" :show-text="false" color="#777777"/></div><div><span>考试完成率 <b>{{percent(metrics.exam_completion_rate)}}</b></span><el-progress :percentage="Number(metrics.exam_completion_rate||0)" :show-text="false" color="var(--app-primary)"/></div></div>
-          <button class="dashboard-soft-link" type="button" @click="open('/evaluation/results')"><span><el-icon><TrendCharts/></el-icon>查看完整综合评价</span><el-icon><Right/></el-icon></button>
+          <div class="dashboard-growth-links"><button class="dashboard-soft-link" type="button" @click="open('/evaluation/results')"><span><el-icon><TrendCharts/></el-icon>查看完整综合评价</span><el-icon><Right/></el-icon></button><button class="dashboard-soft-link is-compact" type="button" @click="open('/my-portrait')"><span><el-icon><DataAnalysis/></el-icon>查看完整画像</span><el-icon><Right/></el-icon></button></div>
         </aside>
       </section>
 

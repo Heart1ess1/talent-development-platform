@@ -48,19 +48,72 @@ public class EmployeePortraitQuery {
     from exam_assignment ea join exam_plan p on p.id=ea.plan_id where ea.employee_id=? and p.status='PUBLISHED'
     """,id);var historical=db.queryForMap("select count(*) total,count(case when result_status='COMPLETED' then 1 end) completed,count(case when result_status='ABSENT' then 1 end) absent from legacy_exam_result r join history_import_batch b on b.id=r.batch_id where r.employee_id=? and r.active=true and b.status='PUBLISHED'",id);return Map.of("total",number(online.get("total"))+number(historical.get("total")),"completed",number(online.get("completed"))+number(historical.get("completed")),"absent",number(online.get("absent"))+number(historical.get("absent")));}
   public List<Map<String,Object>> publishedExamTrend(long id){var rows=db.queryForList("""
-    select a.id,p.id plan_id,p.name,coalesce((select ea.score_month from exam_assignment ea where ea.plan_id=p.id and ea.employee_id=a.employee_id),p.score_month) score_month,a.attempt_no,a.total_score,
+    select a.id,'ONLINE' source_type,p.id plan_id,p.name,coalesce((select ea.score_month from exam_assignment ea where ea.plan_id=p.id and ea.employee_id=a.employee_id),p.score_month) score_month,a.attempt_no,a.total_score,
       coalesce((select sum(q.score) from exam_attempt_question q where q.attempt_id=a.id),
                (select sum(q.score) from exam_paper_question q where q.paper_id=p.paper_id)) max_score
     from exam_attempt a join exam_plan p on p.id=a.plan_id
     where a.employee_id=? and a.status='GRADED' and a.published=true
       and a.id=(select x.id from exam_attempt x where x.employee_id=a.employee_id and x.plan_id=a.plan_id and x.status='GRADED' and x.published=true order by x.total_score desc,x.attempt_no desc,x.id desc limit 1)
     order by p.score_month,p.id
-    """,id);rows.addAll(db.queryForList("select r.id,x.id plan_id,x.name,x.score_month,1 attempt_no,r.score total_score,x.max_score from legacy_exam_result r join legacy_exam x on x.id=r.exam_id join history_import_batch b on b.id=r.batch_id where r.employee_id=? and r.active=true and r.result_status='COMPLETED' and b.status='PUBLISHED' order by x.score_month,x.id",id));return rows;}
+    """,id);rows.addAll(db.queryForList("select r.id,'LEGACY' source_type,x.id plan_id,x.name,x.score_month,1 attempt_no,r.score total_score,x.max_score from legacy_exam_result r join legacy_exam x on x.id=r.exam_id join history_import_batch b on b.id=r.batch_id where r.employee_id=? and r.active=true and r.result_status='COMPLETED' and b.status='PUBLISHED' order by x.score_month,x.id",id));return rows;}
+  /**
+   * 指定考试计划下，本人在已发布正式成绩中的名次与参考人数。
+   * 全员口径按百分制折算后排序（同场满分不一致时也不串位），同分并列同名次、后续名次占位（1,2,2,4）由 RANK() 保证；
+   * 聚合在库内完成，只返回本人那一行，不把同场其他考生成绩读进应用。
+   */
+  public List<Map<String,Object>> publishedExamRanking(List<Long> planIds,long employeeId){
+    if(planIds==null||planIds.isEmpty())return List.of();
+    String marks=String.join(",",java.util.Collections.nCopies(planIds.size(),"?"));
+    var args=new ArrayList<Object>(planIds);args.add(employeeId);
+    return db.queryForList("""
+      select w.plan_id,w.rank_no,w.participants from (
+        select t.plan_id,t.employee_id,
+          rank() over (partition by t.plan_id order by t.pct desc) rank_no,
+          count(*) over (partition by t.plan_id) participants
+        from (
+          select a.plan_id,a.employee_id,
+            a.total_score*100/nullif(coalesce((select sum(q.score) from exam_attempt_question q where q.attempt_id=a.id),
+                                              (select sum(q.score) from exam_paper_question q where q.paper_id=p.paper_id)),0) pct
+          from exam_attempt a join exam_plan p on p.id=a.plan_id
+          where a.plan_id in (%s) and a.status='GRADED' and a.published=true and a.total_score is not null
+            and a.id=(select x.id from exam_attempt x where x.employee_id=a.employee_id and x.plan_id=a.plan_id and x.status='GRADED' and x.published=true order by x.total_score desc,x.attempt_no desc,x.id desc limit 1)
+        ) t
+      ) w where w.employee_id=?
+      """.formatted(marks),args.toArray());
+  }
+  /** 指定历史考试下，本人在已发布成绩中的名次与参考人数；口径同上，历史成绩按员工取最好的一次折算值。 */
+  public List<Map<String,Object>> legacyExamRanking(List<Long> planIds,long employeeId){
+    if(planIds==null||planIds.isEmpty())return List.of();
+    String marks=String.join(",",java.util.Collections.nCopies(planIds.size(),"?"));
+    var args=new ArrayList<Object>(planIds);args.add(employeeId);
+    return db.queryForList("""
+      select w.plan_id,w.rank_no,w.participants from (
+        select t.plan_id,t.employee_id,
+          rank() over (partition by t.plan_id order by t.pct desc) rank_no,
+          count(*) over (partition by t.plan_id) participants
+        from (
+          select raw.plan_id,raw.employee_id,max(raw.pct) pct from (
+            select x.id plan_id,r.employee_id,r.score*100/nullif(x.max_score,0) pct
+            from legacy_exam_result r join legacy_exam x on x.id=r.exam_id join history_import_batch b on b.id=r.batch_id
+            where x.id in (%s) and r.active=true and r.result_status='COMPLETED' and b.status='PUBLISHED' and r.score is not null
+          ) raw group by raw.plan_id,raw.employee_id
+        ) t
+      ) w where w.employee_id=?
+      """.formatted(marks),args.toArray());
+  }
   public List<Map<String,Object>> evaluationTrend(long id,String type){return db.queryForList("""
     select s.period_key,s.final_score from score_summary s where s.employee_id=? and s.summary_type=? and s.status='PUBLISHED'
       and s.version=(select max(x.version) from score_summary x where x.employee_id=s.employee_id and x.summary_type=s.summary_type and x.period_key=s.period_key and x.status='PUBLISHED')
     order by s.period_key
     """,id,type);}
+  /** 近 N 次已提交的每日练习（按练习日期倒序取，调用方再翻转为时间正序）；满分取场次生成时记录的逐题得分之和。 */
+  public List<Map<String,Object>> dailyPracticeTrend(long employeeId,int limit){return db.queryForList("""
+    select s.id,s.practice_date,s.total_score,s.correct_count,s.question_count,
+      (select sum(sq.score) from exam_daily_session_question sq where sq.session_id=s.id) max_score
+    from exam_daily_session s
+    where s.employee_id=? and s.status='SUBMITTED' and s.total_score is not null
+    order by s.practice_date desc,s.id desc limit ?
+    """,employeeId,limit);}
   private static long number(Object value){return value instanceof Number n?n.longValue():0;}
   public List<Map<String,Object>> courseParticipation(long id){return db.queryForList("""
     select case when cs.starts_at>now() then 'UPCOMING' when cs.ends_at>=now() then 'IN_PROGRESS'

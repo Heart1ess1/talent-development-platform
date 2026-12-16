@@ -1,6 +1,9 @@
-import {createRouter,createWebHistory,type RouteLocationRaw,type RouteMeta} from 'vue-router';
+import {createRouter,createWebHistory} from 'vue-router';
 import {useAuthStore} from '@/stores/auth';
 import {pageTitle} from '@/utils/pageTitle';
+import {resolveAccessRedirect} from './routerAccess';
+
+export {resolveAccessRedirect};
 
 const routes=[
   {path:'/login',component:()=>import('@/views/LoginView.vue'),meta:{title:'登录'}},
@@ -55,34 +58,12 @@ const routes=[
     {path:'dictionaries',component:()=>import('@/views/DictionaryManagementView.vue'),meta:{permission:'master:manage',title:'字典值管理'}},
     {path:'users',component:()=>import('@/views/UsersView.vue'),meta:{permission:'user:employee:manage',title:'账号管理'}},
     {path:'profile',component:()=>import('@/views/ProfileView.vue'),meta:{title:'账号设置'}},
+    {path:'my-portrait',component:()=>import('@/views/MyPortraitView.vue'),meta:{title:'我的培养画像'}},
     {path:':pathMatch(.*)*',component:()=>import('@/views/NotFoundView.vue'),meta:{title:'页面不存在'}}
   ]}
 ];
 
 const router=createRouter({history:createWebHistory(),routes});
-/**
- * 按当前生效身份判断某条路由是否可访问；可访问返回 null，否则返回应跳转的目标。
- * 路由守卫与“切换身份后重新校验当前页面”共用这一份规则，避免两处判断漂移。
- * meta.allowedRoles 用于没有对应权限、但属于自助场景的角色（如 EMPLOYEE 访问请假页）。
- */
-export function resolveAccessRedirect(to:{path:string;fullPath?:string;meta:RouteMeta},a=useAuthStore()):RouteLocationRaw|null{
-  if(to.path!='/login'&&!a.user)return {path:'/login',query:{redirect:to.fullPath||to.path}};
-  if(to.path==='/login'&&a.user)return '/dashboard';
-  if(a.user?.mustChangePassword&&to.path!='/profile')return '/profile';
-  const role=a.user?.role;
-  const filesAllowed=to.path==='/files'||to.path.startsWith('/files/');
-  if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!filesAllowed&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
-  if(role==='EMPLOYEE'&&to.path==='/employee-directory')return '/profile';
-  if(role==='EMPLOYEE'&&to.path.startsWith('/evaluation/')&&to.path!=='/evaluation/results')return '/evaluation/results';
-  if(role==='EMPLOYEE'&&['/courses/manage','/courses/sessions','/courses/materials'].includes(to.path))return '/courses/learning';
-  if(role!=='EMPLOYEE'&&['/courses/my','/courses/learning'].includes(to.path))return a.can('course:manage')?'/courses/manage':'/courses/attendance';
-  if(role==='EMPLOYEE'&&to.path==='/exams/results')return {path:'/exams/my',query:{section:'results'}};
-  if(role!=='EMPLOYEE'&&to.path==='/exams/my')return a.can('exam:manage')?'/exams/plans':'/exams/results';
-  const permission=to.meta.permission as string|undefined;
-  const allowedRoles=(to.meta.allowedRoles as string[]|undefined)||[];
-  if(permission&&!a.can(permission)&&!allowedRoles.includes(role||''))return '/dashboard';
-  return null;
-}
 router.beforeEach(to=>resolveAccessRedirect(to)??undefined);
 router.afterEach(to=>{
   const role=useAuthStore().user?.role;

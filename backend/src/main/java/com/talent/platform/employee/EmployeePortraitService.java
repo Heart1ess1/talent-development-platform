@@ -18,7 +18,7 @@ public class EmployeePortraitService {
   public Overview overview(long employeeId){
     var employee=employee(query.employee(employeeId));var task=query.taskMetrics(employeeId);
     var material=query.materialMetrics(employeeId);var exam=query.examMetrics(employeeId);
-    var exams=query.publishedExamTrend(employeeId);var month=query.evaluationTrend(employeeId,"MONTH");
+    var exams=query.publishedExamTrend(employeeId);var month=query.evaluationTrend(employeeId,"MONTH");var practice=query.dailyPracticeTrend(employeeId,10);
     var quarter=List.<Map<String,Object>>of();
     long taskTotal=n(task,"total"),taskApproved=n(task,"approved"),materialTotal=n(material,"total"),materialViewed=n(material,"viewed");
     long examTotal=n(exam,"total"),examCompleted=n(exam,"completed");
@@ -31,8 +31,8 @@ public class EmployeePortraitService {
       value("examAverage","已发布考试平均分",avg,(long)validScores.size(),"分",validScores.isEmpty()?"EMPTY":"VALUE",validScores.isEmpty()?"暂无已发布成绩":"按每个考试计划最近一次正式成绩折算为百分制"),
       latest("latestMonth","最新月度评价",month,"MONTH"));
     return new Overview(employee,location(query.latestLocation(employeeId)),metrics,
-      taskChart(task),chart(query.courseParticipation(employeeId),"state","count"),examChart(exams),
-      chart(month,"period_key","final_score"),chart(quarter,"period_key","final_score"),LocalDateTime.now());
+      taskChart(task),chart(query.courseParticipation(employeeId),"state","count"),examChart(exams,examRanks(exams,employeeId)),
+      practiceChart(practice),chart(month,"period_key","final_score"),chart(quarter,"period_key","final_score"),LocalDateTime.now());
   }
 
   public Courses courses(long employeeId,String type,int page,int size){return courses(employeeId,type,page,size,null,null);}
@@ -221,7 +221,34 @@ public class EmployeePortraitService {
   private Metric value(String key,String label,BigDecimal value,Long numerator,String unit,String state,String note){return new Metric(key,label,value,numerator,null,unit,state,note);}
   private Metric latest(String key,String label,List<Map<String,Object>> rows,String type){if(rows.isEmpty())return value(key,label,null,0L,"分","EMPTY","暂无已发布评价");var x=rows.get(rows.size()-1);return value(key,label,decimal(x,"final_score"),1L,"分","VALUE",s(x,"period_key")+("MONTH".equals(type)?" 月度":" 季度"));}
   private List<ChartItem> taskChart(Map<String,Object>x){return List.of(item("NOT_SUBMITTED","待提交",n(x,"not_submitted")),item("PENDING_REVIEW","审核中",n(x,"pending_review")),item("RETURNED","已退回",n(x,"returned_count")),item("APPROVED","已通过",n(x,"approved")),new ChartItem("OVERDUE","逾期标记",BigDecimal.valueOf(n(x,"overdue")),null,"附加标记，不计入互斥状态合计"));}
-  private List<ChartItem> examChart(List<Map<String,Object>> rows){return rows.stream().map(x->new ChartItem(String.valueOf(x.get("plan_id")),s(x,"name"),decimal(x,"total_score"),decimal(x,"max_score"),"第"+integer(x,"attempt_no")+"次 · "+s(x,"score_month"))).toList();}
+  private List<ExamTrendItem> examChart(List<Map<String,Object>> rows,Map<String,ExamRank> ranks){return rows.stream().map(x->{var source=s(x,"source_type");var planId=n(x,"plan_id");var rank=ranks.get(source+":"+planId);return new ExamTrendItem(source+":"+planId,s(x,"name"),decimal(x,"total_score"),decimal(x,"max_score"),"第"+integer(x,"attempt_no")+"次 · "+s(x,"score_month"),rank==null?null:rank.rank(),rank==null?null:rank.participants());}).toList();}
+  /** 名次口径：同一场考试内按已发布成绩的百分制折算值降序排名，同分并列同名次、后续名次占位（1,2,2,4），由库内 RANK() 计算。 */
+  record ExamRank(int rank,int participants){}
+  private Map<String,ExamRank> examRanks(List<Map<String,Object>> exams,long employeeId){
+    var online=planIds(exams,"ONLINE");var legacy=planIds(exams,"LEGACY");
+    var index=new HashMap<String,ExamRank>();
+    if(!online.isEmpty())index.putAll(rankIndex(query.publishedExamRanking(online,employeeId),"ONLINE"));
+    if(!legacy.isEmpty())index.putAll(rankIndex(query.legacyExamRanking(legacy,employeeId),"LEGACY"));
+    return index;
+  }
+  private static List<Long> planIds(List<Map<String,Object>> exams,String source){return exams.stream().filter(x->source.equals(s(x,"source_type"))).map(x->n(x,"plan_id")).distinct().toList();}
+  /** 近十次每日练习：查询按日期倒序，这里翻转为时间正序；满分取场次逐题得分之和，meta 只带正确题数。 */
+  private List<ChartItem> practiceChart(List<Map<String,Object>> rows){
+    var ordered=new ArrayList<>(rows);Collections.reverse(ordered);
+    return ordered.stream().map(x->{
+      var correct=nl(x,"correct_count");var questions=nl(x,"question_count");
+      var meta=correct==null||questions==null?null:"正确 "+correct+"/"+questions;
+      var full=decimal(x,"max_score");
+      return new ChartItem(nl(x,"id")==null?"":String.valueOf(nl(x,"id")),dayLabel(date(x,"practice_date")),decimal(x,"total_score"),positive(full)?full:null,meta);
+    }).toList();
+  }
+  private static String dayLabel(LocalDate d){return d==null?null:String.format("%02d-%02d",d.getMonthValue(),d.getDayOfMonth());}
+  private static Map<String,ExamRank> rankIndex(List<Map<String,Object>> rows,String source){
+    var index=new HashMap<String,ExamRank>();
+    if(rows==null)return index;
+    for(var row:rows){var plan=nl(row,"plan_id");var rank=nl(row,"rank_no");var participants=nl(row,"participants");if(plan==null||rank==null||participants==null)continue;index.put(source+":"+plan,new ExamRank(rank.intValue(),participants.intValue()));}
+    return index;
+  }
   private List<ChartItem> chart(List<Map<String,Object>> rows,String key,String value){return rows.stream().map(x->new ChartItem(s(x,key),label(s(x,key)),decimal(x,value),null,null)).toList();}
   private ChartItem item(String key,String label,long value){return new ChartItem(key,label,BigDecimal.valueOf(value),null,null);}
   private EmployeeSummary employee(Map<String,Object>x){return new EmployeeSummary(nl(x,"id"),s(x,"employee_no"),s(x,"name"),s(x,"avatar_token"),s(x,"batch_name"),s(x,"class_name"),s(x,"business_unit_name"),s(x,"station_name"),s(x,"technical_mentor_name"),s(x,"skill_mentor_name"),date(x,"onboard_date"));}

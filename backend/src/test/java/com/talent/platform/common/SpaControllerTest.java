@@ -19,4 +19,11 @@ class SpaControllerTest {
     MockMvcBuilders.standaloneSetup(new SpaController()).build().perform(get("/api/v1/courses"))
         .andExpect(status().isNotFound());
   }
+
+  @ParameterizedTest
+  @ValueSource(strings={"/profile","/my-portrait"})
+  void employeeSelfServiceRoutesForwardToTheSpaWhenRefreshed(String route) throws Exception {
+    MockMvcBuilders.standaloneSetup(new SpaController()).build().perform(get(route))
+        .andExpect(status().isOk()).andExpect(forwardedUrl("/index.html"));
+  }
 }
