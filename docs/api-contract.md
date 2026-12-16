@@ -149,7 +149,7 @@ Authorization: Bearer <token>
 
 | 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/v1/employees/{id}/portrait/overview` | `employee:portrait:view`，按员工范围校验 | 培养画像概览 | 路径 `id` | 员工摘要、六项指标、任务/课程/考试/评价图表、数据获取时间 |
+| `GET` | `/api/v1/employees/{id}/portrait/overview` | `employee:portrait:view`，按员工范围校验 | 培养画像概览 | 路径 `id` | 员工摘要、五项指标、任务/课程/考试（`examTrend` 含 `rank`、`participants` 名次与参考人数）/近十次每日练习/评价图表、数据获取时间 |
 | `GET` | `/api/v1/employees/{id}/portrait/courses` | 同上 | 参训场次或课件阅读 | `type=SESSIONS\|MATERIALS`、分页、可选 `dateFrom`、`dateTo` | 场次或按课件 ID 去重的阅读记录 |
 | `GET` | `/api/v1/employees/{id}/portrait/tasks` | 同上 | 培养任务及提交、评分历史 | 可选 `status`、`dateFrom`、`dateTo`、分页 | 任务状态、归属快照、提交版本和评分结果 |
 | `GET` | `/api/v1/employees/{id}/portrait/exams` | 同上 | 考试计划及历次作答 | 可选 `dateFrom`、`dateTo`、分页 | 包含未参加计划；未发布分数字段按 `exam:manage` 控制 |
@@ -159,6 +159,11 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/employees/{id}/portrait/timeline` | 同上 | 成长事件时间线 | 可选 `type`、`dateFrom`、`dateTo`、分页 | 入职、签到、任务、考试、评价、调站及位置事件 |
 
 画像接口均为只读查询。日期筛选口径分别为场次开始/最近阅读、任务截止、考试开始、评价生成、位置实际变动和事件实际发生时间；默认页大小 20，上限 100。概览统计始终基于完整业务记录，不从当前明细分页反推。`EMPLOYEE` 可调用同一组接口查看本人画像，数据范围固定为 `SELF`（仅限本人档案）。
+
+概览中的考试名次与练习趋势口径：
+
+- `examTrend[].rank`、`examTrend[].participants` 为同一场考试全部已发布成绩的聚合结果：先按该场满分折算为百分制，再按降序排名，同分并列同名次、后续名次占位（1,2,2,4）；未发布、未评分（非 `GRADED`）成绩不参与。接口只返回本人名次与参考人数，不返回任何其他员工的分数，也不提供切换人员的入口。
+- `practiceTrend` 为最近十次已提交的每日练习，按练习日期正序；`maxValue` 取该场次生成时记录的逐题得分之和，`totalScore` 与 `maxValue` 同口径，不受计划后续改分影响。
 
 ## 人员目录与导入
 

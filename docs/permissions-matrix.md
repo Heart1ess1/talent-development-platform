@@ -68,7 +68,7 @@
 - 已启用 ABC 的参评人员，其逐人汇总发布/重开、历史评价导入发布及关联修订直接发布会由后端返回 409，统一转到月度评价“绩效划分”处理。
 
 - 所有已登录角色都拥有 `employee:read` 和 `evaluation:view`，但实际可见员工仍受数据范围限制。
-- 培养画像要求 `employee:portrait:view`，并对每个员工执行 `requireEmployee`；`EMPLOYEE` 只在个人中心的「我的培养画像」查看本人（`SELF` 范围），接口不接受也不提供切换其他员工的入口；考试未发布成绩和评价草稿仍按原模块管理权限返回。
+- 培养画像要求 `employee:portrait:view`，并对每个员工执行 `requireEmployee`；`EMPLOYEE` 只在个人中心的「我的培养画像」查看本人（`SELF` 范围），接口不接受也不提供切换其他员工的入口；考试未发布成绩和评价草稿仍按原模块管理权限返回。概览里的考试名次与参考人数是同场全部已发布成绩的聚合值（库内按百分制排名，同分并列占位），只返回本人名次和参与人数，不返回其他员工的分数。
 - `MENTOR`、`STATION_MANAGER`、`TRAINING_ADMIN` 拥有 `evaluation:submit`，但只能提交各自对应评分项：
   - `MENTOR` 只能提交 `MENTOR` 评分项。
   - `STATION_MANAGER` 只能提交 `STATION` 评分项。
