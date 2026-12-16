@@ -57,8 +57,10 @@ public class EmployeePortraitQuery {
     order by p.score_month,p.id
     """,id);rows.addAll(db.queryForList("select r.id,'LEGACY' source_type,x.id plan_id,x.name,x.score_month,1 attempt_no,r.score total_score,x.max_score from legacy_exam_result r join legacy_exam x on x.id=r.exam_id join history_import_batch b on b.id=r.batch_id where r.employee_id=? and r.active=true and r.result_status='COMPLETED' and b.status='PUBLISHED' order by x.score_month,x.id",id));return rows;}
   /**
-   * 指定考试计划下，本人在已发布正式成绩中的名次与参考人数。
-   * 全员口径按百分制折算后排序（同场满分不一致时也不串位），同分并列同名次、后续名次占位（1,2,2,4）由 RANK() 保证；
+   * 指定考试计划下，本人在所属板块已发布正式成绩中的名次与参考人数。
+   * 口径为“同一场考试 + 同一板块”：板块取员工当前所属 business_unit（城轨/机动车考试内容不同，不能混排），
+   * 板块内按百分制折算后排序（同场满分不一致时也不串位），同分并列同名次、后续名次占位（1,2,2,4）由 RANK() 保证；
+   * 板块为空的考生归入同一个“未分配板块”组内排名，不与已分配板块混合。
    * 聚合在库内完成，只返回本人那一行，不把同场其他考生成绩读进应用。
    */
   public List<Map<String,Object>> publishedExamRanking(List<Long> planIds,long employeeId){
@@ -68,20 +70,20 @@ public class EmployeePortraitQuery {
     return db.queryForList("""
       select w.plan_id,w.rank_no,w.participants from (
         select t.plan_id,t.employee_id,
-          rank() over (partition by t.plan_id order by t.pct desc) rank_no,
-          count(*) over (partition by t.plan_id) participants
+          rank() over (partition by t.plan_id,t.business_unit_id order by t.pct desc) rank_no,
+          count(*) over (partition by t.plan_id,t.business_unit_id) participants
         from (
-          select a.plan_id,a.employee_id,
+          select a.plan_id,a.employee_id,e.business_unit_id,
             a.total_score*100/nullif(coalesce((select sum(q.score) from exam_attempt_question q where q.attempt_id=a.id),
                                               (select sum(q.score) from exam_paper_question q where q.paper_id=p.paper_id)),0) pct
-          from exam_attempt a join exam_plan p on p.id=a.plan_id
+          from exam_attempt a join exam_plan p on p.id=a.plan_id join employee e on e.id=a.employee_id
           where a.plan_id in (%s) and a.status='GRADED' and a.published=true and a.total_score is not null
             and a.id=(select x.id from exam_attempt x where x.employee_id=a.employee_id and x.plan_id=a.plan_id and x.status='GRADED' and x.published=true order by x.total_score desc,x.attempt_no desc,x.id desc limit 1)
         ) t
       ) w where w.employee_id=?
       """.formatted(marks),args.toArray());
   }
-  /** 指定历史考试下，本人在已发布成绩中的名次与参考人数；口径同上，历史成绩按员工取最好的一次折算值。 */
+  /** 指定历史考试下，本人在所属板块已发布成绩中的名次与参考人数；板块口径同上，历史成绩按员工取最好的一次折算值。 */
   public List<Map<String,Object>> legacyExamRanking(List<Long> planIds,long employeeId){
     if(planIds==null||planIds.isEmpty())return List.of();
     String marks=String.join(",",java.util.Collections.nCopies(planIds.size(),"?"));
@@ -89,14 +91,15 @@ public class EmployeePortraitQuery {
     return db.queryForList("""
       select w.plan_id,w.rank_no,w.participants from (
         select t.plan_id,t.employee_id,
-          rank() over (partition by t.plan_id order by t.pct desc) rank_no,
-          count(*) over (partition by t.plan_id) participants
+          rank() over (partition by t.plan_id,t.business_unit_id order by t.pct desc) rank_no,
+          count(*) over (partition by t.plan_id,t.business_unit_id) participants
         from (
-          select raw.plan_id,raw.employee_id,max(raw.pct) pct from (
-            select x.id plan_id,r.employee_id,r.score*100/nullif(x.max_score,0) pct
+          select raw.plan_id,raw.employee_id,raw.business_unit_id,max(raw.pct) pct from (
+            select x.id plan_id,r.employee_id,e.business_unit_id,r.score*100/nullif(x.max_score,0) pct
             from legacy_exam_result r join legacy_exam x on x.id=r.exam_id join history_import_batch b on b.id=r.batch_id
+            join employee e on e.id=r.employee_id
             where x.id in (%s) and r.active=true and r.result_status='COMPLETED' and b.status='PUBLISHED' and r.score is not null
-          ) raw group by raw.plan_id,raw.employee_id
+          ) raw group by raw.plan_id,raw.employee_id,raw.business_unit_id
         ) t
       ) w where w.employee_id=?
       """.formatted(marks),args.toArray());

@@ -222,7 +222,7 @@ public class EmployeePortraitService {
   private Metric latest(String key,String label,List<Map<String,Object>> rows,String type){if(rows.isEmpty())return value(key,label,null,0L,"分","EMPTY","暂无已发布评价");var x=rows.get(rows.size()-1);return value(key,label,decimal(x,"final_score"),1L,"分","VALUE",s(x,"period_key")+("MONTH".equals(type)?" 月度":" 季度"));}
   private List<ChartItem> taskChart(Map<String,Object>x){return List.of(item("NOT_SUBMITTED","待提交",n(x,"not_submitted")),item("PENDING_REVIEW","审核中",n(x,"pending_review")),item("RETURNED","已退回",n(x,"returned_count")),item("APPROVED","已通过",n(x,"approved")),new ChartItem("OVERDUE","逾期标记",BigDecimal.valueOf(n(x,"overdue")),null,"附加标记，不计入互斥状态合计"));}
   private List<ExamTrendItem> examChart(List<Map<String,Object>> rows,Map<String,ExamRank> ranks){return rows.stream().map(x->{var source=s(x,"source_type");var planId=n(x,"plan_id");var rank=ranks.get(source+":"+planId);return new ExamTrendItem(source+":"+planId,s(x,"name"),decimal(x,"total_score"),decimal(x,"max_score"),"第"+integer(x,"attempt_no")+"次 · "+s(x,"score_month"),rank==null?null:rank.rank(),rank==null?null:rank.participants());}).toList();}
-  /** 名次口径：同一场考试内按已发布成绩的百分制折算值降序排名，同分并列同名次、后续名次占位（1,2,2,4），由库内 RANK() 计算。 */
+  /** 名次口径：同一场考试、同一板块（员工当前所属 business_unit）内按已发布成绩的百分制折算值降序排名，同分并列同名次、后续名次占位（1,2,2,4），由库内 RANK() 计算。 */
   record ExamRank(int rank,int participants){}
   private Map<String,ExamRank> examRanks(List<Map<String,Object>> exams,long employeeId){
     var online=planIds(exams,"ONLINE");var legacy=planIds(exams,"LEGACY");
