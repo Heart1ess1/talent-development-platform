@@ -46,7 +46,7 @@ function switchPeriod(value:string|number|boolean|undefined){
 async function generate(){
   if(period.value==='QUARTER'){
     const request=assignmentGenerateRequest('QUARTER',month.value,quarterText.value)
-    await ElMessageBox.confirm(`按已发布季度方案补齐 ${quarterText.value} 的评分任务，并按导师、站点负责人、培训管理员自动指派评分人？`,'补齐评分任务',{type:'warning'})
+    await ElMessageBox.confirm(`按已发布季度方案补齐 ${quarterText.value} 的评分任务，并按导师、站点负责人、培训管理员自动指派评分人？`,'补齐评分任务',{type:'warning',confirmButtonText:'补齐任务',cancelButtonText:'取消'})
     const count=(await api.post<any,Envelope<number>>(request.url,request.body)).data
     ElMessage.success(`已补齐 ${count} 个评分任务`)
     await load()

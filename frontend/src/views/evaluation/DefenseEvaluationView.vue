@@ -51,7 +51,7 @@ async function saveTask(){
 }
 async function action(row:any,action:string){
   const labels:any={activate:'启用',end:'结束',cancel:'取消',delete:'删除'}
-  await ElMessageBox.confirm('确认'+labels[action]+'“'+row.name+'”？','答辩任务')
+  await ElMessageBox.confirm('确认'+labels[action]+'“'+row.name+'”？'+(['delete','cancel'].includes(action)?'该操作不可撤销。':''),'答辩任务',{type:['delete','cancel'].includes(action)?'warning':'info',confirmButtonText:'确认'+labels[action],cancelButtonText:'取消'})
   if(action==='delete')await api.delete('/evaluation/defenses/tasks/'+row.id,{params:{version:row.version}})
   else await api.post('/evaluation/defenses/tasks/'+row.id+'/'+action,{version:row.version})
   ElMessage.success('操作完成');await load()
@@ -76,7 +76,7 @@ async function saveGrade(publish:boolean){
     ElMessage.success(publish?'答辩成绩已发布':'成绩草稿已保存');gradeOpen.value=false;await load()
   }finally{saving.value=false}
 }
-async function publishDraft(row:any){await ElMessageBox.confirm('确认校验并发布本人成绩？','发布成绩');await api.post('/evaluation/defenses/tasks/grades/'+row.id+'/publish');ElMessage.success('已发布');await load()}
+async function publishDraft(row:any){await ElMessageBox.confirm('确认校验并发布本人成绩？发布后进入对应月度评价。','发布成绩',{confirmButtonText:'校验并发布',cancelButtonText:'取消'});await api.post('/evaluation/defenses/tasks/grades/'+row.id+'/publish');ElMessage.success('已发布');await load()}
 async function upload(event:Event){
   const input=event.target as HTMLInputElement,file=input.files?.[0];if(!file||!selected.value)return
   if(importRevision.value&&!importReason.value.trim()){input.value='';return ElMessage.warning('请填写导入修订原因')}
@@ -92,7 +92,7 @@ function editRow(row:any){Object.assign(importRow,{...row});editImportOpen.value
 async function saveRow(){importDetail.value=(await api.put<any,Envelope<any>>('/evaluation/defenses/tasks/'+selected.value.id+'/imports/'+importDetail.value.id+'/rows/'+importRow.id,importRow)).data;editImportOpen.value=false}
 async function validateImport(){importDetail.value=(await api.post<any,Envelope<any>>('/evaluation/defenses/tasks/'+selected.value.id+'/imports/'+importDetail.value.id+'/validate')).data}
 async function publishImport(){
-  await ElMessageBox.confirm('确认当前任务整批成绩无误并发布？','发布导入');saving.value=true
+  await ElMessageBox.confirm('确认当前任务整批成绩无误并发布？','发布导入',{confirmButtonText:'整批发布',cancelButtonText:'取消'});saving.value=true
   try{await api.post('/evaluation/defenses/tasks/'+selected.value.id+'/imports/'+importDetail.value.id+'/publish');ElMessage.success('整批成绩已发布');await load()}finally{saving.value=false}
 }
 async function history(row:any){historyRows.value=(await api.get<any,Envelope<any[]>>('/evaluation/defenses/tasks/'+selected.value.id+'/history',{params:{employeeId:row.employee_id}})).data;historyOpen.value=true}

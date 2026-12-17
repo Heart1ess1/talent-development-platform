@@ -15,7 +15,7 @@ const activeTask=computed(()=>tasks.value.find(x=>x.id===form.taskId))
 async function load(){loading.value=true;try{const [t,c]=await Promise.all([api.get<any,Envelope<any[]>>('/evaluation/my-adjustment-tasks'),api.get<any,Envelope<any[]>>('/evaluation/my-adjustment-claims')]);tasks.value=t.data;claims.value=c.data}finally{loading.value=false}}
 function openSubmit(task:any,category:any){Object.assign(form,{taskId:task.id,taskTitle:task.title,categoryId:category.id,content:'',evidenceFileId:null});submitOpen.value=true}
 async function submit(){if(!form.content.trim())return ElMessage.warning('请填写工作内容');saving.value=true;try{await api.post('/evaluation/adjustment-claims',{taskId:form.taskId,categoryId:form.categoryId,content:form.content,evidenceFileId:form.evidenceFileId});ElMessage.success('申报已提交，等待管理员评定');submitOpen.value=false;await load()}finally{saving.value=false}}
-async function withdraw(claim:any){await ElMessageBox.confirm('撤回该申报？截止前可以重新提交。','撤回申报');await api.post(`/evaluation/adjustment-claims/${claim.id}/withdraw`);ElMessage.success('已撤回');await load()}
+async function withdraw(claim:any){await ElMessageBox.confirm('撤回该申报？截止前可以重新提交。','撤回申报',{confirmButtonText:'撤回',cancelButtonText:'取消'});await api.post(`/evaluation/adjustment-claims/${claim.id}/withdraw`);ElMessage.success('已撤回');await load()}
 onMounted(load)
 </script>
 
@@ -65,7 +65,7 @@ onMounted(load)
 
 <style scoped>
 .my-task-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
-.my-task-card{border:1px solid #e4eaf2;border-radius:10px;padding:16px 18px;background:#fff}
+.my-task-card{border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);padding:var(--ev-space-4) var(--ev-space-5);background:var(--ev-surface)}
 .my-task-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .my-task-head strong{display:block;font-size:15px;color:#1f3350}
 .my-task-head .evaluation-muted{display:block;font-size:12px;margin-top:4px}

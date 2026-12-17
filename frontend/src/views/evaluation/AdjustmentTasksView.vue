@@ -259,7 +259,7 @@ onMounted(async()=>{
 .scope-block{width:100%;display:flex;flex-direction:column;gap:8px}
 .scope-filters{display:flex;gap:10px;flex-wrap:wrap}
 .scope-tip{font-size:12px;line-height:1.6}
-.scope-count{font-size:13px;color:#223853}
+.scope-count{font-size:13px;color:var(--ev-text-strong)}
 .scope-count b{color:#c0392b;font-size:15px;margin:0 2px}
 .drawer-hint{margin:12px 0 4px}
 .drawer-filters{margin-bottom:12px}

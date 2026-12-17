@@ -12,8 +12,8 @@ const router=useRouter()
 const groups=ref<any[]>([]),selected=ref<any>(),loading=ref(false)
 async function load(){groups.value=(await api.get<any,Envelope<any[]>>('/evaluation/revisions')).data}
 async function inspect(row:any){loading.value=true;try{selected.value=(await api.post<any,Envelope<any>>(`/evaluation/revisions/${row.id}/refresh`)).data}finally{loading.value=false}}
-async function publish(){await ElMessageBox.confirm('将同时发布组内月度评价，原版本保留在历史记录中。确认发布？','发布关联修订');await api.post(`/evaluation/revisions/${selected.value.id}/publish`,{reviewToken:selected.value.reviewToken});ElMessage.success('关联修订已成组发布');selected.value=null;await load()}
-async function waive(row:any){const reason=(await ElMessageBox.prompt('填写缺项豁免原因','管理员核定')).value;const score=Number((await ElMessageBox.prompt('输入0至100的综合分，最多两位小数','核定分数',{inputPattern:/^(100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)$/})).value);selected.value=(await api.post<any,Envelope<any>>(`/evaluation/revisions/${selected.value.id}/waivers`,{summaryId:row.summary_id,reason,score})).data;ElMessage.success('已记录管理员核定')}
+async function publish(){await ElMessageBox.confirm('将同时发布组内月度评价，原版本保留在历史记录中。确认发布？','发布关联修订',{type:'warning',confirmButtonText:'成组发布',cancelButtonText:'取消'});await api.post(`/evaluation/revisions/${selected.value.id}/publish`,{reviewToken:selected.value.reviewToken});ElMessage.success('关联修订已成组发布');selected.value=null;await load()}
+async function waive(row:any){const reason=(await ElMessageBox.prompt('填写缺项豁免原因','管理员核定',{confirmButtonText:'下一步',cancelButtonText:'取消',inputPlaceholder:'填写豁免原因'})).value;const score=Number((await ElMessageBox.prompt('输入0至100的综合分，最多两位小数','核定分数',{confirmButtonText:'确认核定',cancelButtonText:'取消',inputPattern:/^(100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)$/})).value);selected.value=(await api.post<any,Envelope<any>>(`/evaluation/revisions/${selected.value.id}/waivers`,{summaryId:row.summary_id,reason,score})).data;ElMessage.success('已记录管理员核定')}
 onMounted(load)
 </script>
 <template>
