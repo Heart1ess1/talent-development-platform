@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,onMounted,reactive,ref} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
 import {scoreText} from '@/evaluation/model'
 import {loadEnabledBusinessUnits,loadDictionaryValues} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
 
-const route=useRoute()
+const route=useRoute(),router=useRouter()
 const tasks=ref<any[]>([]),batches=ref<any[]>([]),units=ref<any[]>([]),classes=ref<any[]>([]),stations=ref<any[]>([]),candidates=ref<any[]>([]),grades=ref<any[]>([]),selected=ref<any>()
 const loading=ref(false),saving=ref(false),editorOpen=ref(false),gradeOpen=ref(false),fileInput=ref<HTMLInputElement>(),importRevision=ref(false),importReason=ref('')
 const importDetail=ref<any>(),importBatches=ref<any[]>([]),editImportOpen=ref(false),importRow=reactive<any>({}),historyOpen=ref(false),historyRows=ref<any[]>([])
@@ -100,7 +100,7 @@ onMounted(async()=>{
 </script>
 <template>
 <div class="evaluation-module-page" v-loading="loading">
-  <header class="evaluation-page-head"><div><span class="eyebrow">综合评价 · 月度答辩</span><h1>答辩任务</h1><p>按月创建任务，由管理员录入或导入最终成绩；发布后进入对应月度评价。</p></div><div class="evaluation-head-actions"><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" @change="load"/><el-button type="primary" @click="create">新建答辩任务</el-button></div></header>
+  <header class="evaluation-page-head"><div><span class="eyebrow">综合评价 · 月度答辩</span><h1>答辩任务</h1><p>按月创建任务，由管理员录入或导入最终成绩；发布后进入对应月度评价。</p></div><div class="evaluation-head-actions"><el-button @click="router.push('/evaluation/defenses/quarter')">季度答辩</el-button><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" @change="load"/><el-button type="primary" @click="create">新建答辩任务</el-button></div></header>
   <section class="evaluation-workspace">
     <div class="defense-filters"><el-select v-model="filters.batchId" clearable filterable placeholder="全部培养批次" @change="load"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select><el-button @click="load">刷新</el-button></div>
     <el-table :data="tasks" row-key="id" highlight-current-row @current-change="openTask" empty-text="当前月份暂无答辩任务">
