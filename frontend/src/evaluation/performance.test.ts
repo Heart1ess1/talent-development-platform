@@ -1,5 +1,6 @@
-import {describe,it,expect} from 'vitest'
-import {validPerformanceRatios,filterPerformanceMembers,performanceGradeText,type PerformanceMember} from './performance'
+import {describe,expect,it} from 'vitest'
+import {filterPerformanceMembers,performanceBase,performanceGradeText,performancePeriodText,performanceQuery,validPerformanceRatios,type PerformanceMember} from './performance'
+
 describe('monthly performance form and result presentation',()=>{
   it('requires explicit percentages, exact total and two decimal places',()=>{
     expect(validPerformanceRatios([undefined,undefined,undefined])).toBe(false)
@@ -14,5 +15,24 @@ describe('monthly performance form and result presentation',()=>{
     expect(rows).toHaveLength(2)
     expect(performanceGradeText({performance_pending:true})).toBe('未划分')
     expect(performanceGradeText({performance_grade:'A',performance_pending:true})).toBe('A')
+  })
+})
+
+describe('绩效划分月度/季度共用同一套面板',()=>{
+  it('月度与季度使用各自的独立接口与周期参数',()=>{
+    expect(performanceBase('month')).toBe('/evaluation/performance')
+    expect(performanceBase('quarter')).toBe('/evaluation/quarter/performance')
+    expect(performanceQuery('month','2026-12',undefined)).toEqual({month:'2026-12'})
+    expect(performanceQuery('quarter',undefined,'2026-Q4')).toEqual({quarter:'2026-Q4'})
+  })
+
+  it('周期文案与比例校验规则一致',()=>{
+    expect(performancePeriodText('month')).toBe('月度')
+    expect(performancePeriodText('quarter')).toBe('季度')
+    expect(validPerformanceRatios([20,70,10])).toBe(true)
+    expect(validPerformanceRatios([50,50,0])).toBe(true)
+    expect(validPerformanceRatios([20,70,20])).toBe(false)
+    expect(validPerformanceRatios([20,-1,81])).toBe(false)
+    expect(validPerformanceRatios([33.333,33.333,33.334])).toBe(false)
   })
 })

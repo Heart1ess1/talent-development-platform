@@ -477,6 +477,22 @@ Authorization: Bearer <token>
 
 名额采用最大余数法，小数余数相同时按 A/B/C 顺序；同分组以首位名次分档，允许扩入较高档，零名额档位跳过。查询过滤与分页仅影响前端展示。比例、名单、分数或评分依据变化时，旧 `reviewToken` 返回 409，必须重新预览。重复发布返回 409，不会产生重复正式版本。
 
+季度绩效划分使用同一套规则，但数据独立存放在 `quarterly_performance_group` / `quarterly_performance_member`，不读写月度绩效表：
+
+| 方法 | 路径（前缀 `/api/v1/evaluation/quarter/performance`） | 入参 | 返回/行为 |
+| --- | --- | --- | --- |
+| GET | 空路径 | `batchId`、`quarter=2026-Q1` | 该培养批次季度的全部绩效版本，版本倒序 |
+| GET | `/defaults` | `batchId`、`quarter` | 默认比例：取该季度内最近一个月度绩效比例，无月度配置时返回 20/70/10 |
+| PUT | 空路径 | `batchId`、`quarter`、`ratioA`、`ratioB`、`ratioC` | 创建或更新当季草稿并载入当前在培人员；已发布须先重开 |
+| GET | `/{id}` | 方案 ID | 比例、状态、版本、名单与正式分档快照 |
+| POST | `/{id}/roster/refresh` | 无 | 首次发布前刷新参评名单，发布后固定 |
+| PUT | `/{id}/members/{employeeId}` | `participating`、`reason` | 排除或恢复参评，原因必填 |
+| POST | `/{id}/preview` | 无 | `groups`、`blockingMessages`、`canPublish`、`reviewToken`；成员字段与月度一致 |
+| POST | `/{id}/publish` | `reviewToken` | 事务发布季度成绩与 ABC 等级，原正式版本保留为历史 |
+| POST | `/{id}/reopen` | `reason` | 仅管理员重开：解锁等级并按最新季度评价生成草稿，允许重算后再次发布 |
+
+单份季度评价发布时，若该批次季度已有绩效草稿，会自动同步成绩；全组参评人到齐后按既定比例生成并锁定 ABC。季度评价重开会同步解锁对应季度绩效。所有写入依赖 `(talent_batch_id, quarter_key, version)`、当前正式/草稿唯一槽位和成员主键，重复执行不会产生重复记录。
+
 启用绩效的参评人员禁止通过逐人汇总发布/重开、历史评价导入发布或原关联修订发布绕过绩效流程。首次启用时该批次月份不得已有正式成绩；历史记录不自动补划。结果查询 `/evaluation/summaries` 增加 `performance_grade`、`performance_version`、`performance_managed`、`performance_batch_id`、`performance_pending`；培养画像评价增加 `performanceGrade`、`performanceVersion`、`performancePending`。员工仅可读取本人已发布结果，导师和站点负责人继续按员工数据范围读取正式等级。
 
 ## 考试中心

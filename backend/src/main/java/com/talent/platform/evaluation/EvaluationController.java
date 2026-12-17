@@ -32,6 +32,7 @@ public class EvaluationController {
   @org.springframework.beans.factory.annotation.Autowired private EvaluationRevisionService revisions;
   @org.springframework.beans.factory.annotation.Autowired private EvaluationAutomationService automation;
   @org.springframework.beans.factory.annotation.Autowired private MonthlyPerformanceService performance;
+  @org.springframework.beans.factory.annotation.Autowired private QuarterlyPerformanceService quarterPerformance;
   public record SchemeRequest(
     @NotNull Long batchId, @NotNull YearMonth effectiveMonth,
     boolean examEnabled, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal examWeight, @DecimalMin(value="0", inclusive=false) @Digits(integer=5,fraction=2) BigDecimal examMaxScore,
@@ -525,6 +526,7 @@ public class EvaluationController {
     if(!missing.isBlank()) requireAdmin();
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     db.update("update score_summary set status='PUBLISHED',waiver_reason=?,final_score=coalesce(?,final_score),published_at=now() where id=?",q.waiverReason(),q.overrideScore(),id);
+    if("QUARTER".equals(summaryType))quarterPerformance.syncSummaryPublished(((Number)summary.get("employee_id")).longValue(),String.valueOf(summary.get("period_key")));
     audit.log("PUBLISH_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q); return ApiResponse.ok(null);
   }
 
@@ -538,6 +540,7 @@ public class EvaluationController {
     if("QUARTER".equals(summaryType)){
       var scheme=service.schemeById(((Number)old.get("scheme_id")).longValue());
       created=service.writeQuarter(employeeId,String.valueOf(old.get("period_key")),scheme,null);
+      quarterPerformance.unlockForReopen(employeeId,String.valueOf(old.get("period_key")),q.reason());
     }else if("MONTH".equals(summaryType)){
       performance.requireIndividualPublication(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))));
       created=service.generateMonth(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))),service.schemeById(((Number)old.get("scheme_id")).longValue()),q.reason());

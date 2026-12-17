@@ -158,8 +158,8 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
         <el-button v-if="canManage&&activeTab==='scores'" type="primary" @click="generate">生成{{periodName}}汇总</el-button>
       </div>
     </header>
-    <el-tabs v-if="canManage&&props.period==='month'" v-model="activeTab"><el-tab-pane label="月度评分" name="scores"/><el-tab-pane label="绩效划分" name="performance"/></el-tabs>
-    <MonthlyPerformancePanel v-if="canManage&&props.period==='month'&&activeTab==='performance'" :month="month"/>
+    <el-tabs v-if="canManage" v-model="activeTab"><el-tab-pane :label="`${periodName}评分`" name="scores"/><el-tab-pane label="绩效划分" name="performance"/></el-tabs>
+    <MonthlyPerformancePanel v-if="canManage&&activeTab==='performance'" :month="props.period==='month'?month:undefined" :quarter="props.period==='quarter'?quarterKey(quarter):undefined" :period="props.period"/>
     <div v-else class="monthly-review-layout">
       <aside class="employee-review-queue" v-loading="queueLoading">
         <div class="queue-title"><div><h2>员工队列</h2></div><el-tag effect="plain">{{filteredCandidates.length}} 人</el-tag></div>
