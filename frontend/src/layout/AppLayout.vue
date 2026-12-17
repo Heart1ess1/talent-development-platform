@@ -111,7 +111,7 @@ const evaluationChildren=computed<MenuItem[]>(()=>{
   const children:MenuItem[]=[
     {to:'/evaluation/workbench',label:'评价工作台'}
   ]
-  if(auth.can('evaluation:manage'))children.push({to:'/evaluation/templates',label:'评价模板'})
+  if(auth.can('evaluation:view'))children.push({to:'/evaluation/templates',label:'评价模板'})
   if(auth.can('evaluation:manage'))children.push({to:'/evaluation/assignments',label:'评分任务'})
   if(auth.can('evaluation:submit'))children.push({to:'/evaluation/my-tasks',label:'我的评分任务'})
   children.push({to:'/evaluation/monthly',label:'月度评分'},{to:'/evaluation/quarter',label:'季度评价'})

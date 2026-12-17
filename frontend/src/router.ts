@@ -40,7 +40,7 @@ const routes=[
     {path:'evaluation/defenses',component:()=>import('@/views/evaluation/DefenseEvaluationView.vue'),meta:{permission:'evaluation:manage',title:'答辩评价'}},
     {path:'evaluation/defenses/quarter',component:()=>import('@/views/evaluation/QuarterDefenseView.vue'),meta:{permission:'evaluation:manage',title:'季度答辩'}},
     {path:'evaluation/revisions',component:()=>import('@/views/evaluation/EvaluationRevisionsView.vue'),meta:{permission:'evaluation:manage',title:'关联修订审核'}},
-    {path:'evaluation/templates',component:()=>import('@/views/evaluation/EvaluationTemplatesView.vue'),meta:{permission:'evaluation:manage',title:'评价模板与月度方案'}},
+    {path:'evaluation/templates',component:()=>import('@/views/evaluation/EvaluationTemplatesView.vue'),meta:{permission:'evaluation:view',title:'评价模板与评分方案'}},
     {path:'evaluation/results',component:()=>import('@/views/evaluation/EvaluationResultsView.vue'),meta:{permission:'evaluation:view',title:'评价结果中心'}},
     {path:'evaluation/results/history-imports',component:()=>import('@/views/HistoryImportEvaluationView.vue'),meta:{permission:'history:import',title:'历史评价导入'}},
     {path:'history-imports',redirect:'/exams/results/history-imports'},

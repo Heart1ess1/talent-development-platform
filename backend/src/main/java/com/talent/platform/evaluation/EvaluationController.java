@@ -75,7 +75,7 @@ public class EvaluationController {
 
   @GetMapping("/templates")
   public ApiResponse<List<Map<String,Object>>> templates() {
-    permissions.require(Permissions.EVALUATION_MANAGE);
+    permissions.require(Permissions.EVALUATION_VIEW);
     var templates=db.queryForList("""
       select t.*,creator.display_name creator_name,updater.display_name updater_name,
         (select count(*) from score_scheme s where s.template_id=t.id and s.status<>'DELETED') applied_count
@@ -87,6 +87,24 @@ public class EvaluationController {
       """);
     for(var template:templates){Long id=((Number)template.get("id")).longValue();template.put("examSourceWeights",sourceWeights("evaluation_template_source_weight","template_id",id,"EXAM"));template.put("taskSourceWeights",sourceWeights("evaluation_template_source_weight","template_id",id,"TASK"));}
     return ApiResponse.ok(templates);
+  }
+
+  @GetMapping("/templates/{id}")
+  public ApiResponse<Map<String,Object>> template(@PathVariable Long id) {
+    permissions.require(Permissions.EVALUATION_VIEW);
+    var rows=db.queryForList("""
+      select t.*,creator.display_name creator_name,updater.display_name updater_name,
+        (select count(*) from score_scheme s where s.template_id=t.id and s.status<>'DELETED') applied_count
+      from evaluation_template t
+      join sys_user creator on creator.id=t.created_by
+      join sys_user updater on updater.id=t.updated_by
+      where t.id=? and t.status<>'DELETED'
+      """,id);
+    if(rows.isEmpty())throw new BusinessException(404,"评价模板不存在");
+    Map<String,Object> template=new LinkedHashMap<>(rows.get(0));
+    template.put("examSourceWeights",sourceWeightDetails("evaluation_template_source_weight","template_id",id,"EXAM"));
+    template.put("taskSourceWeights",sourceWeightDetails("evaluation_template_source_weight","template_id",id,"TASK"));
+    return ApiResponse.ok(template);
   }
 
   @PostMapping("/templates")
@@ -173,9 +191,28 @@ public class EvaluationController {
 
   @GetMapping("/schemes")
   public ApiResponse<List<Map<String,Object>>> schemes(@RequestParam(required=false) Long batchId) {
-    permissions.require(Permissions.EVALUATION_MANAGE);
+    permissions.require(Permissions.EVALUATION_VIEW);
     String select="select s.*,t.name template_name,b.name batch_name from score_scheme s left join evaluation_template t on t.id=s.template_id join talent_batch b on b.id=s.batch_id where s.status<>'DELETED'";
     return ApiResponse.ok(batchId == null ? db.queryForList(select+" order by s.effective_month desc,s.batch_id,s.version desc") : db.queryForList(select+" and s.batch_id=? order by s.effective_month desc,s.version desc", batchId));
+  }
+
+  @GetMapping("/schemes/{id}")
+  public ApiResponse<Map<String,Object>> scheme(@PathVariable Long id) {
+    permissions.require(Permissions.EVALUATION_VIEW);
+    var rows=db.queryForList("""
+      select s.*,t.name template_name,b.name batch_name,creator.display_name creator_name,publisher.display_name publisher_name
+      from score_scheme s
+      left join evaluation_template t on t.id=s.template_id
+      join talent_batch b on b.id=s.batch_id
+      left join sys_user creator on creator.id=s.created_by
+      left join sys_user publisher on publisher.id=s.published_by
+      where s.id=? and s.status<>'DELETED'
+      """,id);
+    if(rows.isEmpty())throw new BusinessException(404,"评分方案不存在");
+    Map<String,Object> scheme=new LinkedHashMap<>(rows.get(0));
+    scheme.put("examSourceWeights",sourceWeightDetails("score_scheme_source_weight","scheme_id",id,"EXAM"));
+    scheme.put("taskSourceWeights",sourceWeightDetails("score_scheme_source_weight","scheme_id",id,"TASK"));
+    return ApiResponse.ok(scheme);
   }
 
   @PostMapping("/schemes")
@@ -227,7 +264,7 @@ public class EvaluationController {
     Map<String,Object> scheme = db.queryForMap("select * from score_scheme where id=?",id);
     if (!"DRAFT".equals(scheme.get("status"))) throw new BusinessException(400,"仅草稿方案可以发布");
     db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED'",scheme.get("batch_id"),periodType(scheme.get("period_type")));
-    db.update("update score_scheme set status='PUBLISHED',published_at=now() where id=?",id);
+    db.update("update score_scheme set status='PUBLISHED',published_at=now(),published_by=? where id=?",SecurityUtils.current().id(),id);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);
     return ApiResponse.ok(null);
   }
@@ -447,6 +484,10 @@ public class EvaluationController {
   private static BigDecimal maxScore(BigDecimal value){return value==null?new BigDecimal("100"):value;}
   private String stationMode(String value){String mode=value==null||value.isBlank()?"AUTO_BY_DAYS":value;if(!Set.of("AUTO_BY_DAYS","PRIMARY_STATION").contains(mode))throw new BusinessException(400,"不支持的站点评价汇总方式");return mode;}
   private List<Map<String,Object>> sourceWeights(String table,String ownerColumn,Long ownerId,String component){return db.queryForList("select source_id sourceId,weight from "+table+" where "+ownerColumn+"=? and component_type=? order by weight desc,source_id",ownerId,component);}
+  private List<Map<String,Object>> sourceWeightDetails(String table,String ownerColumn,Long ownerId,String component){
+    String nameSql="TASK".equals(component)?"(select title from challenge_task t where t.id=w.source_id)":"(select name from exam_plan e where e.id=w.source_id)";
+    return db.queryForList("select w.source_id sourceId,w.weight,"+nameSql+" sourceName from "+table+" w where w."+ownerColumn+"=? and w.component_type=? order by w.weight desc,w.source_id",ownerId,component);
+  }
   private Map<Long,BigDecimal> sourceWeightMap(List<SourceWeightRequest> values,String sourceTable){Map<Long,BigDecimal> result=new LinkedHashMap<>();for(var value:values==null?List.<SourceWeightRequest>of():values){if(result.put(value.sourceId(),value.weight())!=null)throw new BusinessException(400,"同一任务或考试不能重复配置权重");Integer exists=db.queryForObject("select count(*) from "+sourceTable+" where id=?",Integer.class,value.sourceId());if(exists==null||exists==0)throw new BusinessException(400,"权重配置引用的任务或考试不存在");}EvaluationRules.validateSourceWeights(result);return result;}
   private void replaceSourceWeights(String table,String ownerColumn,Long ownerId,List<SourceWeightRequest> exams,List<SourceWeightRequest> tasks){db.update("delete from "+table+" where "+ownerColumn+"=?",ownerId);for(var entry:sourceWeightMap(exams,"exam_plan").entrySet())db.update("insert into "+table+"("+ownerColumn+",component_type,source_id,weight) values(?,'EXAM',?,?)",ownerId,entry.getKey(),entry.getValue());for(var entry:sourceWeightMap(tasks,"challenge_task").entrySet())db.update("insert into "+table+"("+ownerColumn+",component_type,source_id,weight) values(?,'TASK',?,?)",ownerId,entry.getKey(),entry.getValue());}
   private boolean managesHistoricalStation(Long employeeId,YearMonth month,Long userId){for(var period:service.stationPeriods(employeeId,month)){Integer count=db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,period.stationId(),userId);if(count!=null&&count>0)return true;}return false;}

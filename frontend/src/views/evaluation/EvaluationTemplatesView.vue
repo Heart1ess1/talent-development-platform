@@ -3,10 +3,17 @@ import {computed,onMounted,reactive,ref} from 'vue'
 import {CopyDocument,Delete,Plus,Setting,SwitchButton} from '@element-plus/icons-vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
+import {useAuthStore} from '@/stores/auth'
 import {componentDefinitions,monthlyComponentDefinitions,emptyTemplate,monthText,quarterStartMonth,schemeStatus} from '@/evaluation/model'
+import {detailComponents,schemeDetailRows,templateDetailRows} from '@/evaluation/detail'
 import '@/styles/evaluation-center.css'
 
+const auth=useAuthStore()
+const canManage=computed(()=>auth.can('evaluation:manage'))
 const templates=ref<any[]>([]),schemes=ref<any[]>([]),batches=ref<any[]>([]),loading=ref(false),saving=ref(false)
+const detailOpen=ref(false),detailKind=ref<'TEMPLATE'|'SCHEME'>('TEMPLATE'),detailRecord=ref<any>(null),detailRows=ref<any[]>([]),detailComponentRows=ref<any[]>([])
+const detailTaskWeights=computed(()=>detailRecord.value?.taskSourceWeights||[])
+const detailExamWeights=computed(()=>detailRecord.value?.examSourceWeights||[])
 const sourceOptions=reactive<{tasks:any[];exams:any[]}>({tasks:[],exams:[]})
 const templatePeriod=ref<'MONTH'|'QUARTER'>('MONTH')
 const editorOpen=ref(false),editingId=ref<number>(),editor=reactive<any>(emptyTemplate())
@@ -29,7 +36,8 @@ function openCreate(){editingId.value=undefined;resetEditor();editor.periodType=
 function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
 function openEdit(row:any){editingId.value=row.id;resetEditor(fromRow(row));editorOpen.value=true}
 function toggle(item:any){if(!editor[item.enabled])editor[item.weight]=0;else if(Number(editor[item.weight])<=0)editor[item.weight]=10}
-async function load(){loading.value=true;try{const [templateResponse,schemeResponse,batchResponse,sourceResponse]=await Promise.all([api.get<any,Envelope<any[]>>('/evaluation/templates'),api.get<any,Envelope<any[]>>('/evaluation/schemes'),api.get<any,Envelope<any[]>>('/batches'),api.get<any,Envelope<any>>('/evaluation/source-options')]);templates.value=templateResponse.data;schemes.value=schemeResponse.data;batches.value=batchResponse.data.filter(x=>truthy(x.enabled));sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams}finally{loading.value=false}}
+async function load(){loading.value=true;try{const requests:any[]=[api.get<any,Envelope<any[]>>('/evaluation/templates'),api.get<any,Envelope<any[]>>('/evaluation/schemes'),api.get<any,Envelope<any[]>>('/batches')];if(canManage.value)requests.push(api.get<any,Envelope<any>>('/evaluation/source-options'));const [templateResponse,schemeResponse,batchResponse,sourceResponse]=await Promise.all(requests);templates.value=templateResponse.data;schemes.value=schemeResponse.data;batches.value=batchResponse.data.filter((x:any)=>truthy(x.enabled));if(sourceResponse){sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams}}finally{loading.value=false}}
+async function openDetail(kind:'TEMPLATE'|'SCHEME',row:any){detailKind.value=kind;const data=(await api.get<any,Envelope<any>>(kind==='TEMPLATE'?`/evaluation/templates/${row.id}`:`/evaluation/schemes/${row.id}`)).data;detailRecord.value=data;detailRows.value=kind==='TEMPLATE'?templateDetailRows(data):schemeDetailRows(data);detailComponentRows.value=detailComponents(data);detailOpen.value=true}
 function sourceWeightTotal(key:'examSourceWeights'|'taskSourceWeights'){return Number((editor[key]||[]).reduce((sum:number,x:any)=>sum+Number(x.weight||0),0).toFixed(2))}
 function addSourceWeight(key:'examSourceWeights'|'taskSourceWeights'){editor[key].push({sourceId:null,weight:10})}
 function removeSourceWeight(key:'examSourceWeights'|'taskSourceWeights',index:number){editor[key].splice(index,1)}
@@ -47,7 +55,7 @@ onMounted(load)
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
       <div><h1>评价模板与评分方案</h1><p class="evaluation-muted">月度模板按月独立计分；季度模板按季度独立计分（季度评分项 + 季度答辩 + 季度加减分），两者互不覆盖。</p></div>
-      <div class="evaluation-head-actions"><el-radio-group v-model="templatePeriod"><el-radio-button value="MONTH">月度模板</el-radio-button><el-radio-button value="QUARTER">季度模板</el-radio-button></el-radio-group><el-button :icon="SwitchButton" :disabled="!activeTemplates.length" @click="openApply()">应用到{{templatePeriod==='QUARTER'?'季度':'月份'}}</el-button><el-button type="primary" :icon="Plus" @click="openCreate">新建{{templatePeriod==='QUARTER'?'季度':'月度'}}模板</el-button></div>
+      <div class="evaluation-head-actions"><el-radio-group v-model="templatePeriod"><el-radio-button value="MONTH">月度模板</el-radio-button><el-radio-button value="QUARTER">季度模板</el-radio-button></el-radio-group><template v-if="canManage"><el-button :icon="SwitchButton" :disabled="!activeTemplates.length" @click="openApply()">应用到{{templatePeriod==='QUARTER'?'季度':'月份'}}</el-button><el-button type="primary" :icon="Plus" @click="openCreate">新建{{templatePeriod==='QUARTER'?'季度':'月度'}}模板</el-button></template></div>
     </header>
 
     <section class="evaluation-summary-grid">
@@ -63,7 +71,7 @@ onMounted(load)
         <article v-for="row in visibleTemplates" :key="row.id" class="template-card">
           <div class="template-card-head"><div><h3>{{row.name}}</h3><p>{{row.description||'暂无模板说明'}}</p></div><el-tag :type="row.status==='ACTIVE'?'success':'info'" effect="plain">{{row.status==='ACTIVE'?'可用':'停用'}}</el-tag><el-tag :type="periodOf(row)==='QUARTER'?'warning':'info'" effect="plain">{{periodOf(row)==='QUARTER'?'季度':'月度'}}</el-tag></div>
           <div class="template-metrics"><span>{{periodOf(row)==='QUARTER'?'季度':'月度'}}评分项<b>{{componentDefinitions.filter(x=>truthy(row[`${x.code.toLowerCase()}_enabled`])).length}} 项</b></span><span>任务 / 考试重点<b>{{row.taskSourceWeights?.length||0}} / {{row.examSourceWeights?.length||0}} 项</b></span><span>{{periodOf(row)==='QUARTER'?'季度答辩':'月度答辩'}}<b>{{truthy(row.defense_enabled)?`${row.defense_weight}%`:'关闭'}}</b></span><span>加 / 扣分上限<b>{{periodOf(row)==='QUARTER'?`${row.quarter_bonus_cap} / ${row.quarter_deduction_cap}`:`${row.bonus_cap} / ${row.deduction_cap}`}}</b></span><span>已应用<b>{{row.applied_count||0}} 次</b></span><span>更新人<b>{{row.updater_name}}</b></span></div>
-          <div class="template-actions"><el-button link type="primary" @click="openApply(row)">应用</el-button><el-button link @click="openEdit(row)">编辑</el-button><el-button link @click="copy(row)">复制</el-button><el-button link type="danger" @click="removeTemplate(row)">删除</el-button></div>
+          <div class="template-actions"><el-button link type="primary" @click="openDetail('TEMPLATE',row)">查看详情</el-button><template v-if="canManage"><el-button link @click="openApply(row)">应用</el-button><el-button link @click="openEdit(row)">编辑</el-button><el-button link @click="copy(row)">复制</el-button><el-button link type="danger" @click="removeTemplate(row)">删除</el-button></template></div>
         </article>
       </div>
       <div v-else class="evaluation-empty">还没有{{templatePeriod==='QUARTER'?'季度':'月度'}}评价模板。先创建一个模板，再应用到具体批次和{{templatePeriod==='QUARTER'?'季度':'月份'}}。</div>
@@ -72,14 +80,14 @@ onMounted(load)
     <section class="evaluation-workspace">
       <div class="evaluation-workspace-head"><div><h2>待发布方案</h2></div></div>
       <el-table :data="draftSchemes" empty-text="暂无待发布方案">
-        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="操作" width="150"><template #default="s"><el-button link type="primary" @click="publishScheme(s.row)">发布</el-button><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
+        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="操作" width="170"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><template v-if="canManage"><el-button link @click="publishScheme(s.row)">发布</el-button><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></template></el-table-column>
       </el-table>
     </section>
 
     <section class="evaluation-workspace">
       <div class="evaluation-workspace-head"><div><h2>已发布与历史方案</h2></div></div>
       <el-table :data="publishedSchemes" empty-text="暂无已发布方案">
-        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='PUBLISHED'?'success':'info'" effect="plain">{{schemeStatus(s.row.status)}}</el-tag></template></el-table-column><el-table-column label="操作" width="90"><template #default="s"><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
+        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='PUBLISHED'?'success':'info'" effect="plain">{{schemeStatus(s.row.status)}}</el-tag></template></el-table-column><el-table-column label="操作" width="170"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><el-button v-if="canManage" link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
       </el-table>
     </section>
 
@@ -121,9 +129,28 @@ onMounted(load)
       <el-form label-position="top" style="margin-top:18px"><el-form-item label="评价模板" required><el-select v-model="application.templateId" filterable style="width:100%"><el-option v-for="row in activeTemplates" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item label="培养批次" required><el-select v-model="application.batchId" filterable style="width:100%"><el-option v-for="row in batches" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item v-if="applyPeriod==='QUARTER'" label="生效季度" required><div style="display:flex;gap:8px;align-items:center"><el-input-number v-model="application.quarterYear" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="application.quarterNo" filterable style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">覆盖 {{application.quarterYear}}-Q{{application.quarterNo}} 整季</span></div></el-form-item><el-form-item v-else label="生效月份" required><el-date-picker v-model="application.effectiveMonth" type="month" value-format="YYYY-MM" style="width:100%"/></el-form-item></el-form>
       <template #footer><el-button @click="applyOpen=false">取消</el-button><el-button type="primary" @click="applyTemplate">生成方案草稿</el-button></template>
     </el-dialog>
+
+    <el-dialog v-model="detailOpen" :title="detailKind==='TEMPLATE'?'评价模板详情':'评分方案详情'" width="min(760px, 95vw)">
+      <div class="detail-grid"><div v-for="item in detailRows" :key="item.label" class="detail-item"><small>{{item.label}}</small><strong>{{item.value}}</strong></div></div>
+      <el-divider content-position="left">评分项与权重</el-divider>
+      <el-table :data="detailComponentRows" size="small" empty-text="没有启用的评分项">
+        <el-table-column prop="label" label="评分项" min-width="120"/>
+        <el-table-column label="综合权重" width="100"><template #default="s">{{s.row.weight}}%</template></el-table-column>
+        <el-table-column prop="maxScore" label="本项满分" width="100"/>
+        <el-table-column label="汇总方式" min-width="140"><template #default="s">{{s.row.aggregation||'—'}}</template></el-table-column>
+      </el-table>
+      <el-divider content-position="left">任务与考试重点</el-divider>
+      <div class="evaluation-muted" style="line-height:1.9">任务：{{detailTaskWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}<br/>考试：{{detailExamWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}</div>
+      <el-alert v-if="detailKind==='SCHEME'" title="已发布方案为只读快照，不开放编辑；需要调整请复制模板并应用到新周期。" type="info" :closable="false" show-icon style="margin-top:16px"/>
+      <template #footer><el-button type="primary" @click="detailOpen=false">关闭</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;padding:14px 16px;border:1px solid #ebebeb;border-radius:12px;background:#fafbfd}
+.detail-item{display:flex;flex-direction:column;gap:4px}
+.detail-item small{color:#8a96a8;font-size:12px}
+.detail-item strong{color:#223853;font-size:14px;font-weight:600;word-break:break-all}
 .source-weight-section{margin-top:16px;padding:16px;border:1px solid #ebebeb;border-radius:12px;background:var(--app-primary-soft)}.source-weight-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:12px}.source-weight-head div{display:flex;flex-direction:column;gap:4px}.source-weight-head small{color:#8f8f8f}.source-weight-row{display:grid;grid-template-columns:minmax(220px,1fr) 150px 18px 36px;gap:8px;align-items:center;margin:8px 0}.source-weight-row .el-select{width:100%}
 </style>

@@ -107,4 +107,14 @@ class QuarterlyEvaluationIntegrationTest {
     assertThat(evaluation.schemeFor(employee,YearMonth.of(2027,3))).containsEntry("id",monthScheme);
     assertThat(evaluation.schemeFor(employee,YearMonth.of(2027,1))).containsEntry("id",monthScheme);
   }
+
+  @Test void publishedSchemeDetailIsReadableByViewRole(){
+    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',9,'DRAFT',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.of(2027,2).atDay(1),admin);
+    long draft=last();
+    evaluations.publishScheme(draft);
+    login(mentor);
+    var detail=evaluations.scheme(draft).data();
+    assertThat(detail).containsEntry("status","PUBLISHED").containsEntry("publisher_name",tag).containsKeys("examSourceWeights","taskSourceWeights","published_at","version");
+    assertThat(detail.get("published_at")).isNotNull();
+  }
 }
