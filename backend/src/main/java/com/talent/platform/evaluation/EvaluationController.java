@@ -75,7 +75,7 @@ public class EvaluationController {
 
   @GetMapping("/templates")
   public ApiResponse<List<Map<String,Object>>> templates() {
-    permissions.require(Permissions.EVALUATION_VIEW);
+    permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
     var templates=db.queryForList("""
       select t.*,creator.display_name creator_name,updater.display_name updater_name,
         (select count(*) from score_scheme s where s.template_id=t.id and s.status<>'DELETED') applied_count
@@ -91,7 +91,7 @@ public class EvaluationController {
 
   @GetMapping("/templates/{id}")
   public ApiResponse<Map<String,Object>> template(@PathVariable Long id) {
-    permissions.require(Permissions.EVALUATION_VIEW);
+    permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
     var rows=db.queryForList("""
       select t.*,creator.display_name creator_name,updater.display_name updater_name,
         (select count(*) from score_scheme s where s.template_id=t.id and s.status<>'DELETED') applied_count
@@ -191,14 +191,14 @@ public class EvaluationController {
 
   @GetMapping("/schemes")
   public ApiResponse<List<Map<String,Object>>> schemes(@RequestParam(required=false) Long batchId) {
-    permissions.require(Permissions.EVALUATION_VIEW);
+    permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
     String select="select s.*,t.name template_name,b.name batch_name from score_scheme s left join evaluation_template t on t.id=s.template_id join talent_batch b on b.id=s.batch_id where s.status<>'DELETED'";
     return ApiResponse.ok(batchId == null ? db.queryForList(select+" order by s.effective_month desc,s.batch_id,s.version desc") : db.queryForList(select+" and s.batch_id=? order by s.effective_month desc,s.version desc", batchId));
   }
 
   @GetMapping("/schemes/{id}")
   public ApiResponse<Map<String,Object>> scheme(@PathVariable Long id) {
-    permissions.require(Permissions.EVALUATION_VIEW);
+    permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
     var rows=db.queryForList("""
       select s.*,t.name template_name,b.name batch_name,creator.display_name creator_name,publisher.display_name publisher_name
       from score_scheme s
@@ -272,7 +272,7 @@ public class EvaluationController {
   @GetMapping("/monthly/detail")
   public ApiResponse<Map<String,Object>> monthlyDetail(@RequestParam Long employeeId, @RequestParam YearMonth month) {
     permissions.require(Permissions.EVALUATION_VIEW); requireEvaluationEmployee(employeeId,month);
-    if ("EMPLOYEE".equals(SecurityUtils.current().role())) throw new BusinessException(403,"员工只能查看已发布评价结果");
+    permissions.requireNonEmployee();
     return ApiResponse.ok(service.monthlyDetail(employeeId,month));
   }
 
@@ -388,7 +388,7 @@ public class EvaluationController {
   @GetMapping("/quarter/detail")
   public ApiResponse<Map<String,Object>> quarterDetail(@RequestParam Long employeeId,@RequestParam @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter){
     permissions.require(Permissions.EVALUATION_VIEW);permissions.requireEmployee(employeeId);
-    if("EMPLOYEE".equals(SecurityUtils.current().role()))throw new BusinessException(403,"员工只能查看已发布的季度评价结果");
+    permissions.requireNonEmployee();
     return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
   }
 

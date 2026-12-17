@@ -133,7 +133,7 @@
 | 综合评价 / 加分减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销。 |
 | 综合评价 / 我的加分申报 | `/evaluation/my-adjustments` | `evaluation:view` + 角色 `EMPLOYEE`，只显示本人参与的任务和申报。 |
 | 综合评价 / 季度答辩 | `/evaluation/defenses/quarter` | `evaluation:manage`；场次对应季度、成绩录入/修订、导入与导出。 |
-| 综合评价 / 评价模板 | `/evaluation/templates` | `evaluation:view` 只读查看模板与方案详情；`evaluation:manage` 才能新建、应用、编辑、发布、删除。 |
+| 综合评价 / 评价模板 | `/evaluation/templates` | 内部角色（`evaluation:view`，排除 `EMPLOYEE`）只读查看模板与方案详情；`evaluation:manage` 才能新建、应用、编辑、发布、删除。员工访问列表/详情接口返回 403。 |
 | 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；非管理角色只返回已发布结果，员工仅查看本人。旧地址 `/evaluation` 按角色自动跳转。 |
 | 考试中心 | `/exams` | 已登录，页面内功能按权限和角色区分。 |
 | 文件中心 / 可用文件 | `/files` | `file:view`；按当前生效身份展示可见文件，可在线预览和申请下载。 |

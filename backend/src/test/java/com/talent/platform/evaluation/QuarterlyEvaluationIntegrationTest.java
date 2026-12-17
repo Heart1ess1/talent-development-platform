@@ -32,6 +32,7 @@ class QuarterlyEvaluationIntegrationTest {
   @Autowired JdbcTemplate db;
   @Autowired EvaluationService evaluation;
   @Autowired EvaluationController evaluations;
+  @Autowired AdjustmentController adjustments;
   @Autowired PermissionService permissions;
   long admin,mentor,batch,employee,quarterScheme,monthScheme;
   String tag,key="2027-Q1";
@@ -100,6 +101,26 @@ class QuarterlyEvaluationIntegrationTest {
     assertThat(reopened).isNotEqualTo(summary);
     assertThat(db.queryForObject("select version from score_summary where id=?",Integer.class,reopened)).isEqualTo(2);
     assertThat(evaluation.isQuarterLocked(employee,key)).isFalse();
+  }
+
+  @Test void employeeCannotReadEvaluationConfigurationButKeepsOwnViews(){
+    db.update("insert into sys_user(username,display_name,password_hash,role,must_change_password) values(?,?,'unused','EMPLOYEE',false)",tag+"e",tag+"e");
+    long employeeUser=last();
+    db.update("insert into sys_user_role(user_id,role_code,is_primary,assigned_by) values(?,'EMPLOYEE',true,?)",employeeUser,employeeUser);
+    db.update("update employee set user_id=? where id=?",employeeUser,employee);
+    login(employeeUser);
+    assertThatThrownBy(()->evaluations.templates()).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(()->evaluations.template(quarterScheme)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(()->evaluations.schemes(null)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(()->evaluations.scheme(quarterScheme)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThatThrownBy(()->evaluations.monthlyDetail(employee,YearMonth.of(2027,3))).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(evaluations.summaries(employee).data()).isEmpty();
+    assertThat(adjustments.myTasks(null).data()).isEmpty();
+    login(mentor);
+    assertThat(evaluations.templates().data()).isNotNull();
+    assertThat(evaluations.schemes(null).data()).isNotEmpty();
+    login(admin);
+    assertThat(evaluations.scheme(quarterScheme).data()).containsEntry("id",quarterScheme);
   }
 
   @Test void quarterlySchemeIsMatchedIndependentlyFromMonthlySchemes(){

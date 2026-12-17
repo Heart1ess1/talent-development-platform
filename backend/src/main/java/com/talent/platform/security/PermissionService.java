@@ -83,6 +83,8 @@ public class PermissionService {
   }
   private String scope(String role){return switch(role){case "EMPLOYEE"->"SELF";case "MENTOR"->"MENTORED";case "STATION_MANAGER"->"STATION";case "AREA_MANAGER"->"AREA";case "TRAINING_DIRECTOR","TRAINING_ADMIN","ADMIN","SUPER_ADMIN"->"ALL";default->"NONE";};}
   public void require(String permission){if(!SecurityUtils.current().can(permission))throw new AccessDeniedException("无此操作权限");}
+  /** 评价配置（模板、评分方案、评分明细）只对内部角色开放，员工只能看本人结果与申报。 */
+  public void requireNonEmployee(){if("EMPLOYEE".equals(SecurityUtils.current().role()))throw new AccessDeniedException("员工无权访问评价配置");}
   public void requireEmployee(Long employeeId){
     var u=SecurityUtils.current();if("ALL".equals(u.dataScope()))return;
     String sql=switch(u.dataScope()){case "SELF"->"select count(*) from employee where id=? and user_id=?";case "MENTORED"->"select count(*) from employee where id=? and (mentor_user_id=? or skill_mentor_user_id=?)";case "STATION"->"select count(*) from employee e join station_manager_scope s on s.station_id=e.station_id where e.id=? and s.user_id=?";case "AREA"->"select count(*) from employee e join area_manager_scope s on s.station_id=e.station_id where e.id=? and s.user_id=?";default->null;};
