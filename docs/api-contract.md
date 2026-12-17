@@ -333,18 +333,21 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/assignments/generate` | `evaluation:manage` | 根据已发布方案生成月份人工评分任务 | `month`、可选 `dueAt` | 新增任务数；重复调用幂等 |
 | `PUT` | `/api/v1/evaluation/assignments/reviewers` | `evaluation:manage` | 批量替换或追加评分人并更新任务设置 | `taskIds`、`reviewerIds`、`mode=REPLACE|ADD`、可选 `dueAt`、`note`；可选字段留空时保留原设置 | 空 |
 | `GET` | `/api/v1/evaluation/templates` | `evaluation:manage` | 查询可复用评价模板 | 无 | 模板规则、维护人和应用次数 |
-| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板 | 名称、说明、六类月度评分项启停/本项满分/综合权重、任务/考试来源权重、站点汇总方式、加扣分上限 | 模板 ID |
+| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度） | 名称、说明、`periodType=MONTH|QUARTER`、六类评分项启停/本项满分/综合权重、任务/考试来源权重、站点汇总方式、月度与季度加扣分上限 | 模板 ID |
 | `PUT` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 编辑评价模板，不回写已应用方案 | 同创建模板 | 空 |
-| `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板 | 路径 `id` | 新模板 ID |
+| `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板（含周期类型） | 路径 `id` | 新模板 ID |
 | `DELETE` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 停止模板后续使用，保留已应用历史 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 将模板应用到批次月份并生成方案草稿 | `templateId`、`batchId`、`effectiveMonth` | 方案 ID |
+| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 将模板应用到批次周期并生成方案草稿 | `templateId`、`batchId`、`effectiveMonth`；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
 | `GET` | `/api/v1/evaluation/source-options` | `evaluation:manage` | 查询可配置内部权重的任务和考试 | 无 | `tasks`、`exams` |
 | `GET` | `/api/v1/evaluation/schemes` | `evaluation:manage` | 查询评分方案 | 可选 `batchId` | 方案列表 |
 | `POST` | `/api/v1/evaluation/schemes` | `evaluation:manage` | 兼容创建评分方案草稿 | `batchId`、`effectiveMonth`、六类月度评分项启停/本项满分/权重、加扣分上限 | 方案 ID |
 | `PUT` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 更新草稿方案 | 同创建方案 | 空 |
 | `POST` | `/api/v1/evaluation/schemes/{id}/draft` | `evaluation:manage` | 从已发布或已退役方案复制新草稿 | 路径 `id` | 新方案 ID |
 | `DELETE` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 删除方案 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案 | 路径 `id` | 空 |
+| `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案 | 路径 `id` | 空 |
+| `GET` | `/api/v1/evaluation/quarter/detail` | `evaluation:view`，按数据范围校验，`EMPLOYEE` 不可用 | 查询季度评价明细（分项、答辩、加减分） | `employeeId`、`quarter=2026-Q1` | 季度明细 |
+| `PUT` | `/api/v1/evaluation/quarter/components/{component}` | `evaluation:submit`，`MENTOR`/`STATION`/`TRAINING` 按角色限制 | 提交季度评分项；站点必须指定本季度实际站点 | `employeeId`、`quarter`、可选 `scopeId`、`score`、`comment` | 空 |
+| `POST` | `/api/v1/evaluation/quarter/adjustments` | `evaluation:manage` | 登记季度加扣分（写入 `period_type='QUARTER'` 流水） | `employeeId`、`quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/monthly/detail` | `evaluation:view`，非 `EMPLOYEE`，按数据范围校验 | 查询月度评分明细 | `employeeId`、`month` | 月度明细 |
 | `GET` | `/api/v1/evaluation/monthly/candidates` | `evaluation:view`，按数据范围及当月历史站点过滤 | 查询月度评价员工队列 | `month`；可选 `keyword`、`status` | 员工、完成进度、待办状态和预览分 |
 | `PUT` | `/api/v1/evaluation/monthly/components/{component}` | `evaluation:submit`，按角色限制评分项 | 提交指定评分项；站点评价必须指定当月实际站点 | `employeeId`、`month`、可选 `scopeId`、`score`、`comment` | 空 |
@@ -354,20 +357,26 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/monthly/overrides/{component}` | `ADMIN` 或 `SUPER_ADMIN` | 覆盖评分项 | `employeeId`、`month`、`score`、`reason` | 空 |
 | `DELETE` | `/api/v1/evaluation/monthly/overrides/{component}` | `ADMIN` 或 `SUPER_ADMIN` | 删除评分项覆盖 | `employeeId`、`month` | 空 |
 | `GET` | `/api/v1/evaluation/monthly` | `evaluation:view`，按数据范围过滤 | 查询月度评价记录 | `employeeId` | 月评列表 |
-| `POST` | `/api/v1/evaluation/adjustments` | `evaluation:manage` | 新增加扣分 | `employeeId`、`month`、`type=BONUS|DEDUCTION`、`points`、`reason`、`evidenceFileId` | 调整 ID |
+| `POST` | `/api/v1/evaluation/adjustments` | `evaluation:manage` | 新增加扣分（按月度流水，兼容旧入口） | `employeeId`、`month`、`type=BONUS|DEDUCTION`、`points`、`reason`、`evidenceFileId` | 调整 ID |
 | `POST` | `/api/v1/evaluation/summaries/generate-month` | `evaluation:manage` | 生成月度汇总 | `month` | 生成数量 |
-| `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 已停用季度计分 | 历史兼容地址 | 拒绝写入（410） |
-| `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度汇总 | `employeeId` | 月度汇总列表 |
-| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布汇总 | `waiverReason`、`overrideScore` | 空 |
-| `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度汇总 | `reason` | 新汇总 ID |
+| `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 按已发布季度方案生成季度汇总草稿 | `year`、`quarter` | 生成数量 |
+| `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
+| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总 | `waiverReason`、`overrideScore` | 空 |
+| `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
 
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。
+
+### 月度 / 季度模板分层（V64）
+
+`evaluation_template` 与 `score_scheme` 都带 `period_type`（`MONTH` / `QUARTER`）。月度方案只从 `period_type='MONTH'` 且生效月份不晚于目标月份的方案中匹配；季度方案只从 `period_type='QUARTER'` 且生效月份不晚于季度首月的方案中匹配，两种情况互不兜底。发布方案时只退役同批次、同周期类型的已发布方案。
+
+季度评价按季度方案**独立算分**，不读取也不合成三个月度结果：`EXAM`、`TASK` 取本季度内已发布来源的加权结果，`MENTOR`、`STATION`、`TRAINING` 取 `quarter_evaluation` 中本季度评分，`DEFENSE` 取对应季度场次已发布成绩，最后 `+ 季度加分 − 季度扣分`（按季度模板上限封顶），综合分截断 `0～100`。任一启用项缺分的季度汇总不计算综合分，需补分或管理员豁免发布。季度方案没有计算季度月度权重，不再使用 `quarter_month1~3_weight`。季度加减分写入 `score_adjustment.period_type='QUARTER'` 且 `period_key='2026-Q1'`；月度汇总求和只统计 `period_type='MONTH'`，季末月的季度流水不会重复计入月度分。
 
 人员范围规则的匹配优先级为 `BUSINESS_UNIT > BATCH > ALL`，每项员工任务只采用命中的最高优先级规则；同一规则可包含多名对应角色的评分人。保存、删除规则或重新生成月份任务时都会重新展开未锁定任务，已发布月份不被改写。`PUT /assignments/reviewers` 保留为兼容接口，管理端主流程不再从单员工任务编辑评分人。
 
 ## 月度答辩任务（V49–V50）
 
-全部接口位于 `/api/v1/evaluation/defenses/tasks`，要求 `evaluation:manage` 并校验人员数据范围。旧 `/defenses` 场次、成绩、导入及导出接口均已停用，返回 410；数据库历史保留。
+全部接口位于 `/api/v1/evaluation/defenses/tasks`，要求 `evaluation:manage` 并校验人员数据范围。月度答辩任务与季度答辩场次互相独立，成绩不会互用。
 
 | 方法 | 相对路径 | 说明 |
 | --- | --- | --- |
@@ -387,7 +396,44 @@ Authorization: Bearer <token>
 
 任务创建/修改参数：name、batchId、month（YYYY-MM）、fullScore、employeeIds、version，选填 defenseDate、note。月份与满分以任务为准；同一员工同月仅占用一个未取消任务（含草稿）。导入按任务和文件 SHA256 幂等，正式成绩必须明确修订且来源版本仍有效。
 
-新方案使用 TASK_MONTH_V1，答辩贡献 = 成绩 / 任务满分 × 月度权重。已发布旧方案和结果快照不重算。新方案从管理员选择的月份起沿用；无答辩月份须显式应用关闭答辩并重新配置权重的方案。季度生成、发布、历史导入与普通查询均关闭；待审季度成员归档，混合修订组保留月度成员并失效原审核令牌。
+新方案使用 TASK_MONTH_V1，答辩贡献 = 成绩 / 任务满分 × 月度权重。已发布旧方案和结果快照不重算。新方案从管理员选择的月份起沿用；无答辩月份须显式应用关闭答辩并重新配置权重的方案。
+
+### 季度答辩场次（V64 恢复）
+
+| 方法 | 相对路径（前缀 `/api/v1/evaluation/defenses`） | 说明 |
+| --- | --- | --- |
+| GET | `/sessions?batchId=` | 每届第一至第四季度场次及对应 `period_key` |
+| PUT | `/sessions/{batchId}/{stage}` | 设置或调整场次对应季度：`periodKey`、`version` |
+| GET | `/` | 场次参评名单与成绩，支持 businessUnitId/classId/keyword/status |
+| POST | `/` | 保存成绩草稿；修订传 `revisionOf` |
+| POST | `/{id}/publish` | 校验并发布成绩，写入对应季度评价答辩项并触发季度关联修订 |
+| GET | `/history` | 按员工与场次查询成绩版本 |
+| GET | `/template`、`/export` | 导入模板、导出成绩 |
+| POST | `/imports`；PUT `/imports/{batch}/rows/{row}`；POST `/imports/{batch}/validate`、`/imports/{batch}/publish` | 导入、修正、校验与整批发布 |
+
+场次接口要求 `evaluation:manage`。季度答辩分只参与同 `period_key` 的季度评价；季度评价已发布时，修改成绩会自动生成季度关联修订草稿。
+
+## 加分减分任务（V65）
+
+管理端接口要求 `evaluation:manage`；员工端要求 `evaluation:view`、角色 `EMPLOYEE` 且只能操作本人记录。旧手工登记 `POST /evaluation/adjustments` 保留。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET / POST / PUT / DELETE | `/api/v1/evaluation/adjustment-categories[/{id}]` | 加分/减分类别维护；被任务或申报引用时只能停用 |
+| GET | `/api/v1/evaluation/adjustment-tasks` | 任务列表，支持 periodType/periodKey/status/batchId |
+| POST / PUT | `/api/v1/evaluation/adjustment-tasks[/{id}]` | 建/改草稿：title、adjustType、periodType、periodKey、batchId、deadline、maxClaimsPerEmployee、categoryIds、employeeIds、note、version |
+| GET | `/api/v1/evaluation/adjustment-tasks/{id}` | 详情：类别、参与人快照与应评/已评统计 |
+| POST | `/{id}/publish`、`/{id}/close` | 发布（校验目标周期已有已发布方案并固化参与人）/ 结束申报 |
+| GET | `/api/v1/evaluation/adjustment-tasks/candidates?batchId=&keyword=` | 可选参与员工 |
+| GET | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 申报队列，支持 status、keyword |
+| POST | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 管理员直接登记（可多选员工，减分主入口） |
+| POST | `/api/v1/evaluation/adjustment-claims/{id}/review` | 评定：`action=APPROVE` 或 `REJECT`、`awardedPoints`、`comment` |
+| POST | `/api/v1/evaluation/adjustment-claims/{id}/revoke` | 仅 `ADMIN`/`SUPER_ADMIN` 撤销已计分 |
+| GET | `/api/v1/evaluation/my-adjustment-tasks`、`/my-adjustment-claims` | 员工任务与申报结果 |
+| POST / PUT | `/api/v1/evaluation/adjustment-claims[/{id}]` | 员工提交或修改申报（仅本人、已发布任务、未截止） |
+| POST | `/api/v1/evaluation/adjustment-claims/{id}/withdraw` | 截止前撤回 |
+
+评定通过或管理员直接登记时写入一条 `score_adjustment`：`period_type`、`period_key` 取任务周期，季度任务归集到季末月；`source` 为 `EMPLOYEE` 或 `ADMIN`，并回填 `category_id`、`task_id`、`claim_id`。写入前校验目标周期未发布（已发布须先重开），写入后自动刷新对应月度或季度草稿。同一任务同一员工同一类别只允许一条申报；单次给分不得超过类别 `max_points`；每人可申报类别数受任务 `maxClaimsPerEmployee` 限制；已计分申报不能重复评定。
 
 ### 月度 ABC 绩效划分
 

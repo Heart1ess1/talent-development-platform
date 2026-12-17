@@ -49,7 +49,7 @@
 | `task:score` | 进入任务评分工作台；实际评分仍要求本人被配置为评分人 | 否 | 是 | 是 | 是 | 是 | 是 |
 | `evaluation:view` | 查看评价、汇总和评价页面 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `evaluation:submit` | 提交角色对应的月度评价项 | 否 | 是 | 是 | 是 | 否 | 否 |
-| `evaluation:manage` | 评分方案、加扣分、汇总生成和发布 | 否 | 否 | 否 | 是 | 是 | 是 |
+| `evaluation:manage` | 月度/季度评分方案、加减分任务、汇总生成和发布 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `exam:manage` | 题库、客观题试卷、考试计划、即时成绩核对和历史主观题阅卷 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `history:import` | 历史考试成绩与综合评价导入、校验和草稿维护 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `user:employee:manage` | 员工账号列表、启停、重置密码 | 否 | 否 | 否 | 否 | 是 | 是 |
@@ -75,6 +75,9 @@
 - `TRAINING_ADMIN` 只能提交 `TRAINING` 评分项。
 - 当某月已生成显式评分任务时，人工评分还必须校验当前账号是否为该任务的有效评分人；显式分配优先于旧的导师/站点数据范围推导。没有显式任务的历史月份继续按原数据范围兼容。
 - 评分人范围配置需要 `evaluation:manage`；全员、批次、板块规则只会选择与评分项角色匹配的启用账号，匹配优先级为板块、批次、全员，已发布月份保持锁定。
+- 季度评价与月度评价权限一致：季度评分项提交沿用 `evaluation:submit` 与 `MENTOR`/`STATION_MANAGER`/`TRAINING_ADMIN` 角色限制（管理员可代录），季度汇总的生成与发布使用 `evaluation:manage`，重开仅 `ADMIN`、`SUPER_ADMIN`。季度方案只匹配 `period_type='QUARTER'` 的方案，不回退月度方案。
+- 季度答辩场次、成绩、导入和导出恢复使用 `evaluation:manage`，与月度答辩任务互不影响；季度评价已发布时修改答辩成绩会生成季度关联修订草稿，由关联修订审核流程处理。
+- 加分减分任务管理端（类别、任务、评定、直接登记、撤销）使用 `evaluation:manage`，撤销已计分仅 `ADMIN`、`SUPER_ADMIN`；员工端“我的加分申报”要求 `evaluation:view`、角色 `EMPLOYEE` 且只能提交和撤回本人申报。已发布周期的加减分写入会被 409 拒绝，需先重开对应月度或季度评价。
 - `EMPLOYEE` 的课程签到接口要求角色必须是 `EMPLOYEE`。
 - `EMPLOYEE` 的任务提交接口要求角色必须是 `EMPLOYEE`，且只能提交本人任务。
 - 任务评分范围可按批次、板块、班级任意组合，范围内条件按交集匹配；评分人只能选择启用的非员工账号。`TRAINING_ADMIN`、`ADMIN`、`SUPER_ADMIN` 可以查看全部任务和范围并配置评分人，但不能评分未分配给自己的员工成果；`MENTOR`、`STATION_MANAGER` 只可查看本人范围及对应员工。
@@ -126,6 +129,10 @@
 | 综合评价 / 评分任务详情 | `/evaluation/assignments/:id` | `evaluation:manage`；只读查看员工任务的匹配依据、每位评分人的提交和个人分数。 |
 | 综合评价 / 我的评分任务 | `/evaluation/my-tasks` | `evaluation:submit`；仅显示明确分配给当前账号的任务。 |
 | 综合评价 / 月度评分 | `/evaluation/monthly` | `evaluation:view`；人工录分还需 `evaluation:submit`，员工不可进入。 |
+| 综合评价 / 季度评价 | `/evaluation/quarter` | `evaluation:view`；季度评分项提交还需 `evaluation:submit` 且角色匹配，员工不可进入。 |
+| 综合评价 / 加分减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销。 |
+| 综合评价 / 我的加分申报 | `/evaluation/my-adjustments` | `evaluation:view` + 角色 `EMPLOYEE`，只显示本人参与的任务和申报。 |
+| 综合评价 / 季度答辩 | `/evaluation/defenses/quarter` | `evaluation:manage`；场次对应季度、成绩录入/修订、导入与导出。 |
 | 综合评价 / 评价模板 | `/evaluation/templates` | `evaluation:manage`。 |
 | 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；非管理角色只返回已发布结果，员工仅查看本人。旧地址 `/evaluation` 按角色自动跳转。 |
 | 考试中心 | `/exams` | 已登录，页面内功能按权限和角色区分。 |

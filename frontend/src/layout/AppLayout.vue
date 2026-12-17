@@ -107,7 +107,7 @@ const personnelChildren=computed<MenuItem[]>(()=>{
   return children
 })
 const evaluationChildren=computed<MenuItem[]>(()=>{
-  if(isEmployee.value)return [{to:'/evaluation/results',label:'我的评价'}]
+  if(isEmployee.value)return [{to:'/evaluation/results',label:'我的评价'},{to:'/evaluation/my-adjustments',label:'我的加分申报'}]
   const children:MenuItem[]=[
     {to:'/evaluation/workbench',label:'评价工作台'}
   ]
@@ -116,6 +116,7 @@ const evaluationChildren=computed<MenuItem[]>(()=>{
   if(auth.can('evaluation:submit'))children.push({to:'/evaluation/my-tasks',label:'我的评分任务'})
   children.push({to:'/evaluation/monthly',label:'月度评分'},{to:'/evaluation/quarter',label:'季度评价'})
   if(auth.can('evaluation:manage'))children.push({to:'/evaluation/defenses',label:'答辩评价'},{to:'/evaluation/revisions',label:'关联修订审核'})
+  if(auth.can('evaluation:manage'))children.push({to:'/evaluation/adjustments',label:'加分减分'})
   children.push({to:'/evaluation/results',label:'结果中心'})
   if(auth.can('history:import'))children.push({to:'/evaluation/results/history-imports',label:'历史评价导入'})
   return children

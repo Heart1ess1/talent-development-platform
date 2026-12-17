@@ -119,7 +119,7 @@ public class AccountDeletionService {
     block("select count(*) from evaluation_reviewer_scope_member where reviewer_user_id=?",id,"该账号仍有评价分组职责，请先解除");
     for(String table:List.of("course","course_session","challenge_task","training_plan","task_template","exam_plan",
         "exam_paper","question_bank","exam_question_bank","score_scheme","defense_import_batch","defense_session",
-        "evaluation_revision_group","training_plan_folder","question_bank_folder"))
+        "evaluation_revision_group","training_plan_folder","question_bank_folder","adjustment_task"))
       block("select count(*) from "+table+" where created_by=?",id,"该账号仍关联其他业务管理记录，请先处理");
     // Some older actor columns have no foreign key. Protect other employees' history explicitly.
     for(var reference:List.of(
@@ -137,6 +137,8 @@ public class AccountDeletionService {
 
   private void clearEmployee(long id,String employeeNo,String employeeName) {
     db.update("delete from score_adjustment where employee_id=?",id);
+    db.update("delete from adjustment_claim where employee_id=?",id);
+    db.update("delete from adjustment_task_participant where employee_id=?",id);
     db.update("delete f from stored_file f join task_submission s on s.id=f.submission_id join task_assignment a on a.id=s.assignment_id where a.employee_id=?",id);
     db.update("delete s from task_submission s join task_assignment a on a.id=s.assignment_id where a.employee_id=?",id);
     db.update("delete from task_assignment where employee_id=?",id);

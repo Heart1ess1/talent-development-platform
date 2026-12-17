@@ -72,7 +72,7 @@ watch(selected,load);watch([classId,classPositionId],()=>{if(!filteredEmployees.
 
     <el-dialog v-model="quarterPanel.open" title="生成季度评价" width="min(480px,94vw)">
       <el-alert title="只对已有已发布季度方案的批次生成；已发布季度不会被覆盖，需要变更请先重开。" type="info" :closable="false" show-icon/>
-      <el-form label-position="top" style="margin-top:16px"><div style="display:flex;gap:10px;align-items:center"><el-input-number v-model="quarterPanel.year" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="quarterPanel.quarter" style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">即 {{quarterPanel.year}}-Q{{quarterPanel.quarter}}</span></div></el-form>
+      <el-form label-position="top" style="margin-top:16px"><div style="display:flex;gap:10px;align-items:center"><el-input-number v-model="quarterPanel.year" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="quarterPanel.quarter" filterable style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">即 {{quarterPanel.year}}-Q{{quarterPanel.quarter}}</span></div></el-form>
       <template #footer><el-button @click="quarterPanel.open=false">取消</el-button><el-button type="primary" @click="quarterPanel.open=false;generateQuarter()">生成草稿</el-button></template>
     </el-dialog>
 
