@@ -13,7 +13,7 @@ const statusLabels:Record<string,string>={UPCOMING:'未开始',UNASSIGNED:'未�
 const progress=computed(()=>detail.value?.reviewerCount?Math.round(detail.value.submittedCount*100/detail.value.reviewerCount):0)
 const assignedByScope=computed(()=>detail.value?.reviewers?.some((row:any)=>row.assignmentSource==='SCOPE_RULE'))
 async function load(){loading.value=true;try{detail.value=(await api.get<any,Envelope<any>>(`/evaluation/assignments/${route.params.id}`)).data}finally{loading.value=false}}
-function goScore(){router.push({path:'/evaluation/monthly',query:{employeeId:String(detail.value.employee_id),month:String(detail.value.period_month).slice(0,7)}})}
+function goScore(){router.push({path:'/evaluation',query:{period:'month',employeeId:String(detail.value.employee_id),month:String(detail.value.period_month).slice(0,7)}})}
 function timeText(value?:string){return value?String(value).replace('T',' ').slice(0,16):'—'}
 onMounted(load)
 </script>
@@ -21,7 +21,7 @@ onMounted(load)
 <template>
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
-      <div><el-button link :icon="ArrowLeft" @click="router.push('/evaluation/assignments')">返回评分任务</el-button><h1>{{detail?.employee_name||'评分任务'}}</h1><p v-if="detail">{{detail.employee_no}} · {{componentLabels[detail.component_type as ComponentCode]}}<template v-if="detail.scope_name"> · {{detail.scope_name}}</template> · {{String(detail.period_month).slice(0,7)}}</p></div>
+      <div><el-button link :icon="ArrowLeft" @click="router.push('/evaluation/assignments')">返回调整评分人</el-button><h1>{{detail?.employee_name||'评分任务'}}</h1><p v-if="detail">{{detail.employee_no}} · {{componentLabels[detail.component_type as ComponentCode]}}<template v-if="detail.scope_name"> · {{detail.scope_name}}</template> · {{String(detail.period_month).slice(0,7)}}</p></div>
       <div v-if="detail" class="evaluation-head-actions"><el-button @click="scheduleDialog?.open('EVALUATION',Number(route.params.id))">调整时限／个人补评分</el-button><el-tag effect="plain" size="large">{{statusLabels[detail.status]}}</el-tag><el-button type="primary" :icon="Right" @click="goScore">进入月度评分</el-button></div>
     </header>
 
@@ -57,7 +57,7 @@ onMounted(load)
             <div><dt>截止时间</dt><dd>{{timeText(detail.due_at)}}</dd></div>
             <div><dt>任务说明</dt><dd>{{detail.note||'—'}}</dd></div>
           </dl>
-          <el-button type="primary" plain style="width:100%" @click="router.push('/evaluation/assignments')">返回统一配置评分人</el-button>
+          <el-button type="primary" plain style="width:100%" @click="router.push('/evaluation/assignments')">返回调整评分人</el-button>
         </section>
       </div>
     </template>

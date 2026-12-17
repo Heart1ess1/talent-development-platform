@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,type Component,type Directive} from 'vue'
+import {computed,ref,watch,type Directive} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
@@ -8,6 +8,7 @@ import {resolveAccessRedirect} from '@/router'
 import {avatarUrl,nameInitial} from '@/utils/avatar'
 import {roleLabel as formatRoleLabel,type Role} from '@/utils/role'
 import {clearRoleTodos,loadRoleTodos} from '@/utils/roleTodo'
+import {activeMenuPath,evaluationMenuItems,menuPaths,openedMenuGroups,showsGroupTitle,type MenuItem} from './menuSupport'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
 
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
@@ -59,7 +60,6 @@ const accountEntryDescription=computed(()=>isEmployee.value
   ?'修改证件照、个人资料与登录密码'
   :'修改头像与登录密码'
 )
-type MenuItem={to?:string;label:string;icon?:Component;permission?:string;children?:MenuItem[]}
 const examChildren=computed<MenuItem[]>(()=>{
   const children:MenuItem[]=auth.can('exam:manage')
     ?[
@@ -106,21 +106,7 @@ const personnelChildren=computed<MenuItem[]>(()=>{
   if(auth.can('master:manage'))children.push({to:'/dictionaries',label:'字典值管理'})
   return children
 })
-const evaluationChildren=computed<MenuItem[]>(()=>{
-  if(isEmployee.value)return [{to:'/evaluation/results',label:'我的评价'},{to:'/evaluation/my-adjustments',label:'我的加分申报'}]
-  const children:MenuItem[]=[
-    {to:'/evaluation/workbench',label:'评价工作台'}
-  ]
-  if(auth.can('evaluation:view'))children.push({to:'/evaluation/templates',label:'评价模板'})
-  if(auth.can('evaluation:manage'))children.push({to:'/evaluation/assignments',label:'评分任务'})
-  if(auth.can('evaluation:submit'))children.push({to:'/evaluation/my-tasks',label:'我的评分任务'})
-  children.push({to:'/evaluation/monthly',label:'月度评分'},{to:'/evaluation/quarter',label:'季度评价'})
-  if(auth.can('evaluation:manage'))children.push({to:'/evaluation/defenses',label:'答辩评价'},{to:'/evaluation/revisions',label:'关联修订审核'})
-  if(auth.can('evaluation:manage'))children.push({to:'/evaluation/adjustments',label:'加分减分'})
-  children.push({to:'/evaluation/results',label:'结果中心'})
-  if(auth.can('history:import'))children.push({to:'/evaluation/results/history-imports',label:'历史评价导入'})
-  return children
-})
+const evaluationChildren=computed<MenuItem[]>(()=>evaluationMenuItems(permission=>auth.can(permission),isEmployee.value))
 const menus=computed<MenuItem[]>(()=>{
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(auth.user?.role||''))return [
     {to:'/dashboard',label:'进度概览',icon:Odometer},
@@ -156,10 +142,10 @@ const menus=computed<MenuItem[]>(()=>{
   ),
   {to:'/users',label:'账号管理',permission:'user:employee:manage',icon:Setting}
 ].filter(x=>!x.permission||auth.can(x.permission))})
-const activeMenuGroups=computed(()=>menus.value
-  .filter(item=>item.children?.some(child=>child.to===route.path))
-  .map(item=>item.label)
-)
+const activeMenuGroups=computed(()=>openedMenuGroups(menus.value,route.path))
+const menuActivePath=computed(()=>activeMenuPath(menuPaths(menus.value),route.path)||route.path)
+const menuRef=ref<any>()
+watch(activeMenuGroups,groups=>{for(const label of groups)menuRef.value?.open?.(label)}, {immediate:true})
 const mobileMenus=computed(()=>{
   if(isEmployee.value)return menus.value.filter(item=>item.to).slice(0,4)
   return menus.value.flatMap(item=>item.children?.length
@@ -214,14 +200,17 @@ function handleUserCommand(command:string){
   <el-container class="shell">
     <el-aside width="220px" class="sidebar desktop-only">
       <div class="brand">人才培养平台</div>
-      <el-menu :default-active="route.path" :default-openeds="activeMenuGroups" router>
+      <el-menu ref="menuRef" :default-active="menuActivePath" :default-openeds="activeMenuGroups" router>
         <template v-for="m in menus" :key="m.to||m.label">
           <el-sub-menu v-if="m.children?.length" v-menu-keyboard :index="m.label">
             <template #title>
               <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
               <span class="menu-label">{{m.label}}</span>
             </template>
-            <el-menu-item v-for="child in m.children" :key="child.to" v-menu-keyboard :index="child.to">{{child.label}}</el-menu-item>
+            <template v-for="(child,index) in m.children" :key="child.to||child.label">
+              <li v-if="showsGroupTitle(m.children,index)" class="menu-group-title" role="presentation">{{child.group}}</li>
+              <el-menu-item v-menu-keyboard :index="child.to">{{child.label}}</el-menu-item>
+            </template>
           </el-sub-menu>
           <el-menu-item v-else v-menu-keyboard :index="m.to">
             <el-icon v-if="m.icon" class="menu-icon"><component :is="m.icon"/></el-icon>
@@ -329,6 +318,7 @@ header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;displ
   outline-offset:var(--app-sidebar-focus-offset);
 }
 .sidebar :deep(.menu-icon){width:var(--app-sidebar-icon-size);margin-right:var(--app-sidebar-icon-gap);color:inherit;font-size:var(--app-sidebar-icon-size);opacity:.75;transition:opacity var(--app-sidebar-transition)}
+.sidebar :deep(.menu-group-title){list-style:none;margin:10px 0 2px;padding:0 var(--app-sidebar-padding-x);color:#9aa0a6;font-size:12px;font-weight:700;letter-spacing:.08em;pointer-events:none}
 .sidebar :deep(.el-sub-menu__icon-arrow){right:var(--app-sidebar-padding-x);color:inherit;opacity:.5;transition:transform var(--el-transition-duration),opacity var(--app-sidebar-transition)}
 .sidebar :deep(.el-menu--inline){position:relative;padding:var(--app-sidebar-inline-padding)}
 .sidebar :deep(.el-menu--inline)::before{content:"";position:absolute;top:var(--app-sidebar-guide-top);bottom:var(--app-sidebar-guide-bottom);left:calc(var(--app-sidebar-padding-x) + var(--app-sidebar-guide-offset));width:var(--app-sidebar-guide-width);background:var(--app-sidebar-guide)}

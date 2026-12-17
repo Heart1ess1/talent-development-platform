@@ -1,11 +1,12 @@
-import {createRouter,createWebHistory} from 'vue-router';
+import {createRouter,createWebHistory,type RouteLocation,type RouteRecordRaw} from 'vue-router';
 import {useAuthStore} from '@/stores/auth';
 import {pageTitle} from '@/utils/pageTitle';
+import {evaluationLegacyTarget} from '@/evaluation/navigation';
 import {resolveAccessRedirect} from './routerAccess';
 
 export {resolveAccessRedirect};
 
-const routes=[
+const routes:RouteRecordRaw[]=[
   {path:'/login',component:()=>import('@/views/LoginView.vue'),meta:{title:'登录'}},
   {path:'/',component:()=>import('@/layout/AppLayout.vue'),children:[
     {path:'',redirect:'/dashboard'},
@@ -28,21 +29,21 @@ const routes=[
     {path:'training-plans/tracking',component:()=>import('@/views/TasksView.vue'),meta:{title:'任务跟踪'}},
     {path:'task-scoring',component:()=>import('@/views/TaskScoringView.vue'),meta:{permission:'task:score',title:'任务评分'}},
     {path:'tasks',component:()=>import('@/views/TasksView.vue'),meta:{title:'任务下发'}},
-    {path:'evaluation',redirect:()=>useAuthStore().user?.role==='EMPLOYEE'?'/evaluation/results':'/evaluation/workbench'},
+    {path:'evaluation',component:()=>import('@/views/evaluation/EvaluationCenterView.vue'),meta:{permission:'evaluation:view',title:'评价'}},
     {path:'evaluation/workbench',component:()=>import('@/views/evaluation/EvaluationWorkbenchView.vue'),meta:{permission:'evaluation:view',title:'评价工作台'}},
-    {path:'evaluation/assignments',component:()=>import('@/views/evaluation/EvaluationAssignmentsView.vue'),meta:{permission:'evaluation:manage',title:'评分任务编排'}},
+    {path:'evaluation/assignments',component:()=>import('@/views/evaluation/EvaluationAssignmentsView.vue'),meta:{permission:'evaluation:manage',title:'调整评分人'}},
     {path:'evaluation/assignments/:id',component:()=>import('@/views/evaluation/EvaluationAssignmentDetailView.vue'),meta:{permission:'evaluation:manage',title:'评分任务详情'}},
     {path:'evaluation/my-tasks',component:()=>import('@/views/evaluation/MyEvaluationTasksView.vue'),meta:{permission:'evaluation:submit',title:'我的评分任务'}},
-    {path:'evaluation/monthly',component:()=>import('@/views/evaluation/EvaluationMonthlyView.vue'),meta:{permission:'evaluation:view',title:'月度评价工作台'}},
-    {path:'evaluation/quarter',component:()=>import('@/views/evaluation/QuarterEvaluationView.vue'),meta:{permission:'evaluation:view',title:'季度评价'}},
-    {path:'evaluation/adjustments',component:()=>import('@/views/evaluation/AdjustmentTasksView.vue'),meta:{permission:'evaluation:manage',title:'加分减分'}},
+    {path:'evaluation/monthly',redirect:(to:RouteLocation)=>evaluationLegacyTarget('/evaluation/monthly',to.query)!},
+    {path:'evaluation/quarter',redirect:(to:RouteLocation)=>evaluationLegacyTarget('/evaluation/quarter',to.query)!},
+    {path:'evaluation/adjustments',component:()=>import('@/views/evaluation/AdjustmentTasksView.vue'),meta:{permission:'evaluation:manage',title:'加减分'}},
     {path:'evaluation/my-adjustments',component:()=>import('@/views/evaluation/MyAdjustmentView.vue'),meta:{permission:'evaluation:view',title:'我的加分申报'}},
-    {path:'evaluation/defenses',component:()=>import('@/views/evaluation/DefenseEvaluationView.vue'),meta:{permission:'evaluation:manage',title:'答辩评价'}},
-    {path:'evaluation/defenses/quarter',component:()=>import('@/views/evaluation/QuarterDefenseView.vue'),meta:{permission:'evaluation:manage',title:'季度答辩'}},
+    {path:'evaluation/defenses',component:()=>import('@/views/evaluation/DefenseCenterView.vue'),meta:{permission:'evaluation:manage',title:'答辩'}},
+    {path:'evaluation/defenses/quarter',redirect:(to:RouteLocation)=>evaluationLegacyTarget('/evaluation/defenses/quarter',to.query)!},
     {path:'evaluation/revisions',component:()=>import('@/views/evaluation/EvaluationRevisionsView.vue'),meta:{permission:'evaluation:manage',title:'关联修订审核'}},
-    {path:'evaluation/templates',component:()=>import('@/views/evaluation/EvaluationTemplatesView.vue'),meta:{permission:'evaluation:view',title:'评价模板与评分方案'}},
-    {path:'evaluation/results',component:()=>import('@/views/evaluation/EvaluationResultsView.vue'),meta:{permission:'evaluation:view',title:'评价结果中心'}},
-    {path:'evaluation/results/history-imports',component:()=>import('@/views/HistoryImportEvaluationView.vue'),meta:{permission:'history:import',title:'历史评价导入'}},
+    {path:'evaluation/templates',component:()=>import('@/views/evaluation/EvaluationTemplatesView.vue'),meta:{permission:'evaluation:view',title:'模板与方案'}},
+    {path:'evaluation/results',component:()=>import('@/views/evaluation/EvaluationResultsView.vue'),meta:{permission:'evaluation:view',title:'结果中心'}},
+    {path:'evaluation/results/history-imports',redirect:(to:RouteLocation)=>evaluationLegacyTarget('/evaluation/results/history-imports',to.query)!},
     {path:'history-imports',redirect:'/exams/results/history-imports'},
     {path:'exams/results/history-imports',component:()=>import('@/views/HistoryImportExamView.vue'),meta:{permission:'history:import',title:'历史成绩导入'}},
     {path:'exams',redirect:'/exams/my'},

@@ -9,6 +9,7 @@ import {componentLabels,scoreText,type ComponentCode} from '@/evaluation/model'
 import '@/styles/evaluation-center.css'
 
 const auth=useAuthStore(),router=useRouter()
+const props=defineProps<{embedded?:boolean}>()
 const isAdmin=computed(()=>['ADMIN','SUPER_ADMIN'].includes(auth.user?.role||''))
 const employees=ref<any[]>([]),selected=ref<number>(),detail=ref<any>(),loading=ref(false),saving=ref(false)
 const quarter=reactive({year:new Date().getFullYear(),quarter:Math.floor(new Date().getMonth()/3)+1})
@@ -54,13 +55,13 @@ onMounted(async()=>{await loadEmployees();await load()})
 <template>
 <div class="evaluation-module-page" v-loading="loading">
   <header class="evaluation-page-head">
-    <div><span class="eyebrow">综合评价 · 季度评价</span><h1>季度评分</h1><p>季度评价按季度模板独立计分：季度评分项 + 季度答辩 + 季度加减分，不读取月度结果。<strong>季度评价无需分配评分人</strong>，评分人直接按员工导师关系与站点负责人范围推导。</p></div>
+    <div><span v-if="props.embedded" class="eyebrow">季度评价</span><h1 v-else>评价</h1><p v-if="!props.embedded">季度评价按季度模板独立计分：季度评分项 + 季度答辩 + 季度加减分，不读取月度结果。评分人由系统自动指派，可在“调整评分人”中纠正例外。</p></div>
     <div class="evaluation-head-actions">
       <el-input-number v-model="quarter.year" :min="2000" :max="2100" :controls="false" style="width:120px"/>
       <el-select v-model="quarter.quarter" filterable style="width:130px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select>
       <el-select v-model="selected" filterable placeholder="选择员工" style="width:240px"><el-option v-for="employee in employees" :key="employee.id" :value="employee.id" :label="`${employee.name}（${employee.employee_no}）`"/></el-select>
       <el-button @click="generate">生成季度草稿</el-button>
-      <el-button type="primary" @click="router.push('/evaluation/results')">评价结果中心</el-button>
+      <el-button v-if="!props.embedded" type="primary" @click="router.push('/evaluation/results')">结果中心</el-button>
     </div>
   </header>
 

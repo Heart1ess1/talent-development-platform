@@ -54,7 +54,7 @@ onMounted(load)
 <template>
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
-      <div><h1>评价模板与评分方案</h1><p class="evaluation-muted">月度模板按月独立计分；季度模板按季度独立计分（季度评分项 + 季度答辩 + 季度加减分），两者互不覆盖。</p></div>
+      <div><h1>模板与方案</h1><p class="evaluation-muted">月度模板按月独立计分；季度模板按季度独立计分（季度评分项 + 季度答辩 + 季度加减分），两者互不覆盖。</p></div>
       <div class="evaluation-head-actions"><el-radio-group v-model="templatePeriod"><el-radio-button value="MONTH">月度模板</el-radio-button><el-radio-button value="QUARTER">季度模板</el-radio-button></el-radio-group><template v-if="canManage"><el-button :icon="SwitchButton" :disabled="!activeTemplates.length" @click="openApply()">应用到{{templatePeriod==='QUARTER'?'季度':'月份'}}</el-button><el-button type="primary" :icon="Plus" @click="openCreate">新建{{templatePeriod==='QUARTER'?'季度':'月度'}}模板</el-button></template></div>
     </header>
 

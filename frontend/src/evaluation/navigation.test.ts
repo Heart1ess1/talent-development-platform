@@ -1,0 +1,42 @@
+import {describe,expect,it} from 'vitest'
+import {defensePeriod,evaluationLegacyTarget,evaluationPeriod,resultsTab,withPeriod} from './navigation'
+
+describe('评价旧路由兼容',()=>{
+  it('月度与季度旧地址跳到合并页并带周期',()=>{
+    expect(evaluationLegacyTarget('/evaluation/monthly',{month:'2026-12'})).toEqual({path:'/evaluation',query:{month:'2026-12',period:'month'}})
+    expect(evaluationLegacyTarget('/evaluation/quarter',{employeeId:'7'})).toEqual({path:'/evaluation',query:{employeeId:'7',period:'quarter'}})
+  })
+
+  it('季度答辩与历史导入旧地址跳到合并页并保留参数',()=>{
+    expect(evaluationLegacyTarget('/evaluation/defenses/quarter',{})).toEqual({path:'/evaluation/defenses',query:{period:'quarter'}})
+    expect(evaluationLegacyTarget('/evaluation/defenses/quarter',{month:'2026-12'})).toEqual({path:'/evaluation/defenses',query:{month:'2026-12',period:'quarter'}})
+    expect(evaluationLegacyTarget('/evaluation/results/history-imports',{})).toEqual({path:'/evaluation/results',query:{tab:'import'}})
+  })
+
+  it('非旧地址不做重定向',()=>{
+    expect(evaluationLegacyTarget('/evaluation/results',{})).toBeUndefined()
+    expect(evaluationLegacyTarget('/evaluation',{period:'month'})).toBeUndefined()
+    expect(evaluationLegacyTarget('/dashboard',{})).toBeUndefined()
+  })
+})
+
+describe('评价与答辩的周期切换',()=>{
+  it('默认月度，只有 period=quarter 才切到季度',()=>{
+    expect(evaluationPeriod({})).toBe('month')
+    expect(evaluationPeriod({period:'month'})).toBe('month')
+    expect(evaluationPeriod({period:'quarter'})).toBe('quarter')
+    expect(defensePeriod({})).toBe('month')
+    expect(defensePeriod({period:'quarter'})).toBe('quarter')
+  })
+
+  it('切换周期时保留其他筛选条件',()=>{
+    expect(withPeriod({month:'2026-12',employeeId:'3'},'quarter')).toEqual({month:'2026-12',employeeId:'3',period:'quarter'})
+    expect(withPeriod({period:'quarter'},'month')).toEqual({period:'month'})
+  })
+
+  it('结果中心默认结果页签，带 tab=import 时进入历史导入',()=>{
+    expect(resultsTab({})).toBe('list')
+    expect(resultsTab({tab:'import'})).toBe('import')
+    expect(resultsTab({tab:'other'})).toBe('list')
+  })
+})

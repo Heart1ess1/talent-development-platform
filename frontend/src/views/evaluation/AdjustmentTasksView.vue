@@ -105,7 +105,7 @@ onMounted(async()=>{const [batch,units,classItems]=await Promise.all([api.get<an
 <template>
 <div class="evaluation-module-page" v-loading="loading">
   <header class="evaluation-page-head">
-    <div><span class="eyebrow">综合评价 · 加分减分</span><h1>加减分任务</h1><p>加分走“任务发布 → 员工申报 → 管理员评定”，减分由管理员直接登记；评定通过后自动写入对应月度或季度评价。</p></div>
+    <div><span class="eyebrow">综合评价</span><h1>加减分</h1><p>加分走“任务发布 → 员工申报 → 管理员评定”，减分由管理员直接登记；任务里选择月度或季度，评定通过后自动写入对应周期的评价。</p></div>
     <div class="evaluation-head-actions">
       <el-select v-model="filters.batchId" clearable filterable placeholder="全部批次" style="width:150px" @change="loadTasks"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select>
       <el-select v-model="filters.periodType" filterable clearable placeholder="全部周期" style="width:120px" @change="loadTasks"><el-option label="月度" value="MONTH"/><el-option label="季度" value="QUARTER"/></el-select>

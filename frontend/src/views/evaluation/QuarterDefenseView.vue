@@ -7,6 +7,7 @@ import {scoreText} from '@/evaluation/model'
 import {loadEnabledBusinessUnits,loadDictionaryValues} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
 const router=useRouter()
+const props=defineProps<{embedded?:boolean}>()
 const rows=ref<any[]>([]),batches=ref<any[]>([]),units=ref<any[]>([]),classes=ref<any[]>([]),sessions=ref<any[]>([]),stage=ref(1)
 const selectedSession=computed(()=>sessions.value.find(x=>x.stage_no===stage.value))
 const stageLabels=['第一季度答辩','第二季度答辩','第三季度答辩','第四季度答辩']
@@ -35,7 +36,7 @@ async function publishImport(){await ElMessageBox.confirm('确认发布全部校
 onMounted(async()=>{const [b,u,c]=await Promise.all([api.get<any,Envelope<any[]>>('/batches'),loadEnabledBusinessUnits(),loadDictionaryValues('CLASS')]);batches.value=b.data;units.value=u;classes.value=c;filters.batchId=batches.value.find(x=>String(x.name).endsWith('届'))?.id||batches.value[0]?.id||null;await loadSessions()})
 </script>
 <template>
-  <div class="evaluation-module-page" v-loading="loading"><header class="evaluation-page-head"><div><span class="eyebrow">综合评价 · 季度答辩</span><h1>季度答辩</h1><p>每届仅设第一至第四季度四次答辩；成绩按场次对应季度参与季度评价。月度答辩任务独立运行，互不覆盖。</p></div><div class="evaluation-head-actions"><el-button @click="router.push('/evaluation/defenses')">月度答辩任务</el-button><el-button @click="download('/evaluation/defenses/template','答辩成绩导入模板.xlsx')">下载模板</el-button><el-checkbox v-model="importRevision">修订已有成绩</el-checkbox><el-button type="primary" :disabled="!selectedSession?.id" @click="fileInput?.click()">导入答辩成绩</el-button><el-button :disabled="!selectedSession?.id" @click="download('/evaluation/defenses/export','答辩成绩.xlsx')">导出</el-button><input ref="fileInput" type="file" accept=".xlsx,.xls" hidden @change="upload"/></div></header>
+  <div class="evaluation-module-page" v-loading="loading"><header class="evaluation-page-head"><div><span v-if="props.embedded" class="eyebrow">季度答辩场次</span><h1 v-else>答辩</h1><p v-if="!props.embedded">每届仅设第一至第四季度四次答辩；成绩按场次对应季度参与季度评价。月度答辩任务独立运行，互不覆盖。</p></div><div class="evaluation-head-actions"><el-button v-if="!props.embedded" @click="router.push('/evaluation/defenses')">月度答辩任务</el-button><el-button @click="download('/evaluation/defenses/template','答辩成绩导入模板.xlsx')">下载模板</el-button><el-checkbox v-model="importRevision">修订已有成绩</el-checkbox><el-button type="primary" :disabled="!selectedSession?.id" @click="fileInput?.click()">导入答辩成绩</el-button><el-button :disabled="!selectedSession?.id" @click="download('/evaluation/defenses/export','答辩成绩.xlsx')">导出</el-button><input ref="fileInput" type="file" accept=".xlsx,.xls" hidden @change="upload"/></div></header>
     <section class="evaluation-workspace">
       <div class="defense-filters">
         <el-select v-model="filters.batchId" filterable placeholder="选择培养批次" aria-label="培养批次" @change="loadSessions"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select>

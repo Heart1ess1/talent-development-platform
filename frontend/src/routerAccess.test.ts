@@ -45,7 +45,7 @@ describe('resolveAccessRedirect 员工评价入口',()=>{
   })
 
   it('still redirects employees away from management evaluation pages',()=>{
-    for(const path of ['/evaluation/monthly','/evaluation/quarter','/evaluation/adjustments','/evaluation/templates']){
+    for(const path of ['/evaluation','/evaluation/monthly','/evaluation/quarter','/evaluation/adjustments','/evaluation/templates','/evaluation/results/history-imports']){
       expect(resolveAccessRedirect(route(path),auth('EMPLOYEE') as any)).toBe('/evaluation/results')
     }
   })

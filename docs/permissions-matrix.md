@@ -125,16 +125,15 @@
 | 培养计划 / 任务跟踪 | `/training-plans/tracking` | 已登录，按员工数据范围查询任务执行情况；评分人、评分进度和最终分数均为只读信息。 |
 | 培养计划 / 任务评分 | `/task-scoring` | `task:score`；全局评分管理角色查看全部任务，导师和服务站负责人只查看本人评分任务，评分操作还必须校验本人被分配。 |
 | 综合评价 / 评价工作台 | `/evaluation/workbench` | `evaluation:view`；员工自动转到“我的评价”。 |
-| 综合评价 / 评分任务 | `/evaluation/assignments` | `evaluation:manage`；仅服务月度导师/站点/培训人工评分项（季度评价无需分配）。方案发布或每月初自动生成任务并预填默认评分人，本页用于纠正异常分配；未分配任务会导致提交被拒（403）。 |
+| 综合评价 / 调整评分人 | `/evaluation/assignments` | `evaluation:manage`；菜单已收进评价页的“调整评分人”按钮。仅服务月度导师/站点/培训人工评分项（季度评价无需分配）。方案发布或每月初自动生成任务并预填默认评分人，本页只用于纠正异常分配；未分配任务会导致提交被拒（403）。 |
 | 综合评价 / 评分任务详情 | `/evaluation/assignments/:id` | `evaluation:manage`；只读查看员工任务的匹配依据、每位评分人的提交和个人分数。 |
 | 综合评价 / 我的评分任务 | `/evaluation/my-tasks` | `evaluation:submit`；仅显示明确分配给当前账号的任务。 |
-| 综合评价 / 月度评分 | `/evaluation/monthly` | `evaluation:view`；人工录分还需 `evaluation:submit`，员工不可进入。 |
-| 综合评价 / 季度评价 | `/evaluation/quarter` | `evaluation:view`；季度评分项提交还需 `evaluation:submit` 且角色匹配，员工不可进入。 |
-| 综合评价 / 加分减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销。 |
+| 综合评价 / 评价 | `/evaluation` | `evaluation:view`；页面顶部切换月度（`?period=month`，默认）与季度（`?period=quarter`），人工录分还需 `evaluation:submit`，员工自动转到“我的评价”。旧地址 `/evaluation/monthly`、`/evaluation/quarter` 重定向到对应周期。 |
+| 综合评价 / 加减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销，任务里选择月度或季度。 |
 | 综合评价 / 我的加分申报 | `/evaluation/my-adjustments` | `evaluation:view` + 角色 `EMPLOYEE`，只显示本人参与的任务和申报。 |
-| 综合评价 / 季度答辩 | `/evaluation/defenses/quarter` | `evaluation:manage`；场次对应季度、成绩录入/修订、导入与导出。 |
-| 综合评价 / 评价模板 | `/evaluation/templates` | 内部角色（`evaluation:view`，排除 `EMPLOYEE`）只读查看模板与方案详情；`evaluation:manage` 才能新建、应用、编辑、发布、删除。员工访问列表/详情接口返回 403。 |
-| 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；非管理角色只返回已发布结果，员工仅查看本人。旧地址 `/evaluation` 按角色自动跳转。 |
+| 综合评价 / 答辩 | `/evaluation/defenses` | `evaluation:manage`；页面顶部切换月度答辩任务（默认）与季度答辩场次（`?period=quarter`），旧地址 `/evaluation/defenses/quarter` 重定向。 |
+| 综合评价 / 模板与方案 | `/evaluation/templates` | 内部角色（`evaluation:view`，排除 `EMPLOYEE`）只读查看模板与方案详情；`evaluation:manage` 才能新建、应用、编辑、发布、删除。员工访问列表/详情接口返回 403。 |
+| 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；按周期筛选结果，`history:import` 时页内提供“历史评价导入”页签（旧地址 `/evaluation/results/history-imports` 重定向到该页签）。非管理角色只返回已发布结果，员工仅查看本人。 |
 | 考试中心 | `/exams` | 已登录，页面内功能按权限和角色区分。 |
 | 文件中心 / 可用文件 | `/files` | `file:view`；按当前生效身份展示可见文件，可在线预览和申请下载。 |
 | 文件中心 / 文件管理 | `/files/manage` | `file:manage`；维护上传、可见范围、上架与归档。 |

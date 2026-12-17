@@ -16,6 +16,7 @@ interface Candidate{id:number;employee_no:string;name:string;class_id?:number;cl
 interface ManualInput{score:number;comment:string}
 
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
+const props=defineProps<{embedded?:boolean}>()
 const activeTab=ref(route.query.tab==='performance'?'performance':'scores')
 const canManage=computed(()=>auth.can('evaluation:manage'))
 const canSubmit=computed(()=>auth.can('evaluation:submit'))
@@ -76,7 +77,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
 <template>
   <div class="evaluation-module-page">
     <header class="evaluation-page-head">
-      <div><h1>月度评价工作台</h1></div>
+      <div><span v-if="props.embedded" class="eyebrow">月度评价</span><h1 v-else>评价</h1><p v-if="!props.embedded">按月汇总导师、站点、培训、答辩与考试任务；评分人由系统自动指派。</p></div>
       <div class="evaluation-head-actions"><el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false"/><el-button v-if="activeTab==='scores'" :icon="Refresh" @click="refreshAll">刷新</el-button><el-button v-if="canManage&&activeTab==='scores'" type="primary" @click="generate">生成本月汇总</el-button></div>
     </header>
     <el-tabs v-if="canManage" v-model="activeTab"><el-tab-pane label="月度评分" name="scores"/><el-tab-pane label="绩效划分" name="performance"/></el-tabs>
@@ -107,7 +108,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
         <div v-if="!selectedCandidate" class="detail-empty"><el-icon><User/></el-icon><h3>请选择一名员工</h3></div>
         <template v-else>
           <div class="detail-person-head"><div><h2>{{selectedCandidate.name}} <small>{{selectedCandidate.employee_no}}</small></h2><p>{{selectedCandidate.batch_name||'未分配批次'}} · {{selectedCandidate.station_name||'未分配站点'}} · {{month}}</p></div><el-tag :type="candidateStatusTypes[selectedCandidate.status]" effect="plain" size="large">{{candidateStatusLabels[selectedCandidate.status]}}</el-tag></div>
-          <el-alert v-if="loadError" :title="loadError" description="请先在“评价模板”中把模板应用到该员工所属批次和月份，并发布方案。" type="warning" :closable="false" show-icon/>
+          <el-alert v-if="loadError" :title="loadError" description="请先在“模板与方案”中把模板应用到该员工所属批次和月份，并发布方案。" type="warning" :closable="false" show-icon/>
           <template v-else-if="detail">
             <el-alert v-if="detail.pendingRevision" title="本月存在关联修订，正式结果在成组审核发布前保持不变。" type="info" :closable="false"/>
             <el-alert v-if="detail.locked" title="该月结果已经发布并锁定" description="如确需修改，请由管理员在结果中心重开。" type="warning" :closable="false" show-icon/>
