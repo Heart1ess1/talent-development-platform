@@ -53,9 +53,10 @@ class EvaluationAutomationIntegrationTest {
     login(admin);
     db.update("insert into talent_batch(name) values(?)",tag);batch=last();
     db.update("insert into employee(employee_no,name,batch_id,status,mentor_user_id) values(?,?,?,'ACTIVE',?)",tag+"-01",tag+"-01",batch,mentor);employee=last();
-    db.update("insert into evaluation_template(name,description,period_type,status,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,bonus_cap,deduction_cap,quarter_bonus_cap,quarter_deduction_cap,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,created_by,updated_by) values(?,?,'MONTH','ACTIVE',false,0,100,false,0,100,true,100,100,false,0,100,'AUTO_BY_DAYS',false,0,100,false,0,100,'MONTH',10,10,10,10,33.33,33.33,33.34,?,?)",tag+"模板",tag,admin,admin);template=last();
-    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,month.atDay(1),admin);monthScheme=last();
-    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,effective_quarter,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,quarter_bonus_cap,quarter_deduction_cap,bonus_cap,deduction_cap,created_by) values(?,'QUARTER',2,'DRAFT',?,?,false,0,false,0,true,100,100,false,0,false,0,false,0,'QUARTER',10,10,10,10,?)",batch,YearMonth.of(2027,1).atDay(1),quarter,admin);quarterScheme=last();
+    // 八维口径：旧六维 MENTOR 维度改为技管老师评价（评分人取 employee.mentor_user_id），权重 100%。
+    db.update("insert into evaluation_template(name,description,period_type,dimension_version,status,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,bonus_cap,deduction_cap,quarter_bonus_cap,quarter_deduction_cap,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,created_by,updated_by) values(?,?,'MONTH',2,'ACTIVE',false,0,100,false,0,100,false,0,100,false,0,100,'AUTO_BY_DAYS',false,0,100,true,100,100,false,0,100,'MONTH',10,10,10,10,33.33,33.33,33.34,?,?)",tag+"模板",tag,admin,admin);template=last();
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',2,1,'PUBLISHED',?,false,0,false,0,false,0,100,false,0,false,0,true,100,100,false,0,'MONTH',?)",batch,month.atDay(1),admin);monthScheme=last();
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,effective_quarter,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_scope,quarter_bonus_cap,quarter_deduction_cap,bonus_cap,deduction_cap,created_by) values(?,'QUARTER',2,2,'DRAFT',?,?,false,0,false,0,false,0,100,false,0,false,0,true,100,100,false,0,'QUARTER',10,10,10,10,?)",batch,YearMonth.of(2027,1).atDay(1),quarter,admin);quarterScheme=last();
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
@@ -77,7 +78,7 @@ class EvaluationAutomationIntegrationTest {
   @Test void firstManualScoreCreatesDraftWhenItWasMissing(){
     db.update("delete from score_summary where employee_id=?",employee);
     login(mentor);
-    evaluations.submitManual("MENTOR",employee,month,null,new BigDecimal("80"),"首次评分");
+    evaluations.submitManual("TECH_MANAGER",employee,month,null,new BigDecimal("80"),"首次评分");
     assertThat(drafts("MONTH",month.toString())).isEqualTo(1);
     assertThat(db.queryForObject("select final_score from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT'",BigDecimal.class,employee,month.toString())).isEqualByComparingTo("80.00");
   }
@@ -90,15 +91,15 @@ class EvaluationAutomationIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id where t.employee_id=? and t.period_key=? and r.reviewer_user_id=? and r.status='ACTIVE'",Integer.class,employee,quarter,mentor)).isEqualTo(1);
     db.update("delete from score_summary where employee_id=? and summary_type='QUARTER'",employee);
     login(mentor);
-    evaluations.submitQuarterComponent("MENTOR",new EvaluationController.QuarterComponentRequest(employee,quarter,null,new BigDecimal("85"),"季度评分"));
+    evaluations.submitQuarterComponent("TECH_MANAGER",new EvaluationController.QuarterComponentRequest(employee,quarter,null,new BigDecimal("85"),"季度评分"));
     assertThat(drafts("QUARTER",quarter)).isEqualTo(1);
     assertThat(db.queryForObject("select final_score from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",BigDecimal.class,employee,quarter)).isEqualByComparingTo("85.00");
   }
 
   @Test void unassignedTaskBlocksEverySubmission(){
-    db.update("insert into evaluation_rating_task(employee_id,period_month,component_type,scope_id,due_at,status,created_by,updated_by) values(?,?,'MENTOR',0,?,'ACTIVE',?,?)",employee,month.atDay(1),month.atEndOfMonth().atTime(23,59,59),admin,admin);
+    db.update("insert into evaluation_rating_task(employee_id,period_month,component_type,scope_id,due_at,status,created_by,updated_by) values(?,?,'TECH_MANAGER',0,?,'ACTIVE',?,?)",employee,month.atDay(1),month.atEndOfMonth().atTime(23,59,59),admin,admin);
     login(mentor);
-    assertThatThrownBy(()->evaluations.submitManual("MENTOR",employee,month,null,new BigDecimal("90"),"未分配任务"))
+    assertThatThrownBy(()->evaluations.submitManual("TECH_MANAGER",employee,month,null,new BigDecimal("90"),"未分配任务"))
       .isInstanceOf(com.talent.platform.common.BusinessException.class)
       .hasMessageContaining("未分配给当前用户");
   }

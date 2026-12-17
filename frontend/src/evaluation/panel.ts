@@ -61,9 +61,7 @@ export function panelComponents(detail:Record<string,any>|undefined|null):ScoreC
 }
 
 export function entryCanEvaluate(component:ScoreComponent,entry:Record<string,any>|undefined|null){
-  if(entry?.canEvaluate===true)return true
-  if(component.code==='TRAINING'&&component.canEvaluate===true&&!entry)return true
-  return false
+  return entry?.canEvaluate===true
 }
 
 export function manualEntryKey(component:ComponentCode,scopeId?:number|null){return `${component}:${scopeId||0}`}

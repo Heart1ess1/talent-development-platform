@@ -51,12 +51,13 @@ class QuarterlyPerformanceIntegrationTest {
     db.update("insert into talent_batch(name) values(?)",tag);batch=last();
     db.update("insert into employee(employee_no,name,batch_id,status,mentor_user_id) values(?,?,?,'ACTIVE',?)",tag+"-01",tag+"-01",batch,mentor);emp1=last();
     db.update("insert into employee(employee_no,name,batch_id,status,mentor_user_id) values(?,?,?,'ACTIVE',?)",tag+"-02",tag+"-02",batch,mentor);emp2=last();
-    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,effective_quarter,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_bonus_cap,quarter_deduction_cap,bonus_cap,deduction_cap,created_by) values(?,'QUARTER',1,'PUBLISHED',?,'2027-Q1',false,0,false,0,true,100,100,false,0,false,0,false,0,100,'QUARTER',5,5,10,10,?)",batch,YearMonth.of(2027,1).atDay(1),admin);
+    // 八维口径：旧六维 MENTOR 维度改为技管老师评价（取 employee.mentor_user_id），季度权重 100%。
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,effective_quarter,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_bonus_cap,quarter_deduction_cap,bonus_cap,deduction_cap,created_by) values(?,'QUARTER',2,1,'PUBLISHED',?,'2027-Q1',false,0,false,0,false,0,100,false,0,false,0,true,100,100,false,0,100,'QUARTER',5,5,10,10,?)",batch,YearMonth.of(2027,1).atDay(1),admin);
     score(emp1,"80");score(emp2,"80");
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
-  private void score(long employee,String value){db.update("insert into quarter_evaluation(employee_id,period_key,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,'MENTOR',?,0,?,'季度表现')",employee,key,mentor,new BigDecimal(value));}
+  private void score(long employee,String value){db.update("insert into quarter_evaluation(employee_id,period_key,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,'TECH_MANAGER',?,0,?,'季度表现')",employee,key,mentor,new BigDecimal(value));}
   private Map<String,Object> group(long id){return performance.detail(id);}
   @SuppressWarnings("unchecked") private List<Map<String,Object>> members(long id){return (List<Map<String,Object>>)group(id).get("members");}
   private long summary(long employee){return db.queryForObject("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",Long.class,employee,key);}

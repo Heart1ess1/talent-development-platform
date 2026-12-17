@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest'
 import {detailCapText,detailComponents,detailEffectiveText,detailPeriodLabel,schemeDetailRows,templateDetailRows} from './detail'
 
-const quarterTemplate:any={period_type:'QUARTER',status:'ACTIVE',applied_count:2,quarter_bonus_cap:8,quarter_deduction_cap:6,bonus_cap:10,deduction_cap:10,creator_name:'张三',updater_name:'李四',updated_at:'2026-12-01 10:00:00',exam_enabled:true,exam_weight:30,exam_max_score:100,task_enabled:true,task_weight:20,task_max_score:100,mentor_enabled:true,mentor_weight:25,mentor_max_score:100,station_enabled:true,station_weight:15,station_max_score:100,station_aggregation_mode:'PRIMARY_STATION',training_enabled:false,training_weight:0,training_max_score:100,defense_enabled:true,defense_weight:10,defense_max_score:100}
+const quarterTemplate:any={period_type:'QUARTER',status:'ACTIVE',applied_count:2,quarter_bonus_cap:8,quarter_deduction_cap:6,bonus_cap:10,deduction_cap:10,creator_name:'张三',updater_name:'李四',updated_at:'2026-12-01 10:00:00',exam_enabled:true,exam_weight:30,exam_max_score:100,task_enabled:true,task_weight:20,task_max_score:100,station_enabled:true,station_weight:15,station_max_score:100,station_aggregation_mode:'PRIMARY_STATION',skill_mentor_enabled:true,skill_mentor_weight:15,skill_mentor_max_score:100,tech_manager_enabled:true,tech_manager_weight:10,tech_manager_max_score:100,area_manager_enabled:false,area_manager_weight:0,area_manager_max_score:100,class_teacher_enabled:false,class_teacher_weight:0,class_teacher_max_score:100,defense_enabled:true,defense_weight:10,defense_max_score:100}
 
 describe('评价详情格式化',()=>{
   it('区分月度与季度周期',()=>{
@@ -18,7 +18,7 @@ describe('评价详情格式化',()=>{
 
   it('只列出启用的评分项并带权重与满分',()=>{
     const rows=detailComponents(quarterTemplate)
-    expect(rows.map(x=>x.code)).toEqual(['EXAM','TASK','MENTOR','STATION','DEFENSE'])
+    expect(rows.map(x=>x.code)).toEqual(['EXAM','TASK','STATION','SKILL_MENTOR','TECH_MANAGER','DEFENSE'])
     expect(rows.find(x=>x.code==='EXAM')).toMatchObject({weight:30,maxScore:100})
     expect(rows.find(x=>x.code==='STATION')?.aggregation).toBe('主站计分')
   })

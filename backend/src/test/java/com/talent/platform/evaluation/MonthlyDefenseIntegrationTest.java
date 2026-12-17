@@ -44,7 +44,7 @@ class MonthlyDefenseIntegrationTest {
     tag="md-"+UUID.randomUUID().toString().substring(0,8);
     db.update("insert into sys_user(username,display_name,password_hash,role,must_change_password) values(?,?,'unused','ADMIN',false)",tag,tag);admin=last();db.update("insert into sys_user_role(user_id,role_code,is_primary,assigned_by) values(?,'ADMIN',true,?)",admin,admin);login(admin);
     db.update("insert into talent_batch(name) values(?)",tag);batch=last();employee=person("-01");second=person("-02");
-    db.update("insert into score_scheme(batch_id,version,status,effective_month,exam_enabled,task_enabled,mentor_enabled,station_enabled,training_enabled,defense_enabled,exam_weight,task_weight,mentor_weight,station_weight,training_weight,defense_weight,defense_scope,created_by) values(?,1,'PUBLISHED',?,false,false,false,false,false,true,0,0,0,0,0,100,'MONTH',?)",batch,month.atDay(1),admin);scheme=last();
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,station_enabled,station_weight,training_enabled,training_weight,skill_mentor_enabled,skill_mentor_weight,tech_manager_enabled,tech_manager_weight,area_manager_enabled,area_manager_weight,class_teacher_enabled,class_teacher_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,?,2,1,'PUBLISHED',?,false,0,false,0,false,0,false,0,false,0,false,0,false,0,false,0,false,0,true,100,'MONTH',?)",batch,"MONTH",month.atDay(1),admin);scheme=last();
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
   DefenseTaskController.TaskRequest form(String name,List<Long> people,int version){return new DefenseTaskController.TaskRequest(name,batch,month,new BigDecimal("120.50"),month.atDay(9),null,people,version);}
@@ -128,7 +128,9 @@ class MonthlyDefenseIntegrationTest {
   }
   @Test void taskPermissionsAndLegacyQuarterPublishAreClosed(){
     long id=task();db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id) values(?,'QUARTER','2027-Q1',1,?)",employee,scheme);long summary=last();
-    assertThatThrownBy(()->evaluations.publish(summary,new EvaluationController.PublishRequest(null,null))).hasMessageContaining("季度");
+    // 历史遗留的季度草稿（方案其实是月度口径）不能发布：刷新后必然缺季度 DEFENSE，先被缺项闸门拦下。
+    assertThatThrownBy(()->evaluations.publish(summary,new EvaluationController.PublishRequest(null,null))).hasMessageContaining("存在缺失评分");
+    assertThat(count("select count(*) from score_summary where id=? and status='DRAFT'",summary)).isOne();
     db.update("insert into sys_user(username,display_name,password_hash,role,must_change_password) values(?,?,'unused','MENTOR',false)",tag+"mentor",tag);long mentor=last();db.update("insert into sys_user_role(user_id,role_code,is_primary,assigned_by) values(?,'MENTOR',true,?)",mentor,mentor);login(mentor);
     assertThatThrownBy(()->tasks.grades(id)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }

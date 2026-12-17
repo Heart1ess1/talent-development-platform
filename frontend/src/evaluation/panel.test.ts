@@ -5,7 +5,7 @@ const monthDetail:any={
   period:'MONTH',periodKey:'2026-12',
   components:[
     {code:'EXAM',enabled:true,weight:20,fullScore:100,sourceType:'AUTO',sourceScore:88,effectiveScore:88,weightedScore:17.6,status:'AUTOMATIC',breakdown:[{sourceId:1,name:'考试一',scorePercent:88,weight:100,contribution:88,status:'READY'}]},
-    {code:'MENTOR',enabled:true,weight:20,fullScore:100,sourceType:'MANUAL',sourceScore:90,effectiveScore:90,weightedScore:18,status:'SUBMITTED',breakdown:[{evaluatorId:3,evaluatorName:'导师甲',score:90,comment:'稳定',status:'SUBMITTED',canEvaluate:false}],submittedCount:1,requiredCount:1}
+    {code:'SKILL_MENTOR',enabled:true,weight:20,fullScore:100,sourceType:'MANUAL',sourceScore:90,effectiveScore:90,weightedScore:18,status:'SUBMITTED',breakdown:[{evaluatorId:3,evaluatorName:'技能导师甲',score:90,comment:'稳定',status:'SUBMITTED',canEvaluate:false}],submittedCount:1,requiredCount:1}
   ]
 }
 
@@ -13,7 +13,7 @@ const quarterDetail:any={
   period:'QUARTER',periodKey:'2026-Q4',
   components:[
     {code:'EXAM',enabled:true,weight:20,fullScore:100,sourceType:'AUTO',sourceScore:88,weightedScore:17.6,status:'SUBMITTED',breakdown:[{sourceId:1,name:'考试一',scorePercent:88,weight:100,contribution:88,status:'READY'}]},
-    {code:'MENTOR',enabled:true,weight:20,fullScore:100,sourceType:'MANUAL',sourceScore:90,weightedScore:18,status:'SUBMITTED',breakdown:[{evaluatorId:3,evaluatorName:'导师甲',score:90,comment:'稳定',status:'SUBMITTED',canEvaluate:false}],submittedCount:1,requiredCount:1}
+    {code:'SKILL_MENTOR',enabled:true,weight:20,fullScore:100,sourceType:'MANUAL',sourceScore:90,weightedScore:18,status:'SUBMITTED',breakdown:[{evaluatorId:3,evaluatorName:'技能导师甲',score:90,comment:'稳定',status:'SUBMITTED',canEvaluate:false}],submittedCount:1,requiredCount:1}
   ]
 }
 
@@ -24,7 +24,7 @@ describe('月度与季度共用同一套评分面板',()=>{
     expect(monthRows.map(x=>x.code)).toEqual(quarterRows.map(x=>x.code))
     expect(monthRows.map(x=>[x.code,x.enabled,x.weight,x.fullScore,x.sourceScore])).toEqual(quarterRows.map(x=>[x.code,x.enabled,x.weight,x.fullScore,x.sourceScore]))
     expect(quarterRows.find(x=>x.code==='EXAM')?.effectiveScore).toBe(88)
-    expect(quarterRows.find(x=>x.code==='MENTOR')?.aggregationMode).toBe('AUTO_BY_DAYS')
+    expect(quarterRows.find(x=>x.code==='SKILL_MENTOR')?.aggregationMode).toBe('AUTO_BY_DAYS')
   })
 
   it('周期字段与请求参数只在周期键上不同',()=>{
@@ -37,8 +37,8 @@ describe('月度与季度共用同一套评分面板',()=>{
   })
 
   it('提交与加扣分走同一端点，周期键随周期变化',()=>{
-    expect(submitRequest('month','MENTOR',7,'2026-12',{year:2026,quarter:4},null,88,'不错')).toEqual({
-      url:'/evaluation/period/components/MENTOR',
+    expect(submitRequest('month','SKILL_MENTOR',7,'2026-12',{year:2026,quarter:4},null,88,'不错')).toEqual({
+      url:'/evaluation/period/components/SKILL_MENTOR',
       body:{employeeId:7,period:'MONTH',month:'2026-12',scopeId:null,score:88,comment:'不错'}
     })
     expect(submitRequest('quarter','STATION',7,'2026-12',{year:2026,quarter:4},9,88,'不错').body).toEqual({
@@ -46,7 +46,7 @@ describe('月度与季度共用同一套评分面板',()=>{
     })
     expect(adjustmentRequest('quarter',7,'2026-12',{year:2026,quarter:4},'BONUS',2,'表现突出').body).toMatchObject({period:'QUARTER',quarter:'2026-Q4',type:'BONUS',points:2})
     expect(manualEntryKey('STATION',9)).toBe('STATION:9')
-    expect(manualEntryKey('MENTOR')).toBe('MENTOR:0')
+    expect(manualEntryKey('CLASS_TEACHER')).toBe('CLASS_TEACHER:0')
   })
 
   it('生成汇总按周期选择对应接口',()=>{

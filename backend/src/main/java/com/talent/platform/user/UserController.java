@@ -40,7 +40,10 @@ public class UserController {
                (select group_concat(station_id order by station_id) from station_manager_scope where user_id=u.id) station_manager_station_ids,
                (select group_concat(station_id order by station_id) from area_manager_scope where user_id=u.id) area_manager_station_ids,
                (select group_concat(s.name order by s.name separator '、') from station_manager_scope x join service_station s on s.id=x.station_id where x.user_id=u.id) station_manager_station_names,
-               (select group_concat(s.name order by s.name separator '、') from area_manager_scope x join service_station s on s.id=x.station_id where x.user_id=u.id) area_manager_station_names
+               (select group_concat(s.name order by s.name separator '、') from area_manager_scope x join service_station s on s.id=x.station_id where x.user_id=u.id) area_manager_station_names,
+               (select group_concat(class_id order by class_id) from training_admin_class_scope where user_id=u.id) class_scope_ids,
+               (select group_concat(d.label order by d.sort_order,d.label separator '、') from training_admin_class_scope x join dictionary_item d on d.id=x.class_id where x.user_id=u.id) class_scope_names,
+               (select count(*) from training_admin_class_scope where user_id=u.id) class_scope_count
         from sys_user u
         left join employee e on e.user_id=u.id
         left join talent_batch b on b.id=e.batch_id
@@ -146,6 +149,56 @@ public class UserController {
     if(replaceStationScope(id,scopeTable(role),q.stationIds()))db.update("update sys_user set version=version+1,security_version=security_version+1 where id=?",id);
     audit.log("SET_STATION_SCOPE","USER",id,null,Map.of("role",role,"stationIds",q.stationIds()));
     return ApiResponse.ok(null);
+  }
+  /** 班主任（培训管理员带班班级）：单账号维度查询，返回已绑定的班级。 */
+  @GetMapping("/{id}/class-scope")
+  public ApiResponse<Map<String,Object>> classScope(@PathVariable Long id){
+    permissions.require(Permissions.USER_OPS_ROLE_MANAGE);
+    var classes=db.queryForList("select d.id,d.label from training_admin_class_scope s join dictionary_item d on d.id=s.class_id where s.user_id=? order by d.sort_order,d.label,d.id",id);
+    var result=new LinkedHashMap<String,Object>();
+    result.put("userId",id);result.put("classIds",classes.stream().map(row->((Number)row.get("id")).longValue()).toList());result.put("classes",classes);
+    return ApiResponse.ok(result);
+  }
+  /** 班主任（培训管理员带班班级）：整体替换绑定；传空数组即清空。只允许培训管理员账号绑定。 */
+  @PutMapping("/{id}/class-scope") @Transactional(isolation=Isolation.READ_COMMITTED)
+  public ApiResponse<Void> saveClassScope(@PathVariable Long id,@RequestBody ClassScopeRequest q){
+    permissions.require(Permissions.USER_OPS_ROLE_MANAGE);
+    String mirrored=db.queryForObject("select role from sys_user where id=?",String.class,id);
+    requireAccountManage(id,mirrored);
+    if(!ownsRole(id,"TRAINING_ADMIN"))throw new BusinessException(400,"仅具备培训管理员角色的账号可以绑定带班班级");
+    var desired=new ArrayList<>(new LinkedHashSet<>(q.classIds()==null?List.<Long>of():q.classIds()));
+    desired.sort(Long::compareTo);
+    for(Long classId:desired){
+      Integer exists=db.queryForObject("select count(*) from dictionary_item where id=? and type_code='CLASS'",Integer.class,classId);
+      if(exists==null||exists==0)throw new BusinessException(400,"所选班级不存在或不是有效班级");
+    }
+    var before=db.queryForList("select class_id from training_admin_class_scope where user_id=? order by class_id",Long.class,id);
+    if(!before.equals(desired)){
+      db.update("delete from training_admin_class_scope where user_id=?",id);
+      for(Long classId:desired)db.update("insert into training_admin_class_scope(user_id,class_id,created_by) values(?,?,?)",id,classId,SecurityUtils.current().id());
+      db.update("update sys_user set version=version+1 where id=?",id);
+    }
+    audit.log("SET_TRAINING_ADMIN_CLASS_SCOPE","USER",id,Map.of("classIds",before),Map.of("classIds",desired));
+    return ApiResponse.ok(null);
+  }
+  /** 班主任（培训管理员带班班级）：班级维度查询，返回该班所有培训管理员。 */
+  @GetMapping("/class-scope")
+  public ApiResponse<List<Map<String,Object>>> classScopeByClass(@RequestParam(required=false) Long classId){
+    permissions.require(Permissions.USER_OPS_ROLE_MANAGE);
+    StringBuilder sql=new StringBuilder("select d.id classId,d.label className,u.id userId,u.username,u.display_name,u.enabled from training_admin_class_scope s join dictionary_item d on d.id=s.class_id join sys_user u on u.id=s.user_id");
+    List<Object> args=new ArrayList<>();
+    if(classId!=null){sql.append(" where s.class_id=?");args.add(classId);}
+    sql.append(" order by d.sort_order,d.label,u.display_name,u.id");
+    return ApiResponse.ok(db.queryForList(sql.toString(),args.toArray()));
+  }
+  public record ClassScopeRequest(List<Long> classIds){}
+  /** 角色归属：优先 sys_user_role，历史账号无角色行时回退 sys_user.role 镜像。 */
+  private boolean ownsRole(Long id,String role){
+    Integer owned=db.queryForObject("select count(*) from sys_user_role where user_id=? and role_code=?",Integer.class,id,role);
+    if(owned!=null&&owned>0)return true;
+    Integer rows=db.queryForObject("select count(*) from sys_user_role where user_id=?",Integer.class,id);
+    String mirrored=db.queryForObject("select role from sys_user where id=?",String.class,id);
+    return (rows==null||rows==0)&&role.equals(mirrored);
   }
   private void validateBulkRequest(BulkRequest request){
     if(request==null||request.selection()==null||request.changes()==null||request.changes().isEmpty())throw new BusinessException(400,"请选择账号和至少一个修改字段");
@@ -339,6 +392,8 @@ public class UserController {
     boolean rolesChanged=!new HashSet<>(before).equals(new HashSet<>(roles));
     boolean primaryChanged=!Objects.equals(primaryRole,beforePrimary);
     boolean scopeChanged=saveRoleStations(id,roles,scopes);
+    // 撤销培训管理员身份时同步解除带班班级，避免留下无法评分的评分人绑定。
+    if(!roles.contains("TRAINING_ADMIN"))db.update("delete from training_admin_class_scope where user_id=?",id);
     boolean mirrorChanged=!Objects.equals(primaryRole, mirrored);
     if(!rolesChanged&&!primaryChanged&&!scopeChanged&&!mirrorChanged)return;
     if(rolesChanged||primaryChanged){
@@ -383,8 +438,8 @@ public class UserController {
   private void ensureRoleRemoval(Long id,List<String> before,List<String> desired){
     for(String role:before)if(!desired.contains(role)){
       ensureLeaveTransfer(id,role);
-      String component=switch(role){case "MENTOR"->"MENTOR";case "STATION_MANAGER"->"STATION";case "TRAINING_ADMIN"->"TRAINING";default->null;};
-      if(component!=null){
+      var components=switch(role){case "MENTOR"->List.of("SKILL_MENTOR","TECH_MANAGER");case "STATION_MANAGER"->List.of("STATION");case "TRAINING_ADMIN"->List.of("CLASS_TEACHER");default->List.<String>of();};
+      for(String component:components){
         Integer count=db.queryForObject("select count(*) from evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE' and t.component_type=?",Integer.class,id,component);
         if(count!=null&&count>0)throw new BusinessException(409,"该身份仍有评价评分职责，请先完成或转交");
       }

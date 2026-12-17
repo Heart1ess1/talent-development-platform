@@ -48,13 +48,14 @@ class MonthlyPerformanceIntegrationTest {
   @BeforeEach void fixture(){
     tag="abc"+UUID.randomUUID().toString().substring(0,8);operator=user("SUPER_ADMIN");mentor=user("MENTOR");login(operator);
     batch=insert("insert into talent_batch(name) values(?)",tag);
-    scheme=insert("insert into score_scheme(batch_id,version,status,effective_month,exam_weight,task_weight,mentor_weight,station_weight,training_weight,exam_enabled,task_enabled,mentor_enabled,station_enabled,training_enabled,created_by) values(?,1,'PUBLISHED','2026-01-01',0,0,100,0,0,false,false,true,false,false,?)",batch,operator);
+    // 八维口径：技管老师评价取 employee.mentor_user_id，权重 100%（替换旧六维 MENTOR 维度）。
+    scheme=insert("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,created_by) values(?,'MONTH',2,1,'PUBLISHED','2026-01-01',false,0,false,0,false,0,false,0,false,0,true,100,100,?)",batch,operator);
     people=new ArrayList<>();
   }
   @AfterEach void logout(){SecurityContextHolder.clearContext();}
   long employee(String score){
     long id=insert("insert into employee(employee_no,name,batch_id,mentor_user_id,status) values(?,?,?,?,'ACTIVE')",tag+people.size(),"绩效员工"+people.size(),batch,mentor);people.add(id);
-    if(score!=null)db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,'2026-10-01','MENTOR',?,0,?,'验收评分')",id,mentor,d(score));return id;
+    if(score!=null)db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,'2026-10-01','TECH_MANAGER',?,0,?,'验收评分')",id,mentor,d(score));return id;
   }
   long configure(){return service.save(batch,month,d("20"),d("70"),d("10"));}
   @SuppressWarnings("unchecked") Map<String,Object> primary(Map<String,Object> preview){return ((List<Map<String,Object>>)preview.get("groups")).get(0);}
@@ -105,7 +106,7 @@ class MonthlyPerformanceIntegrationTest {
 
   @Test void requiredDefenseCannotBeBypassedWithAnAdministrativeWaiver(){
     long e=employee("80");
-    db.update("update score_scheme set mentor_weight=0,defense_enabled=true,defense_weight=100,monthly_rule_version='TASK_MONTH_V1' where id=?",scheme);
+    db.update("update score_scheme set tech_manager_enabled=false,tech_manager_weight=0,defense_enabled=true,defense_weight=100,monthly_rule_version='TASK_MONTH_V1' where id=?",scheme);
     long id=configure();assertThat(service.preview(id).get("canPublish")).isEqualTo(false);
     assertThatThrownBy(()->service.waive(id,e,"不能代替正式答辩",d("80"))).isInstanceOf(BusinessException.class).hasMessageContaining("请先发布答辩成绩");
   }
@@ -176,7 +177,7 @@ class MonthlyPerformanceIntegrationTest {
   @Test void crossMonthRevisionPublishesBothGradingGroupsTogether(){
     long e=employee("80");long october=configure();publish(october);
     YearMonth november=month.plusMonths(1);
-    db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,'2026-11-01','MENTOR',?,0,90,'11月评分')",e,mentor);
+    db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,'2026-11-01','TECH_MANAGER',?,0,90,'11月评分')",e,mentor);
     long next=service.save(batch,november,d("20"),d("70"),d("10"));publish(next);
     db.update("update monthly_evaluation set score=70 where employee_id=?",e);
     long revision=revisions.changed(Map.of(e,Set.of(month,november)),"跨月份修订");

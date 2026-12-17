@@ -40,7 +40,7 @@ public class EvaluationAssignmentController {
   public record QuarterGenerateRequest(@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,LocalDateTime dueAt){}
   public record ScopeRuleRequest(
     @NotNull YearMonth month,
-    @NotNull @Pattern(regexp="MENTOR|STATION|TRAINING") String component,
+    @NotNull @Pattern(regexp="STATION|SKILL_MENTOR|TECH_MANAGER|AREA_MANAGER|CLASS_TEACHER") String component,
     @NotNull @Pattern(regexp="ALL|BATCH|BUSINESS_UNIT") String targetType,
     Long targetId,
     @NotEmpty List<@NotNull Long> reviewerIds,

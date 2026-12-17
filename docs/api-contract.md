@@ -342,7 +342,7 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/period/adjustments` | `evaluation:manage` | 月度/季度共用加扣分登记 | `employeeId`、`period`、`month` 或 `quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/templates` | `evaluation:view`（排除 `EMPLOYEE`） | 查询可复用评价模板（只读详情入口共用） | 无 | 模板规则、维护人和应用次数 |
 | `GET` | `/api/v1/evaluation/templates/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询模板完整明细 | 路径 `id` | 周期类型、评分项/权重/满分、任务与考试重点、加扣分上限、维护人与应用次数 |
-| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度）；周期专属字段不跨周期落库：月度模板忽略季度月份权重与季度加扣分上限（按 0 保存），季度模板忽略月度加扣分上限（按 0 保存） | 名称、说明、`periodType=MONTH|QUARTER`、`dimensionVersion=1|2`（1=旧六维，2=八维，缺省 1）、评分项启停/本项满分/综合权重、任务/考试来源权重、站点汇总方式、当前周期适用的加扣分上限 | 模板 ID |
+| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度）；周期专属字段不跨周期落库：月度模板忽略季度月份权重与季度加扣分上限（按 0 保存），季度模板忽略月度加扣分上限（按 0 保存）；模板固定为八维（`dimension_version=2`） | 名称、说明、`periodType=MONTH|QUARTER`、八维评分项启停/本项满分/综合权重（启用项合计 100%）、任务/考试来源权重、站点汇总方式、当前周期适用的加扣分上限 | 模板 ID |
 | `PUT` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 编辑评价模板，不回写已应用方案 | 同创建模板 | 空 |
 | `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板（含周期类型） | 路径 `id` | 新模板 ID |
 | `DELETE` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 停止模板后续使用，保留已应用历史 | 路径 `id` | 空 |
@@ -350,11 +350,9 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/evaluation/source-options` | `evaluation:manage` | 查询可配置内部权重的任务和考试 | 无 | `tasks`、`exams` |
 | `GET` | `/api/v1/evaluation/schemes` | `evaluation:view`（排除 `EMPLOYEE`） | 查询评分方案 | 可选 `batchId` | 方案列表 |
 | `GET` | `/api/v1/evaluation/schemes/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询方案完整明细（已发布/历史方案不可编辑） | 路径 `id` | 周期类型、生效周期、版本、评分项/权重、加扣分上限、创建人、发布人、发布时间 |
-| `POST` | `/api/v1/evaluation/schemes` | `evaluation:manage` | 兼容创建评分方案草稿 | `batchId`、`effectiveMonth`、六类月度评分项启停/本项满分/权重、加扣分上限 | 方案 ID |
-| `PUT` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 更新草稿方案 | 同创建方案 | 空 |
 | `POST` | `/api/v1/evaluation/schemes/{id}/draft` | `evaluation:manage` | 从已发布或已退役方案复制新草稿 | 路径 `id` | 新方案 ID |
 | `DELETE` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 删除方案 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案；发布后自动补齐当期草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人（幂等） | 路径 `id` | 空 |
+| `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案；`dimension_version<2` 的旧方案拒绝发布；发布后自动补齐当期草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人（幂等） | 路径 `id` | 空 |
 | `GET` | `/api/v1/evaluation/quarter/detail` | `evaluation:view`，按数据范围校验，`EMPLOYEE` 不可用 | 查询季度评价明细（分项、答辩、加减分） | `employeeId`、`quarter=2026-Q1` | 季度明细 |
 | `PUT` | `/api/v1/evaluation/quarter/components/{component}` | `evaluation:submit`，按评分项角色限制（`MENTOR`：旧导师/技能导师/技管老师；`STATION_MANAGER`：站长；`TRAINING_ADMIN`：旧培训；`AREA_MANAGER`：区域经理） | 提交季度评分项；站点必须指定本季度实际站点；已生成季度评分任务时只有被指派（含就地补人）的评分人可提交 | `employeeId`、`quarter`、可选 `scopeId`、`score`、`comment` | 空 |
 | `POST` | `/api/v1/evaluation/quarter/adjustments` | `evaluation:manage` | 登记季度加扣分（写入 `period_type='QUARTER'` 流水） | `employeeId`、`quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
@@ -378,9 +376,9 @@ Authorization: Bearer <token>
 
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。
 
-### 八维评价维度（V70）
+### 八维评价维度（V70 / V71）
 
-`evaluation_template` 与 `score_scheme` 新增 `dimension_version`：`1` = 旧六维（历史默认），`2` = 新八维。旧模板/旧方案与已发布的历史 `score_summary` 快照保持原口径，不改写、不重算；只有 `dimension_version=2` 的模板和方案使用八维。
+评价模块统一使用八维，模板、方案、算分、指派与展示都不再有六维分支；`evaluation_template` 与 `score_scheme` 保留 `dimension_version` 列（新数据固定写 `2`），仅用于标识与历史数据审计。
 
 | 顺序 | code | 维度 | 类型 | 评分人来源 | 聚合方式 |
 | --- | --- | --- | --- | --- | --- |
@@ -389,20 +387,34 @@ Authorization: Bearer <token>
 | 3 | `STATION` | 站长评价 | 人工 | 员工当期在站站点的 `STATION_MANAGER` | 按在站天数加权或主站 |
 | 4 | `SKILL_MENTOR` | 技能导师评价 | 人工 | `employee.skill_mentor_user_id`（账号需 `MENTOR` 角色） | 单人评分，任务可显式改派 |
 | 5 | `TECH_MANAGER` | 技管老师评价 | 人工 | `employee.mentor_user_id`（账号需 `MENTOR` 角色） | 单人评分，任务可显式改派 |
-| 6 | `AREA_MANAGER` | 区域经理评价 | 人工 | 管辖范围覆盖员工当期在站站点的 `AREA_MANAGER`（`area_manager_scope`） | 多站点多人提交后取平均 |
-| 7 | `CLASS_TEACHER` | 班主任评价 | 人工（暂缓） | 指派规则待定 | 暂不计分 |
+| 6 | `AREA_MANAGER` | 区域经理评价 | 人工 | 管辖范围覆盖员工当期在站站点的 `AREA_MANAGER`（`area_manager_scope`） | 多人提交后取平均 |
+| 7 | `CLASS_TEACHER` | 班主任评价 | 人工 | 员工 `employee.class_id` 对应班级绑定的培训管理员（`training_admin_class_scope`，账号需 `TRAINING_ADMIN` 角色） | 同一班级多位老师全部提交后取平均 |
 | 8 | `DEFENSE` | 答辩成绩 | 自动 | 已发布答辩成绩 | 按满分折算 |
 
-八维与旧六维互斥：八维方案不再包含旧 `MENTOR`（技术导师 + 技能导师平均）与 `TRAINING`（培训管理员平均），接口在保存时会把旧字段按 0/关闭落库。启用项权重（不含班主任预留权重）仍必须合计 `100%`。
+启用项权重必须合计 `100%`（含班主任评价）。旧 `MENTOR`（技术导师 + 技能导师平均）与 `TRAINING`（培训管理员平均）已下线：模板保存、人工核定与评分提交都不再接受这两个评分项。
 
-班主任评价当前行为（V70）：
+班主任评价与培训管理员带班班级（V71）：
 
-- 模板可勾选、可配置预留权重与满分，页面展示“指派规则待定，暂不计分”。
-- 发布方案时**不生成**评分任务，不进入“调整评分人”的待补清单。
-- 评分明细中该维度 `status=DEFERRED`（展示“待指派”），不计入 `missingItems`，不参与综合分与完成度统计。
-- 单个评分项人工核定接口拒绝 `CLASS_TEACHER`。`class_teacher_*` 列与 `score_summary.class_teacher_score` 已预留；待班主任角色与班级关系（建议 `CLASS_TEACHER` 角色 + `class_teacher_scope(user_id, class_id)`）确认后，在 `EvaluationAssignmentService` 的月度/季度指派分支补默认评分人、并在 `EvaluationService` 移除 `DEFERRED_COMPONENTS` 即可接入。
+| 方法 | 路径 | 权限 | 说明 | 请求 | 响应 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/users/{id}/class-scope` | 用户运营身份管理（`user:ops:role:manage`）+ 账号可管理 | 查询某培训管理员已绑定的班级 | — | `{userId,classIds,classes}` |
+| `PUT` | `/api/v1/users/{id}/class-scope` | 同上 | 整体替换绑定，传空数组即清空；账号必须已具备 `TRAINING_ADMIN` 角色 | `{classIds:[1,2]}` | 空 |
+| `GET` | `/api/v1/users/class-scope?classId=` | 同上 | 班级维度查询：返回该班所有培训管理员（不传 `classId` 返回全部绑定） | — | `[{classId,className,userId,username,display_name,enabled}]` |
 
-数据库迁移：`V70__eight_dimension_evaluation.sql`（模板/方案维度版本与八维字段、`score_summary` 四项新分列、维度索引），幂等由 Flyway 版本控制保证；模板/方案唯一键不变。
+约束与联动：
+
+- 关系表 `training_admin_class_scope(user_id, class_id)` 主键 `(user_id,class_id)`，支持一人带多个班、一个班多个培训管理员；班级取字典 `type_code='CLASS'`。
+- 非培训管理员账号绑定返回 `400 仅具备培训管理员角色的账号可以绑定带班班级`；班级不存在返回 `400 所选班级不存在或不是有效班级`。
+- 撤销账号的 `TRAINING_ADMIN` 角色时自动清除带班绑定；账号仍承担 `CLASS_TEACHER`/`TRAINING` 评分任务时先返回 `409` 要求先完成或转交。
+- 账号列表新增 `class_scope_ids`、`class_scope_names`、`class_scope_count` 字段，便于在账号管理页查看已绑定班级。
+
+历史数据规则：
+
+- 已发布的历史 `score_summary` 快照保持不变，不重算、不改写。
+- 若数据库中仍存在 `dimension_version<2` 的模板或方案：模板不可再应用（`400 该模板为旧六维口径…`），方案不可再发布（`400 该方案为旧六维口径…`），方案匹配查询会忽略它们（不会参与新的月度/季度算分）。
+- 旧 `MENTOR`/`TRAINING` 列的写入值固定为关闭/0，仅作为历史快照列保留。
+
+数据库迁移：`V70__eight_dimension_evaluation.sql`（八维字段与 `score_summary` 四项新分列）、`V71__training_admin_class_scope.sql`（培训管理员带班班级关系表），幂等由 Flyway 版本控制保证；模板/方案唯一键不变。
 
 ### 月度 / 季度模板分层（V64）
 

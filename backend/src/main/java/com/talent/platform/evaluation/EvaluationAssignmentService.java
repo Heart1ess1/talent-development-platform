@@ -15,9 +15,9 @@ import java.util.*;
 
 @Service
 public class EvaluationAssignmentService {
-  /** 需要生成评分任务的人工评分项；班主任评价（CLASS_TEACHER）指派规则待定，暂不生成任务。 */
-  public static final Set<String> MANUAL_COMPONENTS=Set.of("MENTOR","STATION","TRAINING","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER");
-  private static final List<String> COMPONENT_ORDER=List.of("MENTOR","STATION","TRAINING","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER");
+  /** 需要生成评分任务的人工评分项（八维）。 */
+  public static final Set<String> MANUAL_COMPONENTS=Set.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER");
+  private static final List<String> COMPONENT_ORDER=List.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER");
   private static final Set<String> TARGET_TYPES=Set.of("ALL","BATCH","BUSINESS_UNIT");
   /** 例外清单判定：自动匹配到有效评分人的任务默认不展示。 */
   public static final String ASSIGNED="ASSIGNED",UNASSIGNED="UNASSIGNED",CONFLICT="CONFLICT",CLOSED="CLOSED";
@@ -40,23 +40,19 @@ public class EvaluationAssignmentService {
   public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator){
     LocalDateTime effectiveDue=dueAt==null?month.atEndOfMonth().atTime(23,59,59):dueAt;
     int created=0;
-    for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id from employee where status='ACTIVE' and batch_id is not null order by id")){
+    for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
-      if(enabled(scheme,"MENTOR")){
-        List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));addId(defaults,employee.get("skill_mentor_user_id"));
-        created+=createTask(employeeId,month,"MENTOR",0,effectiveDue,operator,defaults);
-      }
       if(enabled(scheme,"STATION"))for(var station:evaluation.stationPeriods(employeeId,month)){
         List<Long> defaults=db.queryForList("select u.id from station_manager_scope s join sys_user u on u.id=s.user_id where s.station_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='STATION_MANAGER') order by u.display_name,u.id",Long.class,station.stationId());
         created+=createTask(employeeId,month,"STATION",station.stationId(),effectiveDue,operator,defaults);
       }
-      if(enabled(scheme,"TRAINING"))created+=createTask(employeeId,month,"TRAINING",0,effectiveDue,operator,trainingAdminIds());
-      // 八维：技能导师取档案 skill_mentor_user_id，技管老师取档案 mentor_user_id，区域经理按当期在站站点的管辖范围。
+      // 技能导师取档案 skill_mentor_user_id，技管老师取档案 mentor_user_id，区域经理按当期在站站点的管辖范围。
       if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createTask(employeeId,month,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
       if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createTask(employeeId,month,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
       if(enabled(scheme,"AREA_MANAGER"))created+=createTask(employeeId,month,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(evaluation.stationPeriods(employeeId,month).stream().map(EvaluationService.StationPeriod::stationId).toList()));
-      // 班主任评价（CLASS_TEACHER）：指派规则待定，暂不生成评分任务。
+      // 班主任评价：员工所在班级绑定的培训管理员（training_admin_class_scope）。
+      if(enabled(scheme,"CLASS_TEACHER"))created+=createTask(employeeId,month,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
     }
     for(String component:COMPONENT_ORDER)reapplyScopeRules(month,component,operator);
     return created;
@@ -68,13 +64,9 @@ public class EvaluationAssignmentService {
     YearMonth start=EvaluationService.quarterStart(key),end=EvaluationService.quarterEnd(key);
     LocalDateTime effectiveDue=dueAt==null?end.atEndOfMonth().atTime(23,59,59):dueAt;
     int created=0;
-    for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id from employee where status='ACTIVE' and batch_id is not null order by id")){
+    for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.quarterSchemeFor(employeeId,key);}catch(BusinessException ignored){continue;}
-      if(enabled(scheme,"MENTOR")){
-        List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));addId(defaults,employee.get("skill_mentor_user_id"));
-        created+=createQuarterTask(employeeId,key,"MENTOR",0,effectiveDue,operator,defaults);
-      }
       if(enabled(scheme,"STATION")){
         Set<Long> stations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
@@ -83,7 +75,6 @@ public class EvaluationAssignmentService {
           created+=createQuarterTask(employeeId,key,"STATION",stationId,effectiveDue,operator,defaults);
         }
       }
-      if(enabled(scheme,"TRAINING"))created+=createQuarterTask(employeeId,key,"TRAINING",0,effectiveDue,operator,trainingAdminIds());
       if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createQuarterTask(employeeId,key,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
       if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createQuarterTask(employeeId,key,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
       if(enabled(scheme,"AREA_MANAGER")){
@@ -91,14 +82,15 @@ public class EvaluationAssignmentService {
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
         created+=createQuarterTask(employeeId,key,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(stations));
       }
-      // 班主任评价（CLASS_TEACHER）：指派规则待定，暂不生成评分任务。
+      if(enabled(scheme,"CLASS_TEACHER"))created+=createQuarterTask(employeeId,key,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
     }
     return created;
   }
 
-  /** 培训管理员默认评分人：所有启用且具备培训管理员角色的账号。 */
-  private List<Long> trainingAdminIds(){
-    return db.queryForList("select u.id from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='TRAINING_ADMIN') order by u.display_name,u.id",Long.class);
+  /** 班主任默认评分人：员工所在班级绑定的启用培训管理员（training_admin_class_scope）。 */
+  private List<Long> classTeacherIds(Object classId){
+    if(classId==null)return List.of();
+    return db.queryForList("select u.id from training_admin_class_scope s join sys_user u on u.id=s.user_id where s.class_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='TRAINING_ADMIN') order by u.display_name,u.id",Long.class,((Number)classId).longValue());
   }
 
   /** 区域经理默认评分人：管辖范围覆盖员工当期在站站点的启用账号。 */
@@ -451,7 +443,7 @@ public class EvaluationAssignmentService {
   }
 
   private String requireComponent(String component){if(!MANUAL_COMPONENTS.contains(component))throw new BusinessException(400,"仅人工评分项需要分配评分人");return component;}
-  private String roleFor(String component){return switch(component){case "MENTOR","SKILL_MENTOR","TECH_MANAGER"->"MENTOR";case "STATION"->"STATION_MANAGER";case "TRAINING"->"TRAINING_ADMIN";case "AREA_MANAGER"->"AREA_MANAGER";default->throw new BusinessException(400,"不支持的评分项");};}
+  private String roleFor(String component){return switch(component){case "SKILL_MENTOR","TECH_MANAGER"->"MENTOR";case "STATION"->"STATION_MANAGER";case "AREA_MANAGER"->"AREA_MANAGER";case "CLASS_TEACHER"->"TRAINING_ADMIN";default->throw new BusinessException(400,"不支持的评分项");};}
   private boolean enabled(Map<String,Object> scheme,String component){Object value=scheme.get(component.toLowerCase(Locale.ROOT)+"_enabled");return Boolean.TRUE.equals(value)||value instanceof Number n&&n.intValue()!=0;}
   private boolean locked(Map<String,Object> task){Object value=task.get("locked");return truthy(value);}
   private boolean quarterLocked(Map<String,Object> task){return truthy(task.get("locked"));}

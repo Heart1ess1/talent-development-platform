@@ -36,7 +36,7 @@ const stationWeightOpen=ref(false),stationWeights=ref<any[]>([])
 const periodName=computed(()=>props.period==='quarter'?'季度':'月度')
 const keyText=computed(()=>periodKey(props.period,month.value,quarter))
 const components=computed<ScoreComponent[]>(()=>panelComponents(detail.value))
-const roleComponent=computed<ComponentCode|undefined>(()=>({MENTOR:'MENTOR',STATION_MANAGER:'STATION',TRAINING_ADMIN:'TRAINING'} as Record<string,ComponentCode>)[auth.user?.role||''])
+
 const completedCount=computed(()=>components.value.filter(x=>x.enabled&&x.status!=='PENDING').length)
 const enabledCount=computed(()=>components.value.filter(x=>x.enabled).length)
 const filteredCandidates=computed(()=>{const q=keyword.value.trim().toLowerCase();return candidates.value.filter(x=>(!classId.value||x.class_id===classId.value)&&(!classPositionId.value||x.class_position_id===classPositionId.value)&&(!statusFilter.value||x.status===statusFilter.value)&&(!q||`${x.name} ${x.employee_no} ${x.class_name||''} ${x.class_position_name||''} ${x.batch_name||''} ${x.station_name||''}`.toLowerCase().includes(q)))})
@@ -48,17 +48,12 @@ const candidateStatusLabels:Record<CandidateStatus,string>={MY_PENDING:'待我�
 const candidateStatusTypes:Record<CandidateStatus,'primary'|'success'|'warning'|'info'|'danger'>={MY_PENDING:'warning',IN_PROGRESS:'info',READY:'success',PUBLISHED:'primary',NO_SCHEME:'danger'}
 const stationModeLabels:Record<string,string>={AUTO_BY_DAYS:'按在站天数自动加权',PRIMARY_STATION:'仅采用在站最久站点',MANUAL:'管理员手动设置权重'}
 
-const peopleComponents:ComponentCode[]=['MENTOR','SKILL_MENTOR','TECH_MANAGER','AREA_MANAGER']
+const peopleComponents:ComponentCode[]=['SKILL_MENTOR','TECH_MANAGER','AREA_MANAGER','CLASS_TEACHER']
 function isPeopleComponent(code:ComponentCode){return peopleComponents.includes(code)}
 function manualKey(code:ComponentCode,scopeId?:number|null){return manualEntryKey(code,scopeId)}
 function inputFor(code:ComponentCode,scopeId?:number|null){const key=manualKey(code,scopeId);return manualInputs[key]||(manualInputs[key]={score:0,comment:''})}
 function entryCanEvaluate(component:ScoreComponent,entry?:Record<string,any>|null){
-  if(entry?.canEvaluate===true)return true
-  return component.code==='TRAINING'&&component.canEvaluate===true&&!entry
-}
-function trainingEditable(component:ScoreComponent){
-  if(!canSubmit.value||roleComponent.value!=='TRAINING'||detail.value?.locked)return false
-  return component.canEvaluate===true||(component.requiredCount===1&&!component.breakdown?.length)
+  return entry?.canEvaluate===true
 }
 function jump(component:ScoreComponent){
   if(component.code==='DEFENSE')return router.push({path:'/evaluation/defenses',query:{period:props.period==='quarter'?'quarter':'month'}})
@@ -87,7 +82,6 @@ function hydrateInputs(){
   for(const component of components.value){
     if(isPeopleComponent(component.code)){for(const row of component.breakdown||[])if(Number(row.evaluatorId)===Number(auth.user?.id))Object.assign(inputFor(component.code),{score:Number(row.score||0),comment:row.comment||''})}
     else if(component.code==='STATION'){for(const row of component.breakdown||[]){const own=(row.evaluations||[]).find((x:any)=>Number(x.evaluatorId)===Number(auth.user?.id));if(row.canEvaluate)Object.assign(inputFor('STATION',row.stationId),{score:Number(own?.score||0),comment:own?.comment||''})}}
-    else if(component.code==='TRAINING'){const row=(component.breakdown||[]).find((x:any)=>Number(x.evaluatorId)===Number(auth.user?.id))||(component.canEvaluate?component.breakdown?.[0]:undefined);Object.assign(inputFor('TRAINING'),{score:Number(row?.score||0),comment:row?.comment||''})}
   }
 }
 async function loadDetail(){
@@ -201,7 +195,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
 
             <div class="evaluation-component-grid monthly-components">
               <article v-for="component in components" :key="component.code" class="evaluation-component-card" :class="{disabled:!component.enabled}">
-                <div class="evaluation-component-head"><strong>{{componentLabels[component.code as ComponentCode]}}</strong><el-tag :type="component.status==='PENDING'?'warning':['DISABLED','DEFERRED'].includes(component.status)?'info':'success'" effect="plain">{{componentStatusLabels[component.status]||component.status}}</el-tag></div>
+                <div class="evaluation-component-head"><strong>{{componentLabels[component.code as ComponentCode]}}</strong><el-tag :type="component.status==='PENDING'?'warning':component.status==='DISABLED'?'info':'success'" effect="plain">{{componentStatusLabels[component.status]||component.status}}</el-tag></div>
                 <div class="evaluation-score-line"><span>有效得分</span><b>{{scoreText(component.effectiveScore)}}<small> / {{scoreText(component.fullScore)}}</small></b></div>
                 <div class="evaluation-score-meta"><span>综合权重 {{component.weight}}%</span><span>综合贡献 {{scoreText(component.weightedScore)}}</span></div>
 
@@ -232,10 +226,6 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                   <el-alert v-else-if="(component.requiredCount||0)>1&&(component.submittedCount||0)<(component.requiredCount||0)" title="全部评分人提交后才形成正式平均分" type="info" :closable="false"/>
                 </template>
 
-                <template v-else-if="component.enabled&&component.code==='CLASS_TEACHER'">
-                  <el-alert title="班主任评价待指派" :description="component.missingReason||'指派规则待定：暂不生成评分任务，也不计入综合分'" type="info" :closable="false" show-icon/>
-                </template>
-
                 <template v-else-if="component.enabled&&component.code==='STATION'">
                   <div class="manual-progress">{{stationModeLabels[component.aggregationMode||'AUTO_BY_DAYS']||component.aggregationMode}}<el-button v-if="props.period==='month'&&isAdmin&&!detail.locked&&!detail.pendingRevision&&component.breakdown?.length" link type="primary" @click="openStationWeights">调整权重</el-button></div>
                   <div v-for="row in component.breakdown||[]" :key="row.stationId" class="station-review-row">
@@ -247,19 +237,8 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                   <el-alert v-if="!component.breakdown?.length" title="系统未匹配到站点负责人，请在“调整评分人”中补充评分人" type="warning" :closable="false"/>
                 </template>
 
-                <template v-else-if="component.enabled&&component.code==='TRAINING'">
-                  <div v-if="component.requiredCount" class="manual-progress">培训评分人提交 {{component.submittedCount||0}} / {{component.requiredCount}}<span v-if="component.partialScore!==null&&component.partialScore!==undefined">当前平均 {{scoreText(component.partialScore)}}</span></div>
-                  <div v-for="(row,index) in component.breakdown||[]" :key="row.evaluatorId||index" class="manual-review-row">
-                    <div class="manual-review-head"><strong>{{row.evaluatorName}}</strong><el-tag size="small" :type="row.status==='SUBMITTED'?'success':'warning'" effect="plain">{{row.status==='SUBMITTED'?'已提交':'待提交'}}</el-tag></div>
-                    <template v-if="entryCanEvaluate(component,row)&&!detail.locked"><el-input-number v-model="inputFor('TRAINING').score" :min="0" :max="Number(component.fullScore||100)" :precision="2" controls-position="right"/><el-input v-model="inputFor('TRAINING').comment" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="填写培训学习与综合表现"/><el-button type="primary" :disabled="!inputFor('TRAINING').comment.trim()" @click="submit(component)">保存我的培训评价</el-button></template>
-                    <p v-else class="evaluation-muted">评分：{{scoreText(row.score)}}<span v-if="row.comment"> · {{row.comment}}</span></p>
-                  </div>
-                  <template v-if="!component.breakdown?.length&&trainingEditable(component)"><el-input-number v-model="inputFor('TRAINING').score" :min="0" :max="Number(component.fullScore||100)" :precision="2" controls-position="right"/><el-input v-model="inputFor('TRAINING').comment" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="填写培训学习与综合表现"/><el-button type="primary" :disabled="!inputFor('TRAINING').comment.trim()" @click="submit(component,0)">保存培训评价</el-button></template>
-                  <el-alert v-if="(component.requiredCount||0)>1&&(component.submittedCount||0)<(component.requiredCount||0)" title="全部评分人提交后才形成正式平均分" type="info" :closable="false"/>
-                </template>
-
                 <p v-if="component.overrideScore!==null&&component.overrideScore!==undefined" class="evaluation-warning">已人工核定：{{component.overrideReason}}（{{component.overrideBy}}）</p>
-                <div v-if="props.period==='month'&&isAdmin&&component.code!=='DEFENSE'&&component.status!=='DEFERRED'&&component.enabled&&!detail.locked&&!detail.pendingRevision" class="evaluation-head-actions override-actions"><el-button size="small" @click="override(component)">{{component.overrideScore===null||component.overrideScore===undefined?'人工核定':'修改核定'}}</el-button><el-button v-if="component.overrideScore!==null&&component.overrideScore!==undefined" size="small" @click="removeOverride(component)">撤销</el-button></div>
+                <div v-if="props.period==='month'&&isAdmin&&component.code!=='DEFENSE'&&component.enabled&&!detail.locked&&!detail.pendingRevision" class="evaluation-head-actions override-actions"><el-button size="small" @click="override(component)">{{component.overrideScore===null||component.overrideScore===undefined?'人工核定':'修改核定'}}</el-button><el-button v-if="component.overrideScore!==null&&component.overrideScore!==undefined" size="small" @click="removeOverride(component)">撤销</el-button></div>
               </article>
             </div>
 

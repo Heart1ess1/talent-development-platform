@@ -30,6 +30,6 @@ describe('调整评分人只处理例外',()=>{
     expect(reviewerNames({reviewers:[]})).toBe('未分配')
     expect(reviewerNames({reviewers:[{reviewerName:'导师甲',eligible:true},{reviewerName:'导师乙',eligible:false}]})).toBe('导师甲、导师乙（失效）')
     expect(scopeText({component_type:'STATION',scope_name:'一号站'})).toBe('一号站')
-    expect(scopeText({component_type:'MENTOR'})).toBe('—')
+    expect(scopeText({component_type:'SKILL_MENTOR'})).toBe('—')
   })
 })

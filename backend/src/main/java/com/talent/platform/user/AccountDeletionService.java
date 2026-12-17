@@ -110,6 +110,7 @@ public class AccountDeletionService {
   private void checkResponsibilities(long id) {
     block("select count(*) from station_manager_scope where user_id=?",id,"该账号仍负责服务站，请先解除管理范围");
     block("select count(*) from area_manager_scope where user_id=?",id,"该账号仍负责区域，请先解除管理范围");
+    block("select count(*) from training_admin_class_scope where user_id=?",id,"该账号仍担任班主任（带班班级），请先解除班级绑定");
     block("select count(*) from employee where mentor_user_id=? or skill_mentor_user_id=?",new Object[]{id,id},"该账号仍担任导师，请先转交学员");
     block("select count(*) from leave_request_version v join leave_request r on r.id=v.request_id where v.approver_user_id=? and v.approver_level<>'FINAL_REVIEW' and (v.status='PENDING' or (v.version_no=r.current_version and r.status='APPROVED'))",id,"该账号仍有请假审批或未销假责任，请先转交");
     block("select count(*) from task_reviewer_scope_member m join task_reviewer_scope s on s.id=m.scope_id where m.reviewer_user_id=? and s.status='ACTIVE'",id,"该账号仍有任务评分职责，请先转交");
