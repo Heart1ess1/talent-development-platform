@@ -46,8 +46,8 @@ class AdjustmentWorkflowIntegrationTest {
     login(admin);
     db.update("insert into talent_batch(name) values(?)",tag);batch=last();
     db.update("insert into employee(employee_no,name,batch_id,status) values(?,?,?,'ACTIVE')",tag+"-01",tag+"-01",batch);employee=last();
-    db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('BONUS','突出贡献',3,5,?,?)",admin,admin);bonusCategory=last();
-    db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('DEDUCTION','违规扣分',2,5,?,?)",admin,admin);deductionCategory=last();
+    db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('BONUS',?,3,5,?,?)",tag+"-突出贡献",admin,admin);bonusCategory=last();
+    db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('DEDUCTION',?,2,5,?,?)",tag+"-违规扣分",admin,admin);deductionCategory=last();
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 

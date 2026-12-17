@@ -32,7 +32,7 @@ public class AdjustmentService {
     if(rows.isEmpty())throw new BusinessException(404,"加减分任务不存在");
     var task=new LinkedHashMap<>(rows.get(0));
     task.put("categories",db.queryForList("select c.* from adjustment_task_category tc join evaluation_adjustment_category c on c.id=tc.category_id where tc.task_id=? order by c.sort_order,c.id",id));
-    task.put("participants",db.queryForList("select * from adjustment_task_participant where task_id=? order by employee_no",id));
+    task.put("participants",db.queryForList("select * from adjustment_task_participant where task_id=? order by employee_no_snapshot",id));
     task.put("participantCount",db.queryForObject("select count(*) from adjustment_task_participant where task_id=?",Integer.class,id));
     task.put("claimCount",db.queryForObject("select count(*) from adjustment_claim where task_id=?",Integer.class,id));
     task.put("pendingCount",db.queryForObject("select count(*) from adjustment_claim where task_id=? and status='SUBMITTED'",Integer.class,id));
@@ -177,7 +177,7 @@ public class AdjustmentService {
     BigDecimal max=claim.get("max_points")==null?null:new BigDecimal(String.valueOf(claim.get("max_points")));
     if(max!=null&&points.compareTo(max)>0)throw new BusinessException(400,"评分不能超过该类别单项上限 "+max.stripTrailingZeros().toPlainString());
     db.update("update adjustment_claim set status='APPROVED',awarded_points=?,reviewer_user_id=?,reviewed_at=now(),review_comment=? where id=?",points,reviewer,comment==null?null:comment.trim(),claimId);
-    writeScore(claimId,claim,null);
+    writeScore(claimId,db.queryForMap("select * from adjustment_claim where id=?",claimId),null);
   }
 
   @Transactional

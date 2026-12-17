@@ -49,7 +49,7 @@ class QuarterlyEvaluationIntegrationTest {
     db.update("insert into talent_batch(name) values(?)",tag);batch=last();
     db.update("insert into employee(employee_no,name,batch_id,status,mentor_user_id) values(?,?,?,'ACTIVE',?)",tag+"-01",tag+"-01",batch,mentor);employee=last();
     db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,effective_quarter,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_bonus_cap,quarter_deduction_cap,bonus_cap,deduction_cap,created_by) values(?,'QUARTER',1,'PUBLISHED',?,'2027-Q1',false,0,false,0,true,60,100,false,0,false,0,true,40,100,'QUARTER',5,5,10,10,?)",batch,YearMonth.of(2027,1).atDay(1),admin);quarterScheme=last();
-    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.of(2027,1).atDay(1),admin);monthScheme=last();
+    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',2,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.of(2027,1).atDay(1),admin);monthScheme=last();
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
@@ -95,10 +95,11 @@ class QuarterlyEvaluationIntegrationTest {
     long summary=evaluation.writeQuarter(employee,key,evaluation.schemeById(quarterScheme),null);
     evaluations.publish(summary,new EvaluationController.PublishRequest(null,null));
     assertThat(db.queryForObject("select status from score_summary where id=?",String.class,summary)).isEqualTo("PUBLISHED");
+    assertThat(evaluation.isQuarterLocked(employee,key)).isTrue();
     long reopened=evaluation.writeQuarter(employee,key,evaluation.schemeById(quarterScheme),null);
     assertThat(reopened).isNotEqualTo(summary);
     assertThat(db.queryForObject("select version from score_summary where id=?",Integer.class,reopened)).isEqualTo(2);
-    assertThat(evaluation.isQuarterLocked(employee,key)).isTrue();
+    assertThat(evaluation.isQuarterLocked(employee,key)).isFalse();
   }
 
   @Test void quarterlySchemeIsMatchedIndependentlyFromMonthlySchemes(){
