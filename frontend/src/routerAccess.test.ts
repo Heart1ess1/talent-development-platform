@@ -37,3 +37,16 @@ describe('resolveAccessRedirect 我的培养画像',()=>{
     expect(resolveAccessRedirect(route('/dashboard'),auth('EMPLOYEE') as any)).toBeNull()
   })
 })
+
+describe('resolveAccessRedirect 员工评价入口',()=>{
+  it('lets employees open their own adjustment claims page',()=>{
+    expect(resolveAccessRedirect(route('/evaluation/my-adjustments'),auth('EMPLOYEE') as any)).toBeNull()
+    expect(resolveAccessRedirect(route('/evaluation/results'),auth('EMPLOYEE') as any)).toBeNull()
+  })
+
+  it('still redirects employees away from management evaluation pages',()=>{
+    for(const path of ['/evaluation/monthly','/evaluation/quarter','/evaluation/adjustments','/evaluation/templates']){
+      expect(resolveAccessRedirect(route(path),auth('EMPLOYEE') as any)).toBe('/evaluation/results')
+    }
+  })
+})

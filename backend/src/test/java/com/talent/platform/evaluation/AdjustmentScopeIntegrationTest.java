@@ -120,4 +120,22 @@ class AdjustmentScopeIntegrationTest {
     assertThat(preview.get("count")).isEqualTo(2);
     assertThat((List<?>)preview.get("employees")).hasSize(2);
   }
+
+  @Test void employeeTaskListOnlyShowsPublishedTasksTheyParticipateIn(){
+    long task=task(new AdjustmentService.Scope(false,List.of(),List.of(unit1),List.of(),List.of()));
+    assertThat(service.myTasks(employeeA,"")).isEmpty();
+    publish(task);
+    var mine=service.myTasks(employeeA,"");
+    assertThat(mine).hasSize(1);
+    assertThat(mine.get(0)).containsEntry("id",task);
+    assertThat((List<?>)mine.get(0).get("categories")).hasSize(1);
+    assertThat(service.myTasks(employeeC,"")).isEmpty();
+  }
+
+  @Test void publishRejectsWhenScopeResolvesToNobody(){
+    long task=task(new AdjustmentService.Scope(true,List.of(),List.of(),List.of(),List.of()));
+    db.update("update employee set status='INACTIVE' where batch_id=?",batch);
+    assertThatThrownBy(()->publish(task)).isInstanceOf(BusinessException.class).hasMessageContaining("参与范围");
+    assertThat(db.queryForObject("select status from adjustment_task where id=?",String.class,task)).isEqualTo("DRAFT");
+  }
 }

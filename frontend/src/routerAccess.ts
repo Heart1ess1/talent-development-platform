@@ -16,7 +16,7 @@ export function resolveAccessRedirect(to:{path:string;fullPath?:string;meta:Rout
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!filesAllowed&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
   if(role==='EMPLOYEE'&&to.path==='/employee-directory')return '/profile';
   if(role!=='EMPLOYEE'&&to.path==='/my-portrait')return '/dashboard';
-  if(role==='EMPLOYEE'&&to.path.startsWith('/evaluation/')&&to.path!=='/evaluation/results')return '/evaluation/results';
+  if(role==='EMPLOYEE'&&to.path.startsWith('/evaluation/')&&!['/evaluation/results','/evaluation/my-adjustments'].includes(to.path))return '/evaluation/results';
   if(role==='EMPLOYEE'&&['/courses/manage','/courses/sessions','/courses/materials'].includes(to.path))return '/courses/learning';
   if(role!=='EMPLOYEE'&&['/courses/my','/courses/learning'].includes(to.path))return a.can('course:manage')?'/courses/manage':'/courses/attendance';
   if(role==='EMPLOYEE'&&to.path==='/exams/results')return {path:'/exams/my',query:{section:'results'}};
