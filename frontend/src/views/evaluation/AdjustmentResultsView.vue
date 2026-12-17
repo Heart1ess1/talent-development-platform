@@ -2,6 +2,12 @@
 import {computed,onMounted,reactive,ref} from 'vue'
 import {Calendar,Coin,Document,Refresh,Tickets} from '@element-plus/icons-vue'
 import {api,type Envelope} from '@/api'
+import EmptyState from '@/components/evaluation/EmptyState.vue'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import ErrorState from '@/components/evaluation/ErrorState.vue'
+import SectionCard from '@/components/evaluation/SectionCard.vue'
+import StatCard from '@/components/evaluation/StatCard.vue'
+import StatusTag from '@/components/evaluation/StatusTag.vue'
 import {scoreText} from '@/evaluation/model'
 import {loadEnabledBusinessUnits} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
@@ -27,12 +33,14 @@ const totals=computed(()=>({
   pending:tasks.value.reduce((sum,row)=>sum+Number(row.pending_count||0),0)
 }))
 
+const loadError=ref('')
 async function loadTasks(){
-  loading.value=true
+  loadError.value='';loading.value=true
   try{
     tasks.value=(await api.get<any,Envelope<any[]>>('/evaluation/adjustment-tasks',{params:{periodType:filters.periodType||undefined,status:filters.status||undefined,batchId:filters.batchId||undefined}})).data
     if(detail.value&&!tasks.value.some(row=>row.id===detail.value.id)){detail.value=null;claims.value=[]}
-  }finally{loading.value=false}
+  }catch(error:any){loadError.value=error?.response?.data?.message||'加减分明细加载失败，请稍后重试'}
+  finally{loading.value=false}
 }
 async function openTask(row:any){
   detailLoading.value=true
@@ -54,30 +62,26 @@ onMounted(async()=>{
 </script>
 
 <template>
-<div class="evaluation-module-page" v-loading="loading">
-  <header class="evaluation-page-head">
-    <div>
-      <span class="eyebrow">综合评价 · 结果</span>
-      <h1>加减分明细</h1>
-      <p>按任务回看参与人数、申报条数与已计分分值，按员工查看每一条加减分的来由与评定意见。本页只读，评定与登记请在“执行 → 加减分任务”中完成。</p>
-    </div>
-    <div class="evaluation-head-actions">
+<div class="ev-page" v-loading="loading">
+  <PageHeader eyebrow="综合评价 · 结果" title="加减分明细" description="按任务回看参与人数、申报条数与已计分分值，按员工查看每一条加减分的来由与评定意见。本页只读，评定与登记请在“执行 → 加减分任务”中完成。">
+    <template #actions>
       <el-select v-model="filters.batchId" clearable filterable placeholder="全部批次" style="width:150px" @change="loadTasks"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select>
       <el-select v-model="filters.periodType" clearable filterable placeholder="全部周期" style="width:120px" @change="loadTasks"><el-option label="月度" value="MONTH"/><el-option label="季度" value="QUARTER"/></el-select>
       <el-select v-model="filters.status" clearable filterable placeholder="全部状态" style="width:120px" @change="loadTasks"><el-option label="草稿" value="DRAFT"/><el-option label="已发布" value="PUBLISHED"/><el-option label="已结束" value="CLOSED"/></el-select>
       <el-button :icon="Refresh" @click="loadTasks">刷新</el-button>
-    </div>
-  </header>
+    </template>
+  </PageHeader>
 
-  <section class="evaluation-summary-grid">
-    <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Tickets/></el-icon></span><div><small>加减分任务</small><strong>{{totals.tasks}}</strong></div></article>
-    <article class="evaluation-summary-card violet"><span class="summary-icon"><el-icon><Document/></el-icon></span><div><small>参与人次</small><strong>{{totals.participants}}</strong></div></article>
-    <article class="evaluation-summary-card green"><span class="summary-icon"><el-icon><Coin/></el-icon></span><div><small>申报条数</small><strong>{{totals.claims}}</strong></div></article>
-    <article class="evaluation-summary-card amber"><span class="summary-icon"><el-icon><Calendar/></el-icon></span><div><small>待评定</small><strong>{{totals.pending}}</strong></div></article>
-  </section>
+  <ErrorState v-if="loadError" :message="loadError" @retry="loadTasks"/>
 
-  <section class="evaluation-workspace">
-    <div class="evaluation-workspace-head"><div><h2>按任务汇总</h2><p>参与 / 申报 / 待评三个数字来自任务发布时的固定名单。</p></div></div>
+  <div class="ev-stat-grid">
+    <StatCard label="加减分任务" :value="totals.tasks" tone="primary" :icon="Tickets"/>
+    <StatCard label="参与人次" :value="totals.participants" tone="info" :icon="Document"/>
+    <StatCard label="申报条数" :value="totals.claims" tone="success" :icon="Coin"/>
+    <StatCard label="待评定" :value="totals.pending" tone="warning" :icon="Calendar"/>
+  </div>
+
+  <SectionCard title="按任务汇总" description="参与 / 申报 / 待评三个数字来自任务发布时的固定名单。">
     <el-table :data="tasks" empty-text="当前筛选条件下没有加减分任务">
       <el-table-column label="任务" min-width="200"><template #default="s"><strong>{{s.row.title}}</strong><div class="evaluation-muted">{{s.row.note||'未填写说明'}}</div></template></el-table-column>
       <el-table-column label="类型" width="90"><template #default="s"><el-tag :type="s.row.adjust_type==='BONUS'?'success':'danger'" effect="plain">{{s.row.adjust_type==='BONUS'?'加分':'减分'}}</el-tag></template></el-table-column>
@@ -85,34 +89,31 @@ onMounted(async()=>{
       <el-table-column prop="batch_name" label="批次" min-width="130"/>
       <el-table-column label="参与范围" width="130"><template #default="s">{{scopeModeText[s.row.scope_mode]||s.row.scope_mode||'手动挑选'}}</template></el-table-column>
       <el-table-column label="参与 / 申报 / 待评" width="150"><template #default="s">{{s.row.participant_count}} / {{s.row.claim_count}} / {{s.row.pending_count}}</template></el-table-column>
-      <el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='PUBLISHED'?'success':s.row.status==='CLOSED'?'info':'warning'" effect="plain">{{s.row.status==='PUBLISHED'?'已发布':s.row.status==='CLOSED'?'已结束':'草稿'}}</el-tag></template></el-table-column>
+      <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/></template></el-table-column>
       <el-table-column label="操作" width="110" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看明细</el-button></template></el-table-column>
     </el-table>
-  </section>
+  </SectionCard>
 
-  <section v-if="detail" class="evaluation-workspace" v-loading="detailLoading">
-    <div class="evaluation-workspace-head">
-      <div><h2>{{detail.title}} · 员工明细</h2><p>周期 {{detail.period_key}}；参与 {{detail.participants?.length||0}} 人；已计分 {{approvedClaims.length}} 条，合计 {{scoreText(awardedTotal)}} 分；待评定 {{pendingCount}} 条。</p></div>
-      <div class="evaluation-head-actions">
-        <el-select v-model="claimFilter.status" clearable filterable placeholder="全部状态" style="width:130px"><el-option v-for="(label,key) in claimStatusText" :key="key" :label="label" :value="key"/></el-select>
-        <el-input v-model="claimFilter.keyword" clearable placeholder="姓名／工号" style="width:160px"/>
-      </div>
-    </div>
+  <SectionCard v-if="detail" :title="`${detail.title} · 员工明细`" :description="`周期 ${detail.period_key}；参与 ${detail.participants?.length||0} 人；已计分 ${approvedClaims.length} 条，合计 ${scoreText(awardedTotal)} 分；待评定 ${pendingCount} 条。`" v-loading="detailLoading">
+    <template #actions>
+      <el-select v-model="claimFilter.status" clearable filterable placeholder="全部状态" style="width:130px"><el-option v-for="(label,key) in claimStatusText" :key="key" :label="label" :value="key"/></el-select>
+      <el-input v-model="claimFilter.keyword" clearable placeholder="姓名／工号" style="width:160px"/>
+    </template>
     <el-table :data="filteredClaims" empty-text="该任务下没有申报或登记记录">
       <el-table-column prop="employee_no" label="工号" width="150"/>
       <el-table-column prop="employee_name" label="姓名" width="100"/>
       <el-table-column prop="category_name" label="类别" min-width="130"/>
       <el-table-column prop="content" label="内容" min-width="260" show-overflow-tooltip/>
       <el-table-column label="来源" width="100"><template #default="s">{{s.row.source==='ADMIN'?'管理员登记':'员工申报'}}</template></el-table-column>
-      <el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='APPROVED'?'success':s.row.status==='SUBMITTED'?'warning':'info'" effect="plain">{{claimStatusText[s.row.status]||s.row.status}}</el-tag></template></el-table-column>
+      <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" :label="claimStatusText[s.row.status]||s.row.status"/></template></el-table-column>
       <el-table-column label="计分" width="90"><template #default="s"><strong>{{s.row.awarded_points??'—'}}</strong></template></el-table-column>
       <el-table-column prop="review_comment" label="评定意见" min-width="180" show-overflow-tooltip/>
       <el-table-column label="更新时间" width="150"><template #default="s">{{String(s.row.updated_at||s.row.created_at||'').replace('T',' ').slice(0,16)||'—'}}</template></el-table-column>
     </el-table>
-  </section>
+  </SectionCard>
 
-  <section v-else class="evaluation-workspace">
-    <div class="evaluation-empty">选择上方任意任务查看员工加减分明细。</div>
-  </section>
+  <SectionCard v-else title="员工明细">
+    <EmptyState title="选择上方任意任务查看员工加减分明细。"/>
+  </SectionCard>
 </div>
 </template>

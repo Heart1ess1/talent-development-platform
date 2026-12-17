@@ -1,4 +1,4 @@
-import {createApp} from 'vue';import {createPinia} from 'pinia';import ElementPlus from 'element-plus';import 'element-plus/dist/index.css';import './styles/theme.css';import './styles.css';import './styles/typography.css';import App from './App.vue';import router from './router';import {useAuthStore} from '@/stores/auth';
+import {createApp} from 'vue';import {createPinia} from 'pinia';import ElementPlus from 'element-plus';import 'element-plus/dist/index.css';import './styles/theme.css';import './styles.css';import './styles/typography.css';import './styles/evaluation-tokens.css';import App from './App.vue';import router from './router';import {useAuthStore} from '@/stores/auth';
 
 /** 多标签页同步：任何标签页改写登录态后，其它标签页整页刷新，避免“页面身份”和“请求令牌身份”不一致。 */
 const SYNC_KEYS=['token','user','availableRoles','activeRole'];

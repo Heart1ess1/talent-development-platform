@@ -4,6 +4,9 @@ import {useRouter} from 'vue-router'
 import {CircleCheck,Connection,Document,EditPen,Histogram,List,Refresh,Setting} from '@element-plus/icons-vue'
 import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import SectionCard from '@/components/evaluation/SectionCard.vue'
+import StatCard from '@/components/evaluation/StatCard.vue'
 import '@/styles/evaluation-center.css'
 
 const auth=useAuthStore(),router=useRouter()
@@ -40,32 +43,26 @@ watch(month,load);onMounted(load)
 </script>
 
 <template>
-  <div class="evaluation-module-page" v-loading="loading">
-    <header class="evaluation-page-head">
-      <div>
-        <span class="eyebrow">综合评价 · 执行</span>
-        <h1>本期任务</h1>
-        <p>一屏看清本期三件事：配置是否就绪、还要打多少分、结果能不能发布。配置类动作在“配置”分组，回看与重开在“结果”分组。</p>
-      </div>
-      <div class="evaluation-head-actions">
+  <div class="ev-page" v-loading="loading">
+    <PageHeader eyebrow="综合评价 · 执行" title="本期任务" description="一屏看清本期三件事：配置是否就绪、还要打多少分、结果能不能发布。配置类动作在“配置”分组，回看与重开在“结果”分组。">
+      <template #actions>
         <el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false"/>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon>
       <template #default><el-button link type="primary" @click="load">重新加载</el-button></template>
     </el-alert>
 
-    <section class="evaluation-summary-grid">
-      <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Connection/></el-icon></span><div><small>方案覆盖</small><strong>{{coverage}}%</strong><span class="summary-hint">{{overview.schemeCoveredEmployees}} / {{overview.totalEmployees}} 人</span></div></article>
-      <article class="evaluation-summary-card green"><span class="summary-icon"><el-icon><Histogram/></el-icon></span><div><small>发布进度</small><strong>{{completion}}%</strong><span class="summary-hint">{{overview.publishedSummaries}} 人已发布</span></div></article>
-      <article class="evaluation-summary-card violet"><span class="summary-icon"><el-icon><EditPen/></el-icon></span><div><small>待打分</small><strong>{{overview.pendingManualScores}}</strong><span class="summary-hint">人工评分未提交</span></div></article>
-      <article class="evaluation-summary-card amber"><span class="summary-icon"><el-icon><Document/></el-icon></span><div><small>待发布草稿</small><strong>{{overview.draftSummaries}}</strong><span class="summary-hint">缺失项 {{overview.missingSummaries}} 人</span></div></article>
-    </section>
+    <div class="ev-stat-grid">
+      <StatCard label="方案覆盖" :value="`${coverage}%`" tone="primary" :icon="Connection" :hint="`${overview.schemeCoveredEmployees} / ${overview.totalEmployees} 人`"/>
+      <StatCard label="发布进度" :value="`${completion}%`" tone="success" :icon="Histogram" :hint="`${overview.publishedSummaries} 人已发布`"/>
+      <StatCard label="待打分" :value="overview.pendingManualScores" tone="info" :icon="EditPen" hint="人工评分未提交"/>
+      <StatCard label="待发布草稿" :value="overview.draftSummaries" tone="warning" :icon="Document" :hint="`缺失项 ${overview.missingSummaries} 人`"/>
+    </div>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>配置就绪度</h2><p>搭一次：方案与评分人就绪，本期才能正常打分。</p></div></div>
+    <SectionCard title="配置就绪度" description="搭一次：方案与评分人就绪，本期才能正常打分。">
       <div class="workbench-list">
         <article v-for="item in configItems" :key="item.title" class="workbench-row">
           <span class="workbench-icon"><el-icon><component :is="item.icon"/></el-icon></span>
@@ -76,10 +73,9 @@ watch(month,load);onMounted(load)
           </div>
         </article>
       </div>
-    </section>
+    </SectionCard>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>本期执行</h2><p>每期处理：还有哪些评分、阅卷、答辩没完成。</p></div></div>
+    <SectionCard title="本期执行" description="每期处理：还有哪些评分、阅卷、答辩没完成。">
       <div class="workbench-list">
         <article v-for="item in runItems" :key="item.title" class="workbench-row">
           <span class="workbench-icon"><el-icon><component :is="item.icon"/></el-icon></span>
@@ -90,13 +86,12 @@ watch(month,load);onMounted(load)
           </div>
         </article>
       </div>
-    </section>
+    </SectionCard>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head">
-        <div><h2>结果待发布</h2><p>回看与发布：草稿齐全后到结果中心生成并发布，发布后自动锁定。</p></div>
+    <SectionCard title="结果待发布" description="回看与发布：草稿齐全后到结果中心生成并发布，发布后自动锁定。">
+      <template #actions>
         <el-button v-if="canManage" :icon="CircleCheck" @click="go('/evaluation/results')">进入结果中心</el-button>
-      </div>
+      </template>
       <div class="workbench-list">
         <article v-for="item in resultItems" :key="item.title" class="workbench-row">
           <span class="workbench-icon"><el-icon><component :is="item.icon"/></el-icon></span>
@@ -107,17 +102,16 @@ watch(month,load);onMounted(load)
           </div>
         </article>
       </div>
-    </section>
+    </SectionCard>
   </div>
 </template>
 
 <style scoped>
-.summary-hint{display:block;margin-top:2px;color:#959595;font-size:12px}
 .workbench-list{display:grid;gap:10px}
-.workbench-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;border:1px solid #ebebeb;border-radius:9px;background:#fbfbfb}
-.workbench-icon{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:9px;color:var(--app-primary);background:var(--app-primary-soft);font-size:18px}
-.workbench-copy strong{display:block;font-size:14px;color:#2f2f2f}
-.workbench-copy p{margin:4px 0 0;color:#8a8a8a;font-size:13px}
+.workbench-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
+.workbench-icon{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:var(--ev-radius-card);color:var(--app-primary);background:var(--app-primary-soft);font-size:18px}
+.workbench-copy strong{display:block;font-size:14px;color:var(--ev-text)}
+.workbench-copy p{margin:4px 0 0;color:var(--ev-text-muted);font-size:13px}
 .workbench-meta{display:flex;align-items:center;gap:12px}
 @media(max-width:760px){.workbench-row{grid-template-columns:36px minmax(0,1fr)}.workbench-meta{grid-column:1 / -1;justify-content:flex-start}}
 </style>

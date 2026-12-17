@@ -2,6 +2,10 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
+import ActionBar from '@/components/evaluation/ActionBar.vue'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import SectionCard from '@/components/evaluation/SectionCard.vue'
+import StatusTag from '@/components/evaluation/StatusTag.vue'
 import {useAuthStore} from '@/stores/auth'
 import {loadDictionaryValues,loadEnabledBusinessUnits} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
@@ -140,24 +144,18 @@ onMounted(async()=>{
 </script>
 
 <template>
-<div class="evaluation-module-page" v-loading="loading">
-  <header class="evaluation-page-head">
-    <div>
-      <span class="eyebrow">综合评价 · 执行</span>
-      <h1>加减分任务</h1>
-      <p>加分走“发起任务 → 员工申报 → 管理员评定”，减分由管理员直接登记；评定通过后自动写入对应周期的评价。类别在“配置 → 加减分类别与规则”维护，明细在“结果 → 加减分明细”回看。</p>
-    </div>
-    <div class="evaluation-head-actions">
+<div class="ev-page" v-loading="loading">
+  <PageHeader eyebrow="综合评价 · 执行" title="加减分任务" description="加分走“发起任务 → 员工申报 → 管理员评定”，减分由管理员直接登记；评定通过后自动写入对应周期的评价。类别在“配置 → 加减分类别与规则”维护，明细在“结果 → 加减分明细”回看。">
+    <template #actions>
       <el-select v-model="filters.batchId" clearable filterable placeholder="全部批次" style="width:150px" @change="loadTasks"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select>
       <el-select v-model="filters.periodType" clearable filterable placeholder="全部周期" style="width:120px" @change="loadTasks"><el-option label="月度" value="MONTH"/><el-option label="季度" value="QUARTER"/></el-select>
       <el-select v-model="filters.status" clearable filterable placeholder="全部状态" style="width:120px" @change="loadTasks"><el-option label="草稿" value="DRAFT"/><el-option label="已发布" value="PUBLISHED"/><el-option label="已结束" value="CLOSED"/></el-select>
       <el-button @click="openCreate('BONUS')">新建加分任务</el-button>
       <el-button type="primary" plain @click="openCreate('DEDUCTION')">新建减分任务</el-button>
-    </div>
-  </header>
+    </template>
+  </PageHeader>
 
-  <section class="evaluation-workspace">
-    <div class="evaluation-workspace-head"><div><h2>本期任务</h2><p>发布时校验目标周期已有已发布评分方案，避免“评了分没处落”。</p></div></div>
+  <SectionCard title="本期任务" description="发布时校验目标周期已有已发布评分方案，避免“评了分没处落”。">
     <el-table :data="tasks" empty-text="暂无加减分任务">
       <el-table-column label="任务" min-width="200"><template #default="s"><strong>{{s.row.title}}</strong><div class="evaluation-muted">{{s.row.note||''}}</div></template></el-table-column>
       <el-table-column label="类型" width="90"><template #default="s"><el-tag :type="s.row.adjust_type==='BONUS'?'success':'danger'" effect="plain">{{s.row.adjust_type==='BONUS'?'加分':'减分'}}</el-tag></template></el-table-column>
@@ -165,10 +163,10 @@ onMounted(async()=>{
       <el-table-column prop="batch_name" label="批次" min-width="130"/>
       <el-table-column label="参与范围" width="130"><template #default="s">{{scopeModeText[s.row.scope_mode]||s.row.scope_mode||'手动挑选'}}</template></el-table-column>
       <el-table-column label="参与 / 申报 / 待评" width="150"><template #default="s">{{s.row.participant_count}} / {{s.row.claim_count}} / {{s.row.pending_count}}</template></el-table-column>
-      <el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='PUBLISHED'?'success':s.row.status==='CLOSED'?'info':'warning'" effect="plain">{{s.row.status==='PUBLISHED'?'已发布':s.row.status==='CLOSED'?'已结束':'草稿'}}</el-tag></template></el-table-column>
+      <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/></template></el-table-column>
       <el-table-column label="操作" min-width="220" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看评定</el-button><el-button v-if="s.row.status==='DRAFT'" link @click="openTask(s.row).then(openEdit)">编辑</el-button><el-button v-if="s.row.status==='DRAFT'" link type="primary" @click="publishTask(s.row)">发布</el-button><el-button v-if="s.row.status==='PUBLISHED'" link @click="closeTask(s.row)">结束</el-button><el-button v-if="s.row.status==='DRAFT'" link type="danger" @click="removeTask(s.row)">删除</el-button></template></el-table-column>
     </el-table>
-  </section>
+  </SectionCard>
 
   <el-drawer v-model="drawerOpen" :title="drawerTitle" size="min(860px,96vw)" @closed="detail=null">
     <div v-if="detail" v-loading="detailLoading">
@@ -191,7 +189,7 @@ onMounted(async()=>{
             <el-table-column prop="category_name" label="类别" min-width="120"/>
             <el-table-column prop="content" label="内容" min-width="220" show-overflow-tooltip/>
             <el-table-column label="来源" width="100"><template #default="s">{{s.row.source==='ADMIN'?'管理员登记':'员工申报'}}</template></el-table-column>
-            <el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='APPROVED'?'success':s.row.status==='SUBMITTED'?'warning':'info'" effect="plain">{{claimStatusText[s.row.status]||s.row.status}}</el-tag></template></el-table-column>
+            <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" :label="claimStatusText[s.row.status]||s.row.status"/></template></el-table-column>
             <el-table-column label="计分" width="80"><template #default="s">{{s.row.awarded_points??'—'}}</template></el-table-column>
             <el-table-column label="操作" width="130" fixed="right"><template #default="s"><el-button v-if="s.row.status==='SUBMITTED'" link type="primary" @click="openReview(s.row)">评定</el-button><el-button v-if="isAdmin&&s.row.status==='APPROVED'" link type="danger" @click="revoke(s.row)">撤销</el-button></template></el-table-column>
           </el-table>
@@ -203,7 +201,7 @@ onMounted(async()=>{
             <el-form-item label="员工" required><el-select v-model="entryForm.employeeIds" multiple filterable collapse-tags style="width:100%"><el-option v-for="p in participants" :key="p.employee_id" :label="`${p.employee_name_snapshot}（${p.employee_no_snapshot}）`" :value="p.employee_id"/></el-select></el-form-item>
             <el-form-item label="内容" required><el-input v-model="entryForm.content" type="textarea" :rows="3" maxlength="2000"/></el-form-item>
             <el-form-item label="分值" required><el-input-number v-model="entryForm.points" :min="0.01" :max="100" :precision="2" style="width:100%"/></el-form-item>
-            <div class="drawer-actions"><el-button @click="resetEntry">清空</el-button><el-button type="primary" :loading="saving" :disabled="!['PUBLISHED','CLOSED'].includes(detail.status)" @click="submitEntry">确认登记</el-button></div>
+            <ActionBar><el-button @click="resetEntry">清空</el-button><el-button type="primary" :loading="saving" :disabled="!['PUBLISHED','CLOSED'].includes(detail.status)" @click="submitEntry">确认登记</el-button></ActionBar>
           </el-form>
         </el-tab-pane>
       </el-tabs>
@@ -266,5 +264,4 @@ onMounted(async()=>{
 .drawer-hint{margin:12px 0 4px}
 .drawer-filters{margin-bottom:12px}
 .entry-form{margin-top:14px}
-.drawer-actions{display:flex;justify-content:flex-end;gap:10px}
 </style>

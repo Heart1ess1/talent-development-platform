@@ -3,6 +3,7 @@ import {computed} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {evaluationPeriod,withPeriod,type EvaluationPeriod} from '@/evaluation/navigation'
 import EvaluationScoringPanel from './EvaluationScoringPanel.vue'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
 import '@/styles/evaluation-center.css'
 
 const route=useRoute(),router=useRouter()
@@ -16,16 +17,15 @@ function switchPeriod(value:string|number|boolean|undefined){
 </script>
 
 <template>
-<div class="evaluation-module-page">
-  <header class="evaluation-page-head">
-    <div><span class="eyebrow">综合评价 · 执行</span><h1>评价打分</h1><p>月度与季度共用同一套打分面板、提交与校验。评分人由系统按导师、站点负责人、培训管理员自动指派；匹配不到的例外，到“执行 → 评分人例外”补齐。</p></div>
-    <div class="evaluation-head-actions">
+<div class="ev-page">
+  <PageHeader eyebrow="综合评价 · 执行" title="评价打分" description="月度与季度共用同一套打分面板、提交与校验。评分人由系统按导师、站点负责人、培训管理员自动指派；匹配不到的例外，到“执行 → 评分人例外”补齐。">
+    <template #actions>
       <el-radio-group :model-value="period" @change="switchPeriod">
         <el-radio-button value="month">月度</el-radio-button>
         <el-radio-button value="quarter">季度</el-radio-button>
       </el-radio-group>
-    </div>
-  </header>
+    </template>
+  </PageHeader>
   <EvaluationScoringPanel :key="period" :period="period" embedded/>
 </div>
 </template>

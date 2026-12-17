@@ -3,6 +3,10 @@ import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {Calendar,EditPen,Refresh,UserFilled,Warning} from '@element-plus/icons-vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import TimeWindowEditor from '@/components/TimeWindowEditor.vue'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import StatCard from '@/components/evaluation/StatCard.vue'
+import SectionCard from '@/components/evaluation/SectionCard.vue'
+import StatusTag from '@/components/evaluation/StatusTag.vue'
 import {windowPayload,localDateTime} from '@/utils/timeWindow'
 import {api,type Envelope} from '@/api'
 import {componentLabels,type ComponentCode} from '@/evaluation/model'
@@ -24,6 +28,7 @@ const generationOpen=ref(false),generation=reactive<any>({scheduleMode:'IMMEDIAT
 const quarterText=computed(()=>quarterKey(quarter))
 const periodText=computed(()=>period.value==='QUARTER'?'季度':'月度')
 const keyText=computed(()=>period.value==='QUARTER'?quarterText.value:month.value)
+const listDescription=computed(()=>`${keyText.value} · 补人时选择该评分项对应的账号角色。${summary.value.exceptionCount>0?`有 ${summary.value.exceptionCount} 个评分任务需要人工处理：未分配 ${summary.value.unassignedCount} 个、评分人失效 ${summary.value.conflictCount} 个。`:'自动指派已覆盖全部评分任务。'}`)
 const statusLabels:Record<string,string>={UPCOMING:'未开始',UNASSIGNED:'未分配',PENDING:'待评分',IN_PROGRESS:'评分中',OVERDUE:'已逾期',COMPLETED:'已完成',CLOSED:'已锁定'}
 
 async function load(){
@@ -86,14 +91,13 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="evaluation-module-page" v-loading="loading">
-    <header class="evaluation-page-head">
-      <div>
-        <span class="eyebrow">综合评价 · 执行</span>
-        <h1>评分人例外</h1>
-        <p class="evaluation-muted">仅在系统匹配不到评分人时使用。默认只列出未分配或评分人失效的任务；自动指派成功的任务不展示，可打开“查看全部任务”核对。<br/>默认关系：站长 → 站长评价；技能导师 → 技能导师评价；技管老师 → 技管老师评价；区域经理（按在站站点范围）→ 区域经理评价。班主任评价指派规则待定，暂不生成评分任务；考试成绩、任务成果、答辩成绩按现有规则自动汇总。</p>
-      </div>
-      <div class="evaluation-head-actions">
+  <div class="ev-page" v-loading="loading">
+    <PageHeader eyebrow="综合评价 · 执行" title="评分人例外">
+      <template #description>
+        <p>仅在系统匹配不到评分人时使用。默认只列出未分配或评分人失效的任务；自动指派成功的任务不展示，可打开“查看全部任务”核对。</p>
+        <p>默认关系：站长 → 站长评价；技能导师 → 技能导师评价；技管老师 → 技管老师评价；区域经理（按在站站点范围）→ 区域经理评价。班主任评价指派规则待定，暂不生成评分任务；考试成绩、任务成果、答辩成绩按现有规则自动汇总。</p>
+      </template>
+      <template #actions>
         <el-radio-group :model-value="period" @change="switchPeriod">
           <el-radio-button value="MONTH">月度</el-radio-button>
           <el-radio-button value="QUARTER">季度</el-radio-button>
@@ -106,32 +110,37 @@ onMounted(load)
         <el-switch v-model="includeAll" active-text="查看全部任务" inactive-text="仅看例外" @change="load"/>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button type="primary" @click="generate">补齐{{periodText}}任务</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <el-alert v-if="summary.exceptionCount>0" type="error" :closable="false" show-icon style="margin-bottom:16px" :title="`有 ${summary.exceptionCount} 个评分任务需要人工处理`" :description="`未分配 ${summary.unassignedCount} 个；评分人失效 ${summary.conflictCount} 个。补人或换人后即可正常评分。`"/>
-    <el-alert v-else type="success" :closable="false" show-icon style="margin-bottom:16px" title="自动指派已覆盖全部评分任务" description="当前周期没有未分配或失效的评分人，无需人工调整。"/>
+    <div class="ev-stat-grid">
+      <StatCard label="任务总数" :value="summary.totalCount" tone="primary" :icon="Calendar"/>
+      <StatCard label="当前展示" :value="items.length" tone="info" :icon="UserFilled"/>
+      <StatCard label="未分配" :value="summary.unassignedCount" tone="warning" :icon="Warning"/>
+      <StatCard label="评分人失效" :value="summary.conflictCount" tone="danger" :icon="EditPen"/>
+    </div>
 
-    <section class="evaluation-summary-grid">
-      <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Calendar/></el-icon></span><div><small>任务总数</small><strong>{{summary.totalCount}}</strong></div></article>
-      <article class="evaluation-summary-card violet"><span class="summary-icon"><el-icon><UserFilled/></el-icon></span><div><small>当前展示</small><strong>{{items.length}}</strong></div></article>
-      <article class="evaluation-summary-card amber"><span class="summary-icon"><el-icon><Warning/></el-icon></span><div><small>未分配</small><strong>{{summary.unassignedCount}}</strong></div></article>
-      <article class="evaluation-summary-card green"><span class="summary-icon"><el-icon><EditPen/></el-icon></span><div><small>评分人失效</small><strong>{{summary.conflictCount}}</strong></div></article>
-    </section>
-
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>{{includeAll?'全部评分任务':'例外清单'}}</h2><p>{{keyText}} · 补人时选择该评分项对应的账号角色。</p></div></div>
+    <SectionCard :title="includeAll?'全部评分任务':'例外清单'" :description="listDescription">
       <el-table :data="items" empty-text="自动指派已覆盖全部评分任务，无需人工调整">
-        <el-table-column label="员工" min-width="160"><template #default="s"><strong>{{s.row.employee_name}}</strong><small class="cell-subtitle">{{s.row.employee_no}} · {{s.row.batch_name||'未分配批次'}}</small></template></el-table-column>
+        <el-table-column label="员工" min-width="220">
+          <template #default="s">
+            <strong>{{s.row.employee_name}}</strong>
+            <small class="cell-subtitle">{{s.row.employee_no}} · {{s.row.batch_name||'未分配批次'}}</small>
+            <small class="cell-subtitle">{{scopeText(s.row)}}</small>
+          </template>
+        </el-table-column>
         <el-table-column label="评分项" width="120"><template #default="s">{{componentLabels[s.row.component_type as ComponentCode]||s.row.component_type}}</template></el-table-column>
-        <el-table-column label="范围" min-width="130"><template #default="s">{{scopeText(s.row)}}</template></el-table-column>
         <el-table-column label="评分人" min-width="220"><template #default="s"><span :class="{expired:s.row.exceptionType==='CONFLICT'}">{{reviewerText(s.row)}}</span></template></el-table-column>
-        <el-table-column label="任务状态" width="100"><template #default="s">{{statusLabels[s.row.status]||s.row.status}}</template></el-table-column>
-        <el-table-column label="截止时间" width="150"><template #default="s">{{dueText(s.row.due_at)}}</template></el-table-column>
+        <el-table-column label="任务状态" width="130">
+          <template #default="s">
+            <StatusTag :status="s.row.status" :label="statusLabels[s.row.status]||s.row.status"/>
+            <small class="cell-subtitle">截止 {{dueText(s.row.due_at)}}</small>
+          </template>
+        </el-table-column>
         <el-table-column label="例外原因" min-width="180"><template #default="s"><el-tag v-if="s.row.exceptionType!=='ASSIGNED'" type="warning" effect="plain">{{exceptionLabels[s.row.exceptionType]}}</el-tag><el-tag v-else type="success" effect="plain">自动指派</el-tag><small class="cell-subtitle">{{exceptionDescriptions[s.row.exceptionType]}}</small></template></el-table-column>
         <el-table-column label="操作" width="120" fixed="right"><template #default="s"><el-button link type="primary" @click="openFix(s.row)">{{s.row.reviewers.length?'换人':'补人'}}</el-button></template></el-table-column>
       </el-table>
-    </section>
+    </SectionCard>
 
     <el-dialog v-model="fixOpen" title="指定评分人" width="min(560px,94vw)">
       <template v-if="fixing">
@@ -154,5 +163,5 @@ onMounted(load)
 </template>
 
 <style scoped>
-.cell-subtitle{display:block;margin-top:4px;color:#959595;font-size:13px}.expired{color:#d15c5c}
+.cell-subtitle{display:block;margin-top:4px;color:var(--ev-text-muted);font-size:var(--ev-font-hint);line-height:18px}.expired{color:var(--ev-danger)}
 </style>

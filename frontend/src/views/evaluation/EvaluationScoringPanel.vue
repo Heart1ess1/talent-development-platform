@@ -11,6 +11,10 @@ import {componentLabels,componentStatusLabels,scoreText,type ComponentCode,type 
 import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterFromDate,quarterKey,stationRowState,submitRequest,type QuarterInput} from '@/evaluation/panel'
 import type {EvaluationPeriod} from '@/evaluation/navigation'
 import MonthlyPerformancePanel from '@/components/MonthlyPerformancePanel.vue'
+import EmptyState from '@/components/evaluation/EmptyState.vue'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import StatCard from '@/components/evaluation/StatCard.vue'
+import StatusTag from '@/components/evaluation/StatusTag.vue'
 import '@/styles/evaluation-center.css'
 
 type CandidateStatus='MY_PENDING'|'IN_PROGRESS'|'READY'|'PUBLISHED'|'NO_SCHEME'
@@ -23,6 +27,7 @@ const canManage=computed(()=>auth.can('evaluation:manage'))
 const canSubmit=computed(()=>auth.can('evaluation:submit'))
 const isAdmin=computed(()=>['ADMIN','SUPER_ADMIN'].includes(auth.user?.role||''))
 const activeTab=ref(route.query.tab==='performance'?'performance':'scores')
+const detailTab=ref('content')
 const month=ref(typeof route.query.month==='string'&&/^\d{4}-\d{2}$/.test(route.query.month)?route.query.month:new Date().toISOString().slice(0,7))
 const quarter=reactive<QuarterInput>(typeof route.query.quarter==='string'?parseQuarterKey(route.query.quarter):quarterFromDate())
 const candidates=ref<Candidate[]>([]),selected=ref<number>(),detail=ref<any>()
@@ -44,8 +49,6 @@ const queueCounts=computed(()=>Object.fromEntries(['MY_PENDING','IN_PROGRESS','R
 const selectedCandidate=computed(()=>candidates.value.find(x=>x.id===selected.value))
 const stationComponent=computed<ScoreComponent|undefined>(()=>components.value.find(x=>x.code==='STATION'))
 const stationWeightTotal=computed(()=>Number(stationWeights.value.reduce((sum,row)=>sum+Number(row.weight||0),0).toFixed(2)))
-const candidateStatusLabels:Record<CandidateStatus,string>={MY_PENDING:'待我评价',IN_PROGRESS:'评价进行中',READY:'评分已齐全',PUBLISHED:'结果已发布',NO_SCHEME:'未配置方案'}
-const candidateStatusTypes:Record<CandidateStatus,'primary'|'success'|'warning'|'info'|'danger'>={MY_PENDING:'warning',IN_PROGRESS:'info',READY:'success',PUBLISHED:'primary',NO_SCHEME:'danger'}
 const stationModeLabels:Record<string,string>={AUTO_BY_DAYS:'按在站天数自动加权',PRIMARY_STATION:'仅采用在站最久站点',MANUAL:'管理员手动设置权重'}
 
 const peopleComponents:ComponentCode[]=['SKILL_MENTOR','TECH_MANAGER','AREA_MANAGER','CLASS_TEACHER']
@@ -143,10 +146,9 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
 </script>
 
 <template>
-  <div class="evaluation-module-page">
-    <header class="evaluation-page-head">
-      <div><span v-if="props.embedded" class="eyebrow">{{periodName}}评价</span><h1 v-else>评价打分</h1><p v-if="!props.embedded">{{periodName}}评价按{{periodName}}方案独立计分；评分人由系统自动指派，匹配不到的例外在“评分人例外”中补齐。</p></div>
-      <div class="evaluation-head-actions">
+  <div class="ev-page">
+    <PageHeader :eyebrow="props.embedded?`${periodName}评价`:'综合评价 · 执行'" :title="props.embedded?`${periodName}评价打分`:'评价打分'" :description="props.embedded?'':`${periodName}评价按${periodName}方案独立计分；评分人由系统自动指派，匹配不到的例外在“评分人例外”中补齐。`">
+      <template #actions>
         <el-date-picker v-if="props.period==='month'" v-model="month" type="month" value-format="YYYY-MM" :clearable="false" @change="periodChanged"/>
         <template v-else>
           <el-input-number v-model="quarter.year" :min="2000" :max="2100" :controls="false" style="width:110px" @change="periodChanged"/>
@@ -154,8 +156,8 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
         </template>
         <el-button v-if="activeTab==='scores'" :icon="Refresh" @click="refreshAll">刷新</el-button>
         <el-button v-if="canManage&&activeTab==='scores'" type="primary" @click="generate">生成{{periodName}}汇总</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
     <el-tabs v-if="canManage" v-model="activeTab"><el-tab-pane :label="`${periodName}评分`" name="scores"/><el-tab-pane label="绩效划分" name="performance"/></el-tabs>
     <MonthlyPerformancePanel v-if="canManage&&activeTab==='performance'" :month="props.period==='month'?month:undefined" :quarter="props.period==='quarter'?quarterKey(quarter):undefined" :period="props.period"/>
     <div v-else class="monthly-review-layout">
@@ -174,27 +176,29 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
           <button v-for="row in filteredCandidates" :key="row.id" class="queue-person" :class="{selected:row.id===selected}" @click="chooseCandidate(row.id)">
             <span class="person-avatar">{{row.name.slice(0,1)}}</span>
             <span class="person-main"><strong>{{row.name}} <small>{{row.employee_no}}</small></strong><em>{{row.class_name||'未分配班级'}} · {{row.batch_name||'未分配批次'}} · {{row.station_name||'未分配站点'}}</em><span class="person-progress"><i :style="{width:`${candidateProgress(row)}%`}"></i></span></span>
-            <span class="person-state"><el-tag size="small" :type="candidateStatusTypes[row.status]" effect="plain">{{candidateStatusLabels[row.status]}}</el-tag><b>{{row.completedCount}}/{{row.enabledCount}}</b></span>
+            <span class="person-state"><StatusTag :status="row.status" size="small"/><b>{{row.completedCount}}/{{row.enabledCount}}</b></span>
           </button>
-          <el-empty v-if="!filteredCandidates.length" :image-size="70" description="当前筛选条件下没有员工"/>
+          <EmptyState v-if="!filteredCandidates.length" inline title="当前筛选条件下没有员工" description="换一个班级、职务或状态筛选，或清空搜索关键词。"/>
         </div>
       </aside>
 
       <main class="monthly-review-detail" v-loading="loading">
         <div v-if="!selectedCandidate" class="detail-empty"><el-icon><User/></el-icon><h3>请选择一名员工</h3></div>
         <template v-else>
-          <div class="detail-person-head"><div><h2>{{selectedCandidate.name}} <small>{{selectedCandidate.employee_no}}</small></h2><p>{{selectedCandidate.batch_name||'未分配批次'}} · {{selectedCandidate.station_name||'未分配站点'}} · {{keyText}}</p></div><el-tag :type="candidateStatusTypes[selectedCandidate.status]" effect="plain" size="large">{{candidateStatusLabels[selectedCandidate.status]}}</el-tag></div>
+          <div class="detail-person-head"><div><h2>{{selectedCandidate.name}} <small>{{selectedCandidate.employee_no}}</small></h2><p>{{selectedCandidate.batch_name||'未分配批次'}} · {{selectedCandidate.station_name||'未分配站点'}} · {{keyText}}</p></div><StatusTag :status="selectedCandidate.status"/></div>
           <el-alert v-if="loadError" :title="loadError" :description="`请先在“模板与方案”中把${periodName}模板应用到该员工所属批次并发布方案。`" type="warning" :closable="false" show-icon/>
           <template v-else-if="detail">
             <el-alert v-if="detail.pendingRevision" title="本月存在关联修订，正式结果在成组审核发布前保持不变。" type="info" :closable="false"/>
             <el-alert v-if="detail.locked" :title="`该${periodName}结果已经发布并锁定`" description="如确需修改，请由管理员在结果中心重开。" type="warning" :closable="false" show-icon/>
-            <div class="evaluation-summary-grid compact">
-              <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Document/></el-icon></span><div><small>当前模板</small><strong class="template-name">{{detail.templateName||`方案 V${detail.schemeVersion}`}}</strong></div></article>
-              <article class="evaluation-summary-card green"><span class="summary-icon"><el-icon><CircleCheck/></el-icon></span><div><small>已完成评分项</small><strong>{{completedCount}} / {{enabledCount}}</strong></div></article>
-              <article class="evaluation-summary-card violet"><span class="summary-icon"><el-icon><EditPen/></el-icon></span><div><small>加分 / 扣分</small><strong>{{scoreText(detail.bonus)}} / {{scoreText(detail.deduction)}}</strong></div></article>
-              <article class="evaluation-summary-card amber"><span class="summary-icon"><el-icon><Right/></el-icon></span><div><small>{{periodName}}综合分</small><strong>{{scoreText(detail.finalScore)}}</strong></div></article>
+            <div class="ev-stat-grid detail-stats">
+              <StatCard label="当前模板" :value="detail.templateName||`方案 V${detail.schemeVersion}`" tone="primary" :icon="Document"/>
+              <StatCard label="已完成评分项" :value="`${completedCount} / ${enabledCount}`" tone="success" :icon="CircleCheck"/>
+              <StatCard label="加分 / 扣分" :value="`${scoreText(detail.bonus)} / ${scoreText(detail.deduction)}`" tone="info" :icon="EditPen"/>
+              <StatCard :label="`${periodName}综合分`" :value="scoreText(detail.finalScore)" tone="warning" :icon="Right"/>
             </div>
 
+            <el-tabs v-model="detailTab">
+              <el-tab-pane label="评分内容" name="content">
             <div class="evaluation-component-grid monthly-components">
               <article v-for="component in components" :key="component.code" class="evaluation-component-card" :class="{disabled:!component.enabled}">
                 <div class="evaluation-component-head"><strong>{{componentLabels[component.code as ComponentCode]}}</strong><el-tag :type="component.status==='PENDING'?'warning':component.status==='DISABLED'?'info':'success'" effect="plain">{{componentStatusLabels[component.status]||component.status}}</el-tag></div>
@@ -254,8 +258,11 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
             </div>
 
             <div class="evaluation-total-card"><div><span>当前{{periodName}}综合分</span><strong>{{scoreText(detail.finalScore)}}</strong></div><div v-if="detail.missingItems.length" class="evaluation-missing">待补齐：{{detail.missingItems.map((x:ComponentCode)=>componentLabels[x]).join('、')}}</div><div v-else>所有启用项已齐全，可以生成并发布汇总。</div></div>
-
-            <section v-if="canManage" class="adjustment-panel"><div><h3>加扣分登记</h3></div><div class="evaluation-filters"><el-select v-model="adjustment.type" filterable><el-option label="加分" value="BONUS"/><el-option label="扣分" value="DEDUCTION"/></el-select><el-input-number v-model="adjustment.points" :min="0.01" :precision="2" controls-position="right"/><el-input v-model="adjustment.reason" maxlength="1000" placeholder="填写事实依据和原因"/><el-button type="primary" :disabled="detail.locked||detail.pendingRevision||!adjustment.reason.trim()" @click="addAdjustment">登记</el-button></div></section>
+              </el-tab-pane>
+              <el-tab-pane v-if="canManage" label="加减分登记" name="adjustment">
+                <section class="adjustment-panel"><div><h3>加扣分登记</h3></div><div class="evaluation-filters"><el-select v-model="adjustment.type" filterable><el-option label="加分" value="BONUS"/><el-option label="扣分" value="DEDUCTION"/></el-select><el-input-number v-model="adjustment.points" :min="0.01" :precision="2" controls-position="right"/><el-input v-model="adjustment.reason" maxlength="1000" placeholder="填写事实依据和原因"/><el-button type="primary" :disabled="detail.locked||detail.pendingRevision||!adjustment.reason.trim()" @click="addAdjustment">登记</el-button></div></section>
+              </el-tab-pane>
+            </el-tabs>
           </template>
         </template>
       </main>
@@ -271,7 +278,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
 </template>
 
 <style scoped>
-.monthly-review-layout{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;align-items:start}.employee-review-queue,.monthly-review-detail{border:1px solid #e9e9e9;border-radius:12px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.04)}.employee-review-queue{position:sticky;top:16px;overflow:hidden}.queue-title,.detail-person-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:19px 20px}.queue-title h2,.detail-person-head h2{margin:2px 0 0;color:#313131;font-size:20px}.queue-title .eyebrow,.detail-person-head .eyebrow{color:var(--app-primary);font-size:14px;font-weight:700}.employee-review-queue>.el-input{width:calc(100% - 40px);margin:0 20px 13px}.queue-filters{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;padding:0 20px 14px;border-bottom:1px solid #f0f0f0}.queue-filters button{display:flex;justify-content:space-between;padding:8px 9px;border:1px solid #eaeaea;border-radius:7px;color:#747474;background:#fff;cursor:pointer}.queue-filters button.active{border-color:var(--app-primary);color:var(--app-primary);background:var(--app-page-bg)}.queue-list{max-height:calc(100vh - 300px);overflow:auto}.queue-person{display:grid;width:100%;grid-template-columns:38px minmax(0,1fr) auto;gap:10px;align-items:center;padding:14px 16px;border:0;border-bottom:1px solid #f1f1f1;text-align:left;background:#fff;cursor:pointer}.queue-person:hover,.queue-person.selected{background:var(--app-page-bg)}.queue-person.selected{box-shadow:inset 3px 0 var(--app-primary)}.person-avatar{display:flex;width:38px;height:38px;align-items:center;justify-content:center;border-radius:10px;color:var(--app-primary);background:var(--app-page-bg);font-weight:700}.person-main strong,.person-main em{display:block}.person-main strong{font-size:14px;color:#343434}.person-main strong small{font-weight:400;color:#939393}.person-main em{overflow:hidden;margin-top:4px;color:#959595;font-size:14px;font-style:normal;text-overflow:ellipsis;white-space:nowrap}.person-progress{display:block;height:3px;margin-top:8px;border-radius:3px;background:#f0f0f0}.person-progress i{display:block;height:100%;border-radius:3px;background:var(--app-primary)}.person-state{text-align:right}.person-state>b{display:block;margin-top:5px;color:#959595;font-size:14px}.monthly-review-detail{min-height:530px;padding:0 20px 20px}.detail-person-head{margin:0 -20px 16px;border-bottom:1px solid #f0f0f0}.detail-person-head h2 small{margin-left:6px;color:#959595;font-size:14px;font-weight:400}.detail-person-head p{margin:5px 0 0;color:#959595;font-size:14px}.detail-empty{padding:120px 20px;text-align:center;color:#959595}.detail-empty .el-icon{font-size:42px}.detail-empty h3{margin:12px 0 4px;color:#545454}.detail-empty p{margin:0}.evaluation-summary-grid.compact{grid-template-columns:repeat(4,minmax(150px,1fr));margin-top:16px}.evaluation-summary-grid.compact .evaluation-summary-card{min-height:82px;padding:13px}.evaluation-summary-grid.compact .summary-icon{width:36px;height:36px}.evaluation-summary-grid.compact strong{font-size:22px}.evaluation-summary-grid.compact .template-name{font-size:16px}.monthly-components{grid-template-columns:repeat(2,minmax(280px,1fr))}.source-breakdown{margin:10px 0;border-top:1px solid #f0f0f0}.source-breakdown-row{display:grid;grid-template-columns:minmax(0,1fr) 52px 80px;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #f0f0f0;font-size:14px}.source-breakdown-row strong,.source-breakdown-row small{display:block}.source-breakdown-row small{margin-top:2px;color:#959595}.source-breakdown-row>b{text-align:right}.source-breakdown-row>em{color:#7b7b7b;font-style:normal;text-align:right}.manual-progress{display:flex;align-items:center;justify-content:space-between;margin:10px 0;padding:9px 11px;border-radius:7px;color:#606060;background:var(--app-page-bg);font-size:14px}.manual-review-row,.station-review-row{margin-top:9px;padding:11px;border:1px solid #ebebeb;border-radius:8px}.manual-review-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:14px}.manual-review-head>span{color:#888888}.manual-review-row .el-input-number,.manual-review-row .el-textarea,.station-review-row .el-input-number,.station-review-row .el-textarea{width:100%;margin-bottom:8px}.override-actions{margin-top:10px}.adjustment-panel{margin-top:16px;padding:16px;border:1px solid #e9e9e9;border-radius:9px;background:var(--app-page-bg)}.adjustment-panel h3{margin:0;font-size:16px}.adjustment-panel p{margin:5px 0 12px;color:#959595;font-size:14px}.adjustment-panel .el-input{min-width:240px;flex:1}.station-submitted{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:4px}.station-submitted .evaluation-muted{font-size:13px}.station-submit-actions{display:flex;align-items:center;gap:8px}.station-weight-editor{margin-top:15px}.station-weight-editor>div{display:grid;grid-template-columns:minmax(0,1fr) 160px 20px;gap:9px;align-items:center;padding:10px 0;border-bottom:1px solid #f0f0f0}.station-weight-editor span strong,.station-weight-editor span small{display:block}.station-weight-editor span small{margin-top:3px;color:#959595}
-@media(max-width:1180px){.monthly-review-layout{grid-template-columns:280px minmax(0,1fr)}.evaluation-summary-grid.compact{grid-template-columns:repeat(2,1fr)}.monthly-components{grid-template-columns:1fr}}
-@media(max-width:760px){.monthly-review-layout{grid-template-columns:1fr}.employee-review-queue{position:static}.queue-list{max-height:420px}.evaluation-summary-grid.compact{grid-template-columns:1fr}.monthly-review-detail{padding:0 14px 14px}.detail-person-head{margin:0 -14px 14px}.station-weight-editor>div{grid-template-columns:1fr 130px 18px}}
+.monthly-review-layout{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;align-items:start}.employee-review-queue,.monthly-review-detail{border:1px solid #e9e9e9;border-radius:12px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.04)}.employee-review-queue{position:sticky;top:16px;overflow:hidden}.queue-title,.detail-person-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:19px 20px}.queue-title h2,.detail-person-head h2{margin:2px 0 0;color:#313131;font-size:20px}.queue-title .eyebrow,.detail-person-head .eyebrow{color:var(--app-primary);font-size:14px;font-weight:700}.employee-review-queue>.el-input{width:calc(100% - 40px);margin:0 20px 13px}.queue-filters{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;padding:0 20px 14px;border-bottom:1px solid #f0f0f0}.queue-filters button{display:flex;justify-content:space-between;padding:8px 9px;border:1px solid #eaeaea;border-radius:7px;color:#747474;background:#fff;cursor:pointer}.queue-filters button.active{border-color:var(--app-primary);color:var(--app-primary);background:var(--app-page-bg)}.queue-list{max-height:calc(100vh - 300px);overflow:auto}.queue-person{display:grid;width:100%;grid-template-columns:38px minmax(0,1fr) auto;gap:10px;align-items:center;padding:14px 16px;border:0;border-bottom:1px solid #f1f1f1;text-align:left;background:#fff;cursor:pointer}.queue-person:hover,.queue-person.selected{background:var(--app-page-bg)}.queue-person.selected{box-shadow:inset 3px 0 var(--app-primary)}.person-avatar{display:flex;width:38px;height:38px;align-items:center;justify-content:center;border-radius:10px;color:var(--app-primary);background:var(--app-page-bg);font-weight:700}.person-main strong,.person-main em{display:block}.person-main strong{font-size:14px;color:#343434}.person-main strong small{font-weight:400;color:#939393}.person-main em{overflow:hidden;margin-top:4px;color:#959595;font-size:14px;font-style:normal;text-overflow:ellipsis;white-space:nowrap}.person-progress{display:block;height:3px;margin-top:8px;border-radius:3px;background:#f0f0f0}.person-progress i{display:block;height:100%;border-radius:3px;background:var(--app-primary)}.person-state{text-align:right}.person-state>b{display:block;margin-top:5px;color:#959595;font-size:14px}.monthly-review-detail{min-height:530px;padding:0 20px 20px}.detail-person-head{margin:0 -20px 16px;border-bottom:1px solid #f0f0f0}.detail-person-head h2 small{margin-left:6px;color:#959595;font-size:14px;font-weight:400}.detail-person-head p{margin:5px 0 0;color:#959595;font-size:14px}.detail-empty{padding:120px 20px;text-align:center;color:#959595}.detail-empty .el-icon{font-size:42px}.detail-empty h3{margin:12px 0 4px;color:#545454}.detail-empty p{margin:0}.detail-stats{margin-top:16px}.monthly-components{grid-template-columns:repeat(2,minmax(280px,1fr))}.source-breakdown{margin:10px 0;border-top:1px solid #f0f0f0}.source-breakdown-row{display:grid;grid-template-columns:minmax(0,1fr) 52px 80px;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #f0f0f0;font-size:14px}.source-breakdown-row strong,.source-breakdown-row small{display:block}.source-breakdown-row small{margin-top:2px;color:#959595}.source-breakdown-row>b{text-align:right}.source-breakdown-row>em{color:#7b7b7b;font-style:normal;text-align:right}.manual-progress{display:flex;align-items:center;justify-content:space-between;margin:10px 0;padding:9px 11px;border-radius:7px;color:#606060;background:var(--app-page-bg);font-size:14px}.manual-review-row,.station-review-row{margin-top:9px;padding:11px;border:1px solid #ebebeb;border-radius:8px}.manual-review-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:14px}.manual-review-head>span{color:#888888}.manual-review-row .el-input-number,.manual-review-row .el-textarea,.station-review-row .el-input-number,.station-review-row .el-textarea{width:100%;margin-bottom:8px}.override-actions{margin-top:10px}.adjustment-panel{margin-top:16px;padding:16px;border:1px solid #e9e9e9;border-radius:9px;background:var(--app-page-bg)}.adjustment-panel h3{margin:0;font-size:16px}.adjustment-panel p{margin:5px 0 12px;color:#959595;font-size:14px}.adjustment-panel .el-input{min-width:240px;flex:1}.station-submitted{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:4px}.station-submitted .evaluation-muted{font-size:13px}.station-submit-actions{display:flex;align-items:center;gap:8px}.station-weight-editor{margin-top:15px}.station-weight-editor>div{display:grid;grid-template-columns:minmax(0,1fr) 160px 20px;gap:9px;align-items:center;padding:10px 0;border-bottom:1px solid #f0f0f0}.station-weight-editor span strong,.station-weight-editor span small{display:block}.station-weight-editor span small{margin-top:3px;color:#959595}
+@media(max-width:1180px){.monthly-review-layout{grid-template-columns:280px minmax(0,1fr)}.monthly-components{grid-template-columns:1fr}}
+@media(max-width:760px){.monthly-review-layout{grid-template-columns:1fr}.employee-review-queue{position:static}.queue-list{max-height:420px}.monthly-review-detail{padding:0 14px 14px}.detail-person-head{margin:0 -14px 14px}.station-weight-editor>div{grid-template-columns:1fr 130px 18px}}
 </style>
