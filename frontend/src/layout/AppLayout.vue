@@ -106,10 +106,11 @@ const personnelChildren=computed<MenuItem[]>(()=>{
   if(auth.can('master:manage'))children.push({to:'/dictionaries',label:'字典值管理'})
   return children
 })
-const evaluationChildren=computed<MenuItem[]>(()=>evaluationMenuItems(permission=>auth.can(permission),isEmployee.value))
+const evaluationChildren=computed<MenuItem[]>(()=>evaluationMenuItems(permission=>auth.can(permission),isEmployee.value,auth.user?.role))
 const menus=computed<MenuItem[]>(()=>{
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(auth.user?.role||''))return [
     {to:'/dashboard',label:'进度概览',icon:Odometer},
+    ...(auth.user?.role==='AREA_MANAGER'?[{label:'综合评价',icon:DataAnalysis,children:evaluationChildren.value}]:[]),
     {label:'人员管理',icon:User,children:personnelChildren.value},
     {to:'/leave-requests',label:'请假审批',icon:Calendar},
     {label:'文件中心',icon:FolderOpened,children:fileChildren.value}

@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterKey,submitRequest} from './panel'
+import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterKey,stationRowState,submitRequest} from './panel'
 
 const monthDetail:any={
   period:'MONTH',periodKey:'2026-12',
@@ -57,5 +57,19 @@ describe('月度与季度共用同一套评分面板',()=>{
   it('季度键可解析与回写',()=>{
     expect(quarterKey({year:2026,quarter:4})).toBe('2026-Q4')
     expect(parseQuarterKey('2026-Q4')).toEqual({year:2026,quarter:4})
+  })
+
+  it('站长本人提交后不再显示填写入口，多人未齐时标记等待其他站长',()=>{
+    const row={stationId:1,stationName:'机动车',status:'PENDING',reviewerCount:2,submittedCount:1,evaluations:[{evaluatorId:63,evaluatorName:'站长一',score:90},{evaluatorId:4,evaluatorName:'站长二',score:null}]}
+    expect(stationRowState(row,63)).toMatchObject({submitted:true,waiting:true,submittedCount:1,reviewerCount:2})
+    expect(stationRowState(row,63).mine?.score).toBe(90)
+    expect(stationRowState(row,4)).toMatchObject({submitted:false,waiting:false})
+  })
+
+  it('单人站长或双方都提交后闭环，不再等待',()=>{
+    const single={stationId:1,status:'SUBMITTED',reviewerCount:1,submittedCount:1,evaluations:[{evaluatorId:63,score:88}]}
+    expect(stationRowState(single,63)).toMatchObject({submitted:true,waiting:false})
+    const both={stationId:1,status:'SUBMITTED',reviewerCount:2,submittedCount:2,evaluations:[{evaluatorId:63,score:88},{evaluatorId:4,score:92}]}
+    expect(stationRowState(both,4)).toMatchObject({submitted:true,waiting:false})
   })
 })

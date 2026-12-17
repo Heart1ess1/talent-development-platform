@@ -9,7 +9,7 @@ public class UserController {
   private static final List<String> OPS_ROLES=List.of("MENTOR","STATION_MANAGER","AREA_MANAGER","TRAINING_DIRECTOR","TRAINING_ADMIN");
   private static final List<String> SYSTEM_ROLES=List.of("ADMIN","SUPER_ADMIN");
   private static final List<String> CHANGE_ROLES=List.of("EMPLOYEE","MENTOR","STATION_MANAGER","AREA_MANAGER","TRAINING_ADMIN","ADMIN","SUPER_ADMIN");
-  private final JdbcTemplate db;private final PasswordEncoder encoder;private final PermissionService permissions;private final AuditService audit;public UserController(JdbcTemplate db,PasswordEncoder encoder,PermissionService permissions,AuditService audit){this.db=db;this.encoder=encoder;this.permissions=permissions;this.audit=audit;}
+  private final JdbcTemplate db;private final PasswordEncoder encoder;private final PermissionService permissions;private final AuditService audit;private final com.talent.platform.evaluation.EvaluationAssignmentService assignments;public UserController(JdbcTemplate db,PasswordEncoder encoder,PermissionService permissions,AuditService audit,com.talent.platform.evaluation.EvaluationAssignmentService assignments){this.db=db;this.encoder=encoder;this.permissions=permissions;this.audit=audit;this.assignments=assignments;}
   public record UserRequest(@NotBlank @Size(max=64) String username,@NotBlank String displayName,@Pattern(regexp="MENTOR|STATION_MANAGER|AREA_MANAGER|TRAINING_ADMIN|ADMIN") String role,List<Long> stationIds){}
   public record EnableRequest(boolean enabled){}
   public record DisplayNameRequest(@NotBlank String displayName){}
@@ -146,7 +146,7 @@ public class UserController {
     String role=scopeRole(id,mirrored,q.role());
     if(q.stationIds()==null||q.stationIds().isEmpty())throw new BusinessException(400,"服务站范围不能为空");
     ensureLeaveTransfer(id,role);
-    if(replaceStationScope(id,scopeTable(role),q.stationIds()))db.update("update sys_user set version=version+1,security_version=security_version+1 where id=?",id);
+    if(replaceStationScope(id,scopeTable(role),q.stationIds())){db.update("update sys_user set version=version+1,security_version=security_version+1 where id=?",id);assignments.releaseStaleReviewers(List.of(id));}
     audit.log("SET_STATION_SCOPE","USER",id,null,Map.of("role",role,"stationIds",q.stationIds()));
     return ApiResponse.ok(null);
   }
@@ -424,6 +424,8 @@ public class UserController {
         changed|=replaceStationScope(id,table,desired);
       }else if(!hasStationScope(id,table))throw new BusinessException(400,"请为"+("AREA_MANAGER".equals(role)?"区域经理":"站长")+"选择负责的服务站");
     }
+    // 范围变化后同步停用已不负责的未提交评分分配，避免旧评分人阻塞评价闭环。
+    if(changed)assignments.releaseStaleReviewers(List.of(id));
     return changed;
   }
   private boolean hasStationScope(Long id,String table){Integer n=db.queryForObject("select count(*) from "+table+" where user_id=?",Integer.class,id);return n!=null&&n>0;}

@@ -39,6 +39,22 @@ describe('综合评价菜单分组',()=>{
     expect(items.map(item=>item.label)).toEqual(['我的评价','我的加分申报'])
     expect(items.every(item=>!item.group)).toBe(true)
   })
+
+  it('区域经理只保留评价与本人待办，不出现模板、答辩和结果中心',()=>{
+    const items=evaluationMenuItems(perms('evaluation:view','evaluation:submit'),false,'AREA_MANAGER')
+    expect(items.map(item=>item.label)).toEqual(['评价','我的评分（待办）'])
+    expect(items.map(item=>item.to)).toEqual(['/evaluation','/evaluation/my-tasks'])
+    expect(items.some(item=>['/evaluation/templates','/evaluation/results','/evaluation/defenses'].includes(item.to||''))).toBe(false)
+  })
+
+  it('各评分角色都有评价入口与本人待办',()=>{
+    const permissions:Record<string,string[]>={MENTOR:['evaluation:view','evaluation:submit'],STATION_MANAGER:['evaluation:view','evaluation:submit'],TRAINING_ADMIN:['evaluation:view','evaluation:submit','evaluation:manage']}
+    for(const [role,codes] of Object.entries(permissions)){
+      const items=evaluationMenuItems(perms(...codes),false,role)
+      expect(items.map(item=>item.to)).toContain('/evaluation')
+      expect(items.map(item=>item.to)).toContain('/evaluation/my-tasks')
+    }
+  })
 })
 
 describe('菜单高亮与展开',()=>{

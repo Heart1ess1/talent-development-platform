@@ -1,6 +1,7 @@
 package com.talent.platform.station;
 
 import com.talent.platform.common.BusinessException;
+import com.talent.platform.evaluation.EvaluationAssignmentService;
 import com.talent.platform.leave.LeaveService;
 import com.talent.platform.security.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,7 +20,8 @@ public class StationResponsibilityService {
   private final PermissionService permissions;
   private final LeaveService leaves;
   private final AuditService audit;
-  public StationResponsibilityService(JdbcTemplate db,PermissionService permissions,LeaveService leaves,AuditService audit){this.db=db;this.permissions=permissions;this.leaves=leaves;this.audit=audit;}
+  private final EvaluationAssignmentService assignments;
+  public StationResponsibilityService(JdbcTemplate db,PermissionService permissions,LeaveService leaves,AuditService audit,EvaluationAssignmentService assignments){this.db=db;this.permissions=permissions;this.leaves=leaves;this.audit=audit;this.assignments=assignments;}
 
   public Map<String,Object> context(){
     permissions.require(Permissions.USER_OPS_ROLE_MANAGE);
@@ -122,6 +124,8 @@ public class StationResponsibilityService {
       var args=new ArrayList<Object>();args.add(assignment.stationId());args.addAll(assignment.userIds());
       db.update("delete from "+table(assignment.level())+" where station_id=?"+(assignment.userIds().isEmpty()?"":" and user_id not in ("+marks+")"),args.toArray());
     }
+    // 撤销负责人范围后同步停用其未提交的评分分配，避免旧评分人一直卡住整体完成。
+    assignments.releaseStaleReviewers(userIds);
     for(long user:userIds)db.update("update sys_user set version=version+1 where id=?",user);
     audit.log("UPDATE_STATION_RESPONSIBILITIES","SERVICE_STATION",null,null,Map.of("assignments",change.assignments(),"transfers",change.transfers()==null?Map.of():change.transfers(),"reason",change.reason()));
     return Map.of("affectedVersions",latest.get("affectedVersions"),"context",context());

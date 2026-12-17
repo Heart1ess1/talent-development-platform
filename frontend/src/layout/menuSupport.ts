@@ -16,10 +16,15 @@ export const EVALUATION_GROUP_MINE='我的'
  * 评分人分配改为发布方案时自动预填，因此不再单独提供“评分任务”入口，
  * 例外纠正入口放在评价页内（“调整评分人”）。
  */
-export function evaluationMenuItems(can:MenuPermission,employee:boolean):MenuItem[]{
+export function evaluationMenuItems(can:MenuPermission,employee:boolean,role?:string):MenuItem[]{
   if(employee)return [
     {to:'/evaluation/results',label:'我的评价'},
     {to:'/evaluation/my-adjustments',label:'我的加分申报'}
+  ]
+  // 区域经理只做区域范围内的打分与本人待办，不暴露模板、加减分、答辩、结果中心等管理入口。
+  if(role==='AREA_MANAGER')return [
+    {to:'/evaluation',label:'评价',group:EVALUATION_GROUP_RUN},
+    {to:'/evaluation/my-tasks',label:'我的评分（待办）',group:EVALUATION_GROUP_MINE}
   ]
   const children:MenuItem[]=[{to:'/evaluation/workbench',label:'评价工作台'}]
   if(can('evaluation:view'))children.push({to:'/evaluation/templates',label:'模板与方案',group:EVALUATION_GROUP_CONFIG})

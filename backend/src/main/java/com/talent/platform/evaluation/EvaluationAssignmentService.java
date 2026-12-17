@@ -302,6 +302,52 @@ public class EvaluationAssignmentService {
     Integer count=db.queryForObject("select count(*) from evaluation_quarter_rating_task t join evaluation_quarter_rating_reviewer r on r.task_id=t.id and r.status='ACTIVE' where t.employee_id=? and t.period_key=? and t.status='ACTIVE' and r.reviewer_user_id=?",Integer.class,employeeId,key,userId);return count!=null&&count>0;
   }
 
+  /**
+   * 站长/区域经理的服务站范围被撤销或收窄后，停用其不再负责的未提交评分分配。
+   * 已提交的评分保留，避免回头改写历史平均分；无评分人的任务会落到例外清单的 UNASSIGNED，由管理员换人或重开方案。
+   */
+  @Transactional
+  public int releaseStaleReviewers(Collection<Long> userIds){
+    int released=0;
+    for(Long userId:userIds){
+      if(userId==null)continue;
+      released+=db.update("""
+        update evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id
+        set r.status='REMOVED',r.removed_at=now()
+        where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE' and t.component_type='STATION' and t.scope_id>0
+          and not exists(select 1 from station_manager_scope s where s.station_id=t.scope_id and s.user_id=r.reviewer_user_id)
+          and not exists(select 1 from monthly_evaluation m where m.employee_id=t.employee_id and m.period_month=t.period_month
+            and m.evaluator_type='STATION' and m.scope_id=t.scope_id and m.evaluator_user_id=r.reviewer_user_id)
+        """,userId);
+      released+=db.update("""
+        update evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id
+        set r.status='REMOVED',r.removed_at=now()
+        where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE' and t.component_type='STATION' and t.scope_id>0
+          and not exists(select 1 from station_manager_scope s where s.station_id=t.scope_id and s.user_id=r.reviewer_user_id)
+          and not exists(select 1 from quarter_evaluation q where q.employee_id=t.employee_id and q.period_key=t.period_key
+            and q.evaluator_type='STATION' and q.scope_id=t.scope_id and q.evaluator_user_id=r.reviewer_user_id)
+        """,userId);
+      // 区域经理覆盖多个站点，只有账号不再负责任何站点时才停用未提交的区域分配。
+      released+=db.update("""
+        update evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id
+        set r.status='REMOVED',r.removed_at=now()
+        where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE' and t.component_type='AREA_MANAGER'
+          and not exists(select 1 from area_manager_scope s where s.user_id=r.reviewer_user_id)
+          and not exists(select 1 from monthly_evaluation m where m.employee_id=t.employee_id and m.period_month=t.period_month
+            and m.evaluator_type='AREA_MANAGER' and m.evaluator_user_id=r.reviewer_user_id)
+        """,userId);
+      released+=db.update("""
+        update evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id
+        set r.status='REMOVED',r.removed_at=now()
+        where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE' and t.component_type='AREA_MANAGER'
+          and not exists(select 1 from area_manager_scope s where s.user_id=r.reviewer_user_id)
+          and not exists(select 1 from quarter_evaluation q where q.employee_id=t.employee_id and q.period_key=t.period_key
+            and q.evaluator_type='AREA_MANAGER' and q.evaluator_user_id=r.reviewer_user_id)
+        """,userId);
+    }
+    return released;
+  }
+
   private int createTask(long employeeId,YearMonth month,String component,long scopeId,LocalDateTime dueAt,long operator,List<Long> defaults){
     int inserted=db.update("insert ignore into evaluation_rating_task(employee_id,period_month,component_type,scope_id,due_at,created_by,updated_by) values(?,?,?,?,?,?,?)",employeeId,month.atDay(1),component,scopeId,dueAt,operator,operator);
     if(inserted==0)return 0;

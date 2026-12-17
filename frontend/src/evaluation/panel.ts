@@ -64,6 +64,23 @@ export function entryCanEvaluate(component:ScoreComponent,entry:Record<string,an
   return entry?.canEvaluate===true
 }
 
+/** 站点行中当前登录评分人自己的那条评价（可能还没提交）。 */
+export function myStationEvaluation(stationRow:Record<string,any>|undefined|null,userId:number|string|null|undefined){
+  const id=Number(userId||0)
+  if(!id)return undefined
+  return (stationRow?.evaluations||[]).find((entry:Record<string,any>)=>Number(entry.evaluatorId)===id)
+}
+
+/** 站长侧展示状态：本人已提交后不再显示填写框，改为“等待其他站长”或站点得分。 */
+export function stationRowState(stationRow:Record<string,any>|undefined|null,userId:number|string|null|undefined){
+  const mine=myStationEvaluation(stationRow,userId)
+  const submitted=mine!==undefined&&mine?.score!==null&&mine?.score!==undefined
+  const submittedCount=Number(stationRow?.submittedCount||0)
+  const reviewerCount=Number(stationRow?.reviewerCount||0)
+  const waiting=submitted&&(stationRow?.status!=='SUBMITTED'||(reviewerCount>1&&submittedCount<reviewerCount))
+  return {mine,submitted,waiting,submittedCount,reviewerCount}
+}
+
 export function manualEntryKey(component:ComponentCode,scopeId?:number|null){return `${component}:${scopeId||0}`}
 
 export function componentReady(row:ScoreComponent){return row.enabled&&row.status!=='PENDING'}
