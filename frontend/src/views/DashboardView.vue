@@ -28,13 +28,13 @@ const managerSummary=computed(()=>[
   {label:'管理范围员工',value:metrics.value.employee_count||0,detail:data.value?.scope_label||'当前数据范围',tone:'blue',icon:UserFilled,route:'/employee-directory'},
   {label:'职责待办',value:metrics.value.pending_actions||0,detail:'按权限聚合审核与发布事项',tone:'amber',icon:List,route:''},
   {label:'任务完成率',value:percent(metrics.value.task_completion_rate),detail:`已完成 ${operations.value.task?.approved||0} / ${operations.value.task?.assignment_total||0}`,tone:'green',icon:CircleCheck,route:'/training-plans/tracking'},
-  {label:'本月评价覆盖',value:percent(metrics.value.evaluation_coverage),detail:`已发布 ${operations.value.evaluation?.published_total||0} / ${operations.value.evaluation?.employee_total||0}`,tone:'violet',icon:Histogram,route:'/evaluation/workbench'}
+  {label:'本月评价覆盖',value:percent(metrics.value.evaluation_coverage),detail:`已发布 ${operations.value.evaluation?.published_total||0} / ${operations.value.evaluation?.employee_total||0}`,tone:'violet',icon:Histogram,route:'/evaluation/run'}
 ])
 const operationCards=computed(()=>[
   {key:'task',title:'任务推进',description:'下发、提交、审核与逾期闭环',icon:List,tone:'blue',rate:Number(operations.value.task?.completion_rate||0),route:'/training-plans/tracking',stats:[['已完成',operations.value.task?.approved||0],['待审核',operations.value.task?.pending_review||0],['已逾期',operations.value.task?.overdue||0]]},
   {key:'course',title:'课程执行',description:'课程安排、参训与签到完成情况',icon:School,tone:'green',rate:Number(operations.value.course?.attendance_rate||0),route:auth.can('course:manage')?'/courses/sessions':'/courses/attendance',stats:[['场次',operations.value.course?.session_total||0],['即将开始',operations.value.course?.upcoming_sessions||0],['进行中',operations.value.course?.ongoing_sessions||0]]},
   {key:'exam',title:'考试进度',description:'客观题自动评分，考试结束统一下发',icon:DocumentChecked,tone:'amber',rate:Number(operations.value.exam?.completion_rate||0),route:auth.can('exam:manage')?'/exams/plans':'/exams/my?section=results',stats:[['考试计划',operations.value.exam?.plan_total||0],['待批阅',operations.value.exam?.pending_review||0],['缺考',operations.value.exam?.absent_total||0]]},
-  {key:'evaluation',title:'综合评价',description:`${data.value?.period_key||''} 月度评分与结果发布`,icon:Histogram,tone:'violet',rate:Number(operations.value.evaluation?.coverage||0),route:'/evaluation/workbench',stats:[['已发布',operations.value.evaluation?.published_total||0],['草稿',operations.value.evaluation?.draft_total||0],['平均分',score(operations.value.evaluation?.average_score)]]}
+  {key:'evaluation',title:'综合评价',description:`${data.value?.period_key||''} 月度评分与结果发布`,icon:Histogram,tone:'violet',rate:Number(operations.value.evaluation?.coverage||0),route:'/evaluation/run',stats:[['已发布',operations.value.evaluation?.published_total||0],['草稿',operations.value.evaluation?.draft_total||0],['平均分',score(operations.value.evaluation?.average_score)]]}
 ])
 
 async function load(){loading.value=true;try{data.value=(await api.get<any,Envelope<DashboardPayload>>('/dashboard')).data}finally{loading.value=false}}

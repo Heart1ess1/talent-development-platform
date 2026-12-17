@@ -6,13 +6,20 @@ export type EvaluationPeriod='month'|'quarter'
 interface LegacyRule{path:string;period?:EvaluationPeriod;tab?:string}
 
 /**
- * 合并页面后保留的旧地址：都带上次级页签参数，保证旧链接正常打开。
+ * 评价模块按「配置 → 执行 → 结果 → 我的」四类活动重排后保留的旧地址。
+ * 旧链接、书签与消息里的地址都必须继续可用，统一在这里登记映射，路由表只负责调用。
  * 详情类深层路径（如 /evaluation/results/history-imports）不单独做页面。
  */
 const LEGACY_EVALUATION_ROUTES:Record<string,LegacyRule>={
-  '/evaluation/monthly':{path:'/evaluation',period:'month'},
-  '/evaluation/quarter':{path:'/evaluation',period:'quarter'},
-  '/evaluation/defenses/quarter':{path:'/evaluation/defenses',period:'quarter'},
+  '/evaluation/workbench':{path:'/evaluation/run'},
+  '/evaluation/templates':{path:'/evaluation/config/templates'},
+  '/evaluation/adjustments':{path:'/evaluation/run/adjustments'},
+  '/evaluation/assignments':{path:'/evaluation/run/assignments'},
+  '/evaluation/defenses':{path:'/evaluation/run/defenses'},
+  '/evaluation/revisions':{path:'/evaluation/results/revisions'},
+  '/evaluation/monthly':{path:'/evaluation/run/scoring',period:'month'},
+  '/evaluation/quarter':{path:'/evaluation/run/scoring',period:'quarter'},
+  '/evaluation/defenses/quarter':{path:'/evaluation/run/defenses',period:'quarter'},
   '/evaluation/results/history-imports':{path:'/evaluation/results',tab:'import'}
 }
 

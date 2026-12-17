@@ -18,7 +18,7 @@ const ROLE_PAGE_TITLES:Record<string,PageTitleValue>={
 function titleValue(path:string,role?:Role|null,routeTitle?:string){
   const roleSpecific=ROLE_PAGE_TITLES[path]
   if(roleSpecific)return roleSpecific(role)
-  if(path.startsWith('/evaluation/assignments/'))return '评分任务详情'
+  if(path.startsWith('/evaluation/run/assignments/'))return '评分任务详情'
   return routeTitle||'页面'
 }
 

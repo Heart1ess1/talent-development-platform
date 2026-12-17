@@ -13,8 +13,8 @@ export function resolveAccessRedirect(to:{path:string;fullPath?:string;meta:Rout
   if(a.user?.mustChangePassword&&to.path!='/profile')return '/profile';
   const role=a.user?.role;
   const filesAllowed=to.path==='/files'||to.path.startsWith('/files/');
-  // 区域经理具备评价查看与提交权限，只额外放行“评价”和“我的评分（待办）”两页。
-  const evaluationAllowed=role==='AREA_MANAGER'&&['/evaluation','/evaluation/my-tasks'].includes(to.path);
+  // 区域经理具备评价查看与提交权限，只额外放行“评价打分”和“我的评分（待办）”两页。
+  const evaluationAllowed=role==='AREA_MANAGER'&&['/evaluation','/evaluation/run/scoring','/evaluation/my-tasks'].includes(to.path);
   if(['AREA_MANAGER','TRAINING_DIRECTOR'].includes(role||'')&&!filesAllowed&&!evaluationAllowed&&!['/dashboard','/employee-directory','/location-reports','/leave-requests','/profile'].includes(to.path))return '/dashboard';
   if(role==='EMPLOYEE'&&to.path==='/employee-directory')return '/profile';
   if(role!=='EMPLOYEE'&&to.path==='/my-portrait')return '/dashboard';

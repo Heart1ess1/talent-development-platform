@@ -101,7 +101,7 @@ onMounted(async()=>{
 </script>
 <template>
 <div class="evaluation-module-page" v-loading="loading">
-  <header class="evaluation-page-head"><div><span v-if="props.embedded" class="eyebrow">月度答辩任务</span><h1 v-else>答辩</h1><p v-if="!props.embedded">按月创建任务，由管理员录入或导入最终成绩；发布后进入对应月度评价。</p></div><div class="evaluation-head-actions"><el-button v-if="!props.embedded" @click="router.push('/evaluation/defenses/quarter')">季度答辩</el-button><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" @change="load"/><el-button type="primary" @click="create">新建答辩任务</el-button></div></header>
+  <header class="evaluation-page-head"><div><span v-if="props.embedded" class="eyebrow">月度答辩任务</span><h1 v-else>答辩</h1><p v-if="!props.embedded">按月创建任务，由管理员录入或导入最终成绩；发布后进入对应月度评价。</p></div><div class="evaluation-head-actions"><el-button v-if="!props.embedded" @click="router.push({path:'/evaluation/run/defenses',query:{period:'quarter'}})">季度答辩</el-button><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" @change="load"/><el-button type="primary" @click="create">新建答辩任务</el-button></div></header>
   <section class="evaluation-workspace">
     <div class="defense-filters"><el-select v-model="filters.batchId" clearable filterable placeholder="全部培养批次" @change="load"><el-option v-for="b in batches" :key="b.id" :label="b.name" :value="b.id"/></el-select><el-button @click="load">刷新</el-button></div>
     <el-table :data="tasks" row-key="id" highlight-current-row @current-change="openTask" empty-text="当前月份暂无答辩任务">

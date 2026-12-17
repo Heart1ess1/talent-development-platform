@@ -56,7 +56,7 @@ function entryCanEvaluate(component:ScoreComponent,entry?:Record<string,any>|nul
   return entry?.canEvaluate===true
 }
 function jump(component:ScoreComponent){
-  if(component.code==='DEFENSE')return router.push({path:'/evaluation/defenses',query:{period:props.period==='quarter'?'quarter':'month'}})
+  if(component.code==='DEFENSE')return router.push({path:'/evaluation/run/defenses',query:{period:props.period==='quarter'?'quarter':'month'}})
   router.push(component.code==='EXAM'?'/exams/results':'/task-scoring?status=MY_PENDING')
 }
 function candidateProgress(row:Candidate){return row.enabledCount?Math.round(row.completedCount*100/row.enabledCount):0}
@@ -145,7 +145,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
 <template>
   <div class="evaluation-module-page">
     <header class="evaluation-page-head">
-      <div><span v-if="props.embedded" class="eyebrow">{{periodName}}评价</span><h1 v-else>评价</h1><p v-if="!props.embedded">{{periodName}}评价按{{periodName}}方案独立计分；评分人由系统自动指派，可在“调整评分人”中纠正例外。</p></div>
+      <div><span v-if="props.embedded" class="eyebrow">{{periodName}}评价</span><h1 v-else>评价打分</h1><p v-if="!props.embedded">{{periodName}}评价按{{periodName}}方案独立计分；评分人由系统自动指派，匹配不到的例外在“评分人例外”中补齐。</p></div>
       <div class="evaluation-head-actions">
         <el-date-picker v-if="props.period==='month'" v-model="month" type="month" value-format="YYYY-MM" :clearable="false" @change="periodChanged"/>
         <template v-else>
@@ -224,7 +224,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                     <template v-if="entryCanEvaluate(component,row)&&!detail.locked"><el-input-number v-model="inputFor(component.code).score" :min="0" :max="Number(component.fullScore||100)" :precision="2" controls-position="right"/><el-input v-model="inputFor(component.code).comment" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="填写评价事实、表现与改进建议"/><el-button type="primary" :disabled="!inputFor(component.code).comment.trim()" @click="submit(component)">提交我的{{componentLabels[component.code as ComponentCode]}}</el-button></template>
                     <template v-else><p class="evaluation-muted">评分：{{scoreText(row.score)}}<span v-if="row.comment"> · {{row.comment}}</span></p></template>
                   </div>
-                  <el-alert v-if="!component.breakdown?.length" :title="`系统未匹配到${componentLabels[component.code as ComponentCode]}评分人，请在“调整评分人”中补充评分人`" type="warning" :closable="false"/>
+                  <el-alert v-if="!component.breakdown?.length" :title="`系统未匹配到${componentLabels[component.code as ComponentCode]}评分人，请在“评分人例外”中补充评分人`" type="warning" :closable="false"/>
                   <el-alert v-else-if="(component.requiredCount||0)>1&&(component.submittedCount||0)<(component.requiredCount||0)" title="全部评分人提交后才形成正式平均分" type="info" :closable="false"/>
                 </template>
 
@@ -245,7 +245,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                     </template>
                     <el-tag v-else size="small" :type="row.status==='SUBMITTED'?'success':'info'" effect="plain">{{row.status==='IGNORED'?'本周期不计分':row.status==='SUBMITTED'?`站点得分 ${scoreText(row.score)}`:'等待站点负责人评价'}}</el-tag>
                   </div>
-                  <el-alert v-if="!component.breakdown?.length" title="系统未匹配到站点负责人，请在“调整评分人”中补充评分人" type="warning" :closable="false"/>
+                  <el-alert v-if="!component.breakdown?.length" title="系统未匹配到站点负责人，请在“评分人例外”中补充评分人" type="warning" :closable="false"/>
                 </template>
 
                 <p v-if="component.overrideScore!==null&&component.overrideScore!==undefined" class="evaluation-warning">已人工核定：{{component.overrideReason}}（{{component.overrideBy}}）</p>

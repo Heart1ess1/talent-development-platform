@@ -89,7 +89,8 @@ onMounted(load)
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
       <div>
-        <h1>调整评分人</h1>
+        <span class="eyebrow">综合评价 · 执行</span>
+        <h1>评分人例外</h1>
         <p class="evaluation-muted">仅在系统匹配不到评分人时使用。默认只列出未分配或评分人失效的任务；自动指派成功的任务不展示，可打开“查看全部任务”核对。<br/>默认关系：站长 → 站长评价；技能导师 → 技能导师评价；技管老师 → 技管老师评价；区域经理（按在站站点范围）→ 区域经理评价。班主任评价指派规则待定，暂不生成评分任务；考试成绩、任务成果、答辩成绩按现有规则自动汇总。</p>
       </div>
       <div class="evaluation-head-actions">

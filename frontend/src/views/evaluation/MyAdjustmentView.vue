@@ -19,7 +19,7 @@ onMounted(load)
 
 <template>
 <div class="evaluation-module-page" v-loading="loading">
-  <header class="evaluation-page-head"><div><span class="eyebrow">综合评价 · 我的加分申报</span><h1>我的加分申报</h1><p>管理员发布加分任务后，可在此提交工作内容；评定通过的分值会直接计入对应月度或季度评价。</p></div></header>
+  <header class="evaluation-page-head"><div><span class="eyebrow">综合评价 · 我的</span><h1>我的加分申报</h1><p>管理员发布加分任务后，可在此提交工作内容；评定通过的分值会直接计入对应月度或季度评价。</p></div></header>
 
   <section class="evaluation-workspace">
     <div class="evaluation-workspace-head"><div><h2>待办任务</h2><p>只在任务进行中可申报；被驳回后可以在截止前修改并重新提交。</p></div></div>

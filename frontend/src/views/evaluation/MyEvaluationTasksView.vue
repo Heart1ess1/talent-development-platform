@@ -12,7 +12,7 @@ const statusLabels:Record<string,string>={UPCOMING:'未开始',PENDING:'待评�
 const statusTypes:Record<string,''|'success'|'warning'|'info'|'danger'>={UPCOMING:'info',PENDING:'warning',IN_PROGRESS:'info',OVERDUE:'danger',COMPLETED:'success',CLOSED:''}
 const metrics=computed(()=>({pending:rows.value.filter(x=>['PENDING','IN_PROGRESS'].includes(x.status)).length,overdue:rows.value.filter(x=>x.status==='OVERDUE').length,completed:rows.value.filter(x=>['COMPLETED','CLOSED'].includes(x.status)).length}))
 async function load(){loading.value=true;try{rows.value=(await api.get<any,Envelope<any[]>>('/evaluation/assignments/mine',{params:{month:month.value,status:status.value||undefined,component:component.value||undefined}})).data}finally{loading.value=false}}
-function score(row:any){router.push({path:'/evaluation/monthly',query:{employeeId:String(row.employee_id),month:String(row.period_month).slice(0,7)}})}
+function score(row:any){router.push({path:'/evaluation/run/scoring',query:{period:'month',employeeId:String(row.employee_id),month:String(row.period_month).slice(0,7)}})}
 function myScore(row:any){return row.reviewers.find((x:any)=>Number(x.reviewerId)===Number(auth.user?.id))?.score??null}
 function dueText(value?:string){return value?String(value).replace('T',' ').slice(0,16):'未设置截止时间'}
 watch([month,status,component],load);onMounted(load)
@@ -21,7 +21,7 @@ watch([month,status,component],load);onMounted(load)
 <template>
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
-      <div><h1>我的评分任务</h1></div>
+      <div><span class="eyebrow">综合评价 · 我的</span><h1>我的评分任务</h1><p>只显示分配给我的评分任务；提交后若还有其他评分人未提交，结果会显示“等待其他评分人”。</p></div>
       <div class="evaluation-head-actions"><el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false"/><el-button :icon="Refresh" @click="load">刷新</el-button></div>
     </header>
 
