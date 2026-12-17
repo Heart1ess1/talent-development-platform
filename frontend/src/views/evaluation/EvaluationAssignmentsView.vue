@@ -63,9 +63,12 @@ onMounted(async()=>{await Promise.all([loadOverview(),loadMasters()])})
 <template>
   <div class="evaluation-module-page" v-loading="loading">
     <header class="evaluation-page-head">
-      <div><h1>按任务和人员范围配置评分人</h1></div>
+      <div><h1>评分任务与评分人</h1><p class="evaluation-muted">这里只服务月度导师 / 站点 / 培训人工评分项，季度评价无需分配评分人。方案发布后系统会自动生成当期任务并预填默认评分人，本页用于纠正异常分配。</p></div>
       <div class="evaluation-head-actions"><el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false"/><el-button :icon="Refresh" @click="loadOverview">刷新</el-button><el-button type="primary" :icon="Plus" @click="generate">生成本月任务</el-button></div>
     </header>
+
+    <el-alert v-if="totals.unassigned>0" type="error" :closable="false" show-icon style="margin-bottom:16px" :title="`有 ${totals.unassigned} 个评分任务还没有评分人`" description="这些任务下所有人提交评分都会被拒绝（403），评分人也看不到待办。请先在对应评分项里配置范围与评分人。"/>
+    <el-alert v-else type="info" :closable="false" show-icon style="margin-bottom:16px" title="当前月份没有未分配任务" description="方案发布或每月初会自动生成任务并按导师、站点负责人、培训管理员预填评分人；只有自动推导不到评分人（如未配置导师）时才需要在此手工补配。"/>
 
     <section class="evaluation-summary-grid">
       <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Calendar/></el-icon></span><div><small>员工任务数</small><strong>{{totals.tasks}}</strong></div></article>

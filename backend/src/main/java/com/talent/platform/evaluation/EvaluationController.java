@@ -30,6 +30,7 @@ public class EvaluationController {
 
   @org.springframework.beans.factory.annotation.Autowired private com.talent.platform.schedule.ScheduleService schedules;
   @org.springframework.beans.factory.annotation.Autowired private EvaluationRevisionService revisions;
+  @org.springframework.beans.factory.annotation.Autowired private EvaluationAutomationService automation;
   @org.springframework.beans.factory.annotation.Autowired private MonthlyPerformanceService performance;
   public record SchemeRequest(
     @NotNull Long batchId, @NotNull YearMonth effectiveMonth,
@@ -61,7 +62,7 @@ public class EvaluationController {
     @Pattern(regexp="MONTH|QUARTER") String periodType,
     @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterBonusCap,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterDeductionCap) { public TemplateRequest { quarterMonth1Weight=quarterMonth1Weight==null?new BigDecimal("33.33"):quarterMonth1Weight;quarterMonth2Weight=quarterMonth2Weight==null?new BigDecimal("33.33"):quarterMonth2Weight;quarterMonth3Weight=quarterMonth3Weight==null?new BigDecimal("33.34"):quarterMonth3Weight;periodType=periodType==null||periodType.isBlank()?"MONTH":periodType;quarterBonusCap=quarterBonusCap==null?bigDecimal("10"):quarterBonusCap;quarterDeductionCap=quarterDeductionCap==null?bigDecimal("10"):quarterDeductionCap; } private static BigDecimal bigDecimal(String value){return new BigDecimal(value);} }
   public record SourceWeightRequest(@NotNull Long sourceId,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal weight) {}
-  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter) {}
+  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish) {}
   public record EvaluationRequest(@NotNull Long employeeId, @NotNull YearMonth month, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String comment) {}
   public record ComponentEvaluationRequest(@NotNull Long employeeId, @NotNull YearMonth month, Long scopeId, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String comment) {}
   public record StationWeightItem(@NotNull Long stationId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal weight) {}
@@ -162,7 +163,9 @@ public class EvaluationController {
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
     db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,created_by) select ?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,? from evaluation_template where id=?",
       q.batchId(),version,effectiveMonth,quarterKey,SecurityUtils.current().id(),q.templateId());
-    Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_id,weight) select ?,component_type,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());audit.log("APPLY_EVALUATION_TEMPLATE","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
+    Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_id,weight) select ?,component_type,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());
+    if(Boolean.TRUE.equals(q.publish()))publishScheme(id);
+    audit.log("APPLY_EVALUATION_TEMPLATE","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
   }
   static String quarterKey(YearMonth month){return month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1);}
 
@@ -265,6 +268,7 @@ public class EvaluationController {
     if (!"DRAFT".equals(scheme.get("status"))) throw new BusinessException(400,"仅草稿方案可以发布");
     db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED'",scheme.get("batch_id"),periodType(scheme.get("period_type")));
     db.update("update score_scheme set status='PUBLISHED',published_at=now(),published_by=? where id=?",SecurityUtils.current().id(),id);
+    automation.afterSchemePublished(scheme);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);
     return ApiResponse.ok(null);
   }
@@ -325,7 +329,7 @@ public class EvaluationController {
     db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,?,?,?,?,?) on duplicate key update score=values(score),comment=values(comment),submitted_at=now()", employeeId,month.atDay(1),component,SecurityUtils.current().id(),effectiveScope,score,comment);
     schedules.consume(personal==null?null:personal.get("id"));
     revisions.changed(Map.of(employeeId,Set.of(month)),"更新人工评价");
-    service.refreshDraftIfPresent(employeeId,month);
+    if(revisions.pending(employeeId,month))service.refreshDraftIfPresent(employeeId,month);else service.ensureMonthDraft(employeeId,month);
     audit.log("SUBMIT_MONTHLY_COMPONENT","EMPLOYEE",employeeId,null,Map.of("month",month,"component",component,"scopeId",effectiveScope,"score",score,"comment",comment));
   }
 

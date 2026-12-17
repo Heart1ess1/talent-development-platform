@@ -125,7 +125,7 @@
 | 培养计划 / 任务跟踪 | `/training-plans/tracking` | 已登录，按员工数据范围查询任务执行情况；评分人、评分进度和最终分数均为只读信息。 |
 | 培养计划 / 任务评分 | `/task-scoring` | `task:score`；全局评分管理角色查看全部任务，导师和服务站负责人只查看本人评分任务，评分操作还必须校验本人被分配。 |
 | 综合评价 / 评价工作台 | `/evaluation/workbench` | `evaluation:view`；员工自动转到“我的评价”。 |
-| 综合评价 / 评分任务 | `/evaluation/assignments` | `evaluation:manage`；选择导师/站点/培训任务，按全员、批次或板块统一配置多名评分人并查询覆盖进度。 |
+| 综合评价 / 评分任务 | `/evaluation/assignments` | `evaluation:manage`；仅服务月度导师/站点/培训人工评分项（季度评价无需分配）。方案发布或每月初自动生成任务并预填默认评分人，本页用于纠正异常分配；未分配任务会导致提交被拒（403）。 |
 | 综合评价 / 评分任务详情 | `/evaluation/assignments/:id` | `evaluation:manage`；只读查看员工任务的匹配依据、每位评分人的提交和个人分数。 |
 | 综合评价 / 我的评分任务 | `/evaluation/my-tasks` | `evaluation:submit`；仅显示明确分配给当前账号的任务。 |
 | 综合评价 / 月度评分 | `/evaluation/monthly` | `evaluation:view`；人工录分还需 `evaluation:submit`，员工不可进入。 |

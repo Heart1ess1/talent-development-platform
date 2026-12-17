@@ -35,8 +35,13 @@ public class EvaluationService {
   }
 
   @Transactional
-  public int generateMonth(YearMonth month) {
-    var employees = db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null");
+  public int generateMonth(YearMonth month) { return generateMonth(month, null); }
+
+  @Transactional
+  public int generateMonth(YearMonth month, Long batchId) {
+    var employees = batchId == null
+      ? db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null")
+      : db.queryForList("select id from employee where status='ACTIVE' and batch_id=?", batchId);
     int count = 0;
     for (var employee : employees) {
       Long id = number(employee.get("id")).longValue();
@@ -45,6 +50,17 @@ public class EvaluationService {
       catch (BusinessException ignored) { /* 未配置适用方案的员工不生成 */ }
     }
     return count;
+  }
+
+  /** 首次录入评分或方案发布后自动补齐当期草稿；已有草稿只刷新，已发布不重复创建。 */
+  @Transactional
+  public void ensureMonthDraft(Long employeeId, YearMonth month) {
+    if (!db.queryForList("select id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT'", employeeId, month.toString()).isEmpty()) {
+      refreshDraftIfPresent(employeeId, month); return;
+    }
+    if (isLocked(employeeId, month)) return;
+    try { writeMonthly(employeeId, month, schemeFor(employeeId, month), null); }
+    catch (BusinessException ignored) { /* 没有可用方案时不打断评分 */ }
   }
 
   @Transactional
@@ -70,10 +86,14 @@ public class EvaluationService {
   }
 
   @Transactional
-  public int generateQuarter(int year,int quarter){
+  public int generateQuarter(int year,int quarter){return generateQuarter(year,quarter,null);}
+
+  @Transactional
+  public int generateQuarter(int year,int quarter,Long batchId){
     if(quarter<1||quarter>4)throw new BusinessException(400,"季度必须为1到4");
     String key=year+"-Q"+quarter;int count=0;
-    for(var employee:db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null")){
+    var employees=batchId==null?db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null"):db.queryForList("select id from employee where status='ACTIVE' and batch_id=?",batchId);
+    for(var employee:employees){
       Long id=number(employee.get("id")).longValue();
       if(isQuarterLocked(id,key))continue;
       try{writeQuarter(id,key,quarterSchemeFor(id,key),null);count++;}catch(BusinessException ignored){/* 缺方案保留待配置 */}
@@ -186,6 +206,14 @@ public class EvaluationService {
   }
   @Transactional public void refreshQuarterIfPresent(Long employee,String key){for(Long id:db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Long.class,employee,key))refreshQuarterDraft(id);}
 
+  /** 首次录入季度评分或季度方案发布后自动补齐季度草稿；已发布季度不重复创建。 */
+  @Transactional public void ensureQuarterDraft(Long employee,String key){
+    var drafts=db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Long.class,employee,key);
+    if(!drafts.isEmpty()){refreshQuarterDraft(drafts.get(0));return;}
+    if(isQuarterLocked(employee,key))return;
+    try{writeQuarter(employee,key,quarterSchemeFor(employee,key),null);}catch(BusinessException ignored){/* 没有季度方案时不打断评分 */}
+  }
+
   @Transactional
   public void submitQuarterComponent(Long employeeId,String key,String component,Long scopeId,BigDecimal score,String comment,Long evaluatorId){
     quarterStart(key);
@@ -195,7 +223,7 @@ public class EvaluationService {
     if(score.compareTo(max)>0)throw new BusinessException(400,"评分不能超过该项满分 "+max.stripTrailingZeros().toPlainString());
     if(isQuarterLocked(employeeId,key))throw new BusinessException(409,"季度评价已发布，请由管理员重开后修改");
     db.update("insert into quarter_evaluation(employee_id,period_key,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,?,?,?,?,?) on duplicate key update score=values(score),comment=values(comment),submitted_at=now()",employeeId,key,component,evaluatorId,scopeId==null?0L:scopeId,score,comment);
-    refreshQuarterIfPresent(employeeId,key);
+    ensureQuarterDraft(employeeId,key);
   }
 
   public Map<String,Object> schemeFor(Long employeeId, YearMonth month) {

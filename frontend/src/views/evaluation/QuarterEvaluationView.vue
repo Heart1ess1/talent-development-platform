@@ -54,7 +54,7 @@ onMounted(async()=>{await loadEmployees();await load()})
 <template>
 <div class="evaluation-module-page" v-loading="loading">
   <header class="evaluation-page-head">
-    <div><span class="eyebrow">综合评价 · 季度评价</span><h1>季度评分</h1><p>季度评价使用季度模板独立计分：季度评分项 + 季度答辩 + 季度加减分，不读取月度结果。</p></div>
+    <div><span class="eyebrow">综合评价 · 季度评价</span><h1>季度评分</h1><p>季度评价按季度模板独立计分：季度评分项 + 季度答辩 + 季度加减分，不读取月度结果。<strong>季度评价无需分配评分人</strong>，评分人直接按员工导师关系与站点负责人范围推导。</p></div>
     <div class="evaluation-head-actions">
       <el-input-number v-model="quarter.year" :min="2000" :max="2100" :controls="false" style="width:120px"/>
       <el-select v-model="quarter.quarter" filterable style="width:130px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select>

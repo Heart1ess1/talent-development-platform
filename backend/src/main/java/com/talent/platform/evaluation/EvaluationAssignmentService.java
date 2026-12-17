@@ -30,9 +30,13 @@ public class EvaluationAssignmentService {
   public int generateScheduled(YearMonth month,com.talent.platform.schedule.TimeWindow window,LocalDate baseDate,Integer offsetDays){int created=generateMonth(month,window.endsAt());db.update("update evaluation_rating_task set starts_at=?,due_at=?,schedule_mode=?,base_date=?,offset_days=? where period_month=? and starts_at is null",window.startsAt(),window.endsAt(),window.mode(),baseDate,offsetDays,month.atDay(1));return created;}
 
   @Transactional
-  public int generateMonth(YearMonth month,LocalDateTime dueAt){
+  public int generateMonth(YearMonth month,LocalDateTime dueAt){return generateMonth(month,dueAt,SecurityUtils.current().id());}
+
+  /** 系统/方案发布场景可显式指定操作人，避免依赖登录上下文。 */
+  @Transactional
+  public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator){
     LocalDateTime effectiveDue=dueAt==null?month.atEndOfMonth().atTime(23,59,59):dueAt;
-    long operator=SecurityUtils.current().id();int created=0;
+    int created=0;
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
