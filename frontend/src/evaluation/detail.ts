@@ -1,4 +1,4 @@
-import {componentDefinitions,monthText,schemeStatus} from './model'
+import {definitionsOf,monthText,schemeStatus} from './model'
 
 export interface DetailRow{label:string;value:string;hint?:string}
 export interface DetailComponent{code:string;label:string;weight:number;maxScore:number;aggregation:string}
@@ -19,16 +19,27 @@ export function detailCapText(row:any){
   return `加分 ${bonus??'—'} 分 / 扣分 ${deduction??'—'} 分`
 }
 
+function aggregationOf(row:any,code:string){
+  if(code==='STATION')return row?.station_aggregation_mode==='PRIMARY_STATION'?'主站计分':'按在站天数'
+  if(code==='SKILL_MENTOR'||code==='TECH_MANAGER')return '员工档案指定评分人'
+  if(code==='AREA_MANAGER')return '按在站站点区域经理平均'
+  if(code==='CLASS_TEACHER')return '指派规则待定（暂不计分）'
+  return ''
+}
+
 export function detailComponents(row:any):DetailComponent[]{
-  return componentDefinitions.filter(item=>truthy(row?.[`${item.code.toLowerCase()}_enabled`])).map(item=>{
+  return definitionsOf(row?.dimension_version).filter(item=>truthy(row?.[`${item.code.toLowerCase()}_enabled`])).map(item=>{
     const prefix=item.code.toLowerCase()
-    return {code:item.code,label:item.label,weight:Number(row[`${prefix}_weight`]||0),maxScore:Number(row[`${prefix}_max_score`]||100),aggregation:item.code==='STATION'?(row.station_aggregation_mode==='PRIMARY_STATION'?'主站计分':'按在站天数'):''}
+    return {code:item.code,label:item.label,weight:Number(row[`${prefix}_weight`]||0),maxScore:Number(row[`${prefix}_max_score`]||100),aggregation:aggregationOf(row,item.code)}
   })
 }
+
+export function detailDimensionText(row:any){return Number(row?.dimension_version)>=2?'八维（新）':'六维（旧口径）'}
 
 export function templateDetailRows(row:any):DetailRow[]{
   return [
     {label:'周期类型',value:detailPeriodLabel(row)},
+    {label:'维度版本',value:detailDimensionText(row)},
     {label:'状态',value:row?.status==='ACTIVE'?'可用':'停用'},
     {label:'已应用方案',value:`${row?.applied_count||0} 次`},
     {label:'加扣分上限',value:detailCapText(row)},
@@ -41,6 +52,7 @@ export function templateDetailRows(row:any):DetailRow[]{
 export function schemeDetailRows(row:any):DetailRow[]{
   return [
     {label:'周期类型',value:detailPeriodLabel(row)},
+    {label:'维度版本',value:detailDimensionText(row)},
     {label:'生效周期',value:detailEffectiveText(row)},
     {label:'版本',value:`V${row?.version??'—'}`},
     {label:'状态',value:schemeStatus(String(row?.status||''))},

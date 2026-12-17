@@ -15,6 +15,9 @@ export function templatePayload(period:TemplatePeriod,editor:Record<string,any>)
 
 export function periodOfRow(row:Record<string,any>|undefined|null):TemplatePeriod{return row?.period_type==='QUARTER'?'QUARTER':'MONTH'}
 
+/** 维度版本：1=旧六维，2=新八维；历史模板/方案没有该字段时按六维处理。 */
+export function dimensionVersionOf(row:Record<string,any>|undefined|null):1|2{return Number(row?.dimension_version)>=2?2:1}
+
 export function schemesOfPeriod(schemes:Array<Record<string,any>>,period:TemplatePeriod){
   return schemes.filter(row=>periodOfRow(row)===period)
 }

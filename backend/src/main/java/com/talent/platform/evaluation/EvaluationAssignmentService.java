@@ -15,8 +15,9 @@ import java.util.*;
 
 @Service
 public class EvaluationAssignmentService {
-  public static final Set<String> MANUAL_COMPONENTS=Set.of("MENTOR","STATION","TRAINING");
-  private static final List<String> COMPONENT_ORDER=List.of("MENTOR","STATION","TRAINING");
+  /** 需要生成评分任务的人工评分项；班主任评价（CLASS_TEACHER）指派规则待定，暂不生成任务。 */
+  public static final Set<String> MANUAL_COMPONENTS=Set.of("MENTOR","STATION","TRAINING","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER");
+  private static final List<String> COMPONENT_ORDER=List.of("MENTOR","STATION","TRAINING","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER");
   private static final Set<String> TARGET_TYPES=Set.of("ALL","BATCH","BUSINESS_UNIT");
   /** 例外清单判定：自动匹配到有效评分人的任务默认不展示。 */
   public static final String ASSIGNED="ASSIGNED",UNASSIGNED="UNASSIGNED",CONFLICT="CONFLICT",CLOSED="CLOSED";
@@ -51,6 +52,11 @@ public class EvaluationAssignmentService {
         created+=createTask(employeeId,month,"STATION",station.stationId(),effectiveDue,operator,defaults);
       }
       if(enabled(scheme,"TRAINING"))created+=createTask(employeeId,month,"TRAINING",0,effectiveDue,operator,trainingAdminIds());
+      // 八维：技能导师取档案 skill_mentor_user_id，技管老师取档案 mentor_user_id，区域经理按当期在站站点的管辖范围。
+      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createTask(employeeId,month,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
+      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createTask(employeeId,month,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
+      if(enabled(scheme,"AREA_MANAGER"))created+=createTask(employeeId,month,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(evaluation.stationPeriods(employeeId,month).stream().map(EvaluationService.StationPeriod::stationId).toList()));
+      // 班主任评价（CLASS_TEACHER）：指派规则待定，暂不生成评分任务。
     }
     for(String component:COMPONENT_ORDER)reapplyScopeRules(month,component,operator);
     return created;
@@ -78,6 +84,14 @@ public class EvaluationAssignmentService {
         }
       }
       if(enabled(scheme,"TRAINING"))created+=createQuarterTask(employeeId,key,"TRAINING",0,effectiveDue,operator,trainingAdminIds());
+      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createQuarterTask(employeeId,key,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
+      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createQuarterTask(employeeId,key,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
+      if(enabled(scheme,"AREA_MANAGER")){
+        Set<Long> stations=new LinkedHashSet<>();
+        for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
+        created+=createQuarterTask(employeeId,key,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(stations));
+      }
+      // 班主任评价（CLASS_TEACHER）：指派规则待定，暂不生成评分任务。
     }
     return created;
   }
@@ -85,6 +99,13 @@ public class EvaluationAssignmentService {
   /** 培训管理员默认评分人：所有启用且具备培训管理员角色的账号。 */
   private List<Long> trainingAdminIds(){
     return db.queryForList("select u.id from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='TRAINING_ADMIN') order by u.display_name,u.id",Long.class);
+  }
+
+  /** 区域经理默认评分人：管辖范围覆盖员工当期在站站点的启用账号。 */
+  private List<Long> areaManagerIds(Collection<Long> stations){
+    if(stations==null||stations.isEmpty())return List.of();
+    String placeholders=String.join(",",Collections.nCopies(stations.size(),"?"));
+    return db.queryForList("select u.id from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='AREA_MANAGER') and exists(select 1 from area_manager_scope s where s.user_id=u.id and s.station_id in ("+placeholders+")) order by u.display_name,u.id",Long.class,stations.toArray());
   }
 
   public List<Map<String,Object>> overview(YearMonth month){
@@ -430,7 +451,7 @@ public class EvaluationAssignmentService {
   }
 
   private String requireComponent(String component){if(!MANUAL_COMPONENTS.contains(component))throw new BusinessException(400,"仅人工评分项需要分配评分人");return component;}
-  private String roleFor(String component){return switch(component){case "MENTOR"->"MENTOR";case "STATION"->"STATION_MANAGER";case "TRAINING"->"TRAINING_ADMIN";default->throw new BusinessException(400,"不支持的评分项");};}
+  private String roleFor(String component){return switch(component){case "MENTOR","SKILL_MENTOR","TECH_MANAGER"->"MENTOR";case "STATION"->"STATION_MANAGER";case "TRAINING"->"TRAINING_ADMIN";case "AREA_MANAGER"->"AREA_MANAGER";default->throw new BusinessException(400,"不支持的评分项");};}
   private boolean enabled(Map<String,Object> scheme,String component){Object value=scheme.get(component.toLowerCase(Locale.ROOT)+"_enabled");return Boolean.TRUE.equals(value)||value instanceof Number n&&n.intValue()!=0;}
   private boolean locked(Map<String,Object> task){Object value=task.get("locked");return truthy(value);}
   private boolean quarterLocked(Map<String,Object> task){return truthy(task.get("locked"));}
