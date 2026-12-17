@@ -8,7 +8,7 @@ ALTER TABLE score_scheme
   ADD COLUMN period_type VARCHAR(10) NOT NULL DEFAULT 'MONTH' AFTER template_id,
   ADD COLUMN effective_quarter VARCHAR(7) NULL AFTER effective_month,
   ADD COLUMN quarter_bonus_cap DECIMAL(5,2) NOT NULL DEFAULT 10 AFTER bonus_cap,
-  ADD COLUMN quarter_deduction_cap DECIMAL(5,2) NOT NULL DEFAULT 10 AFTER quarter_deduction_cap;
+  ADD COLUMN quarter_deduction_cap DECIMAL(5,2) NOT NULL DEFAULT 10 AFTER quarter_bonus_cap;
 
 CREATE INDEX idx_evaluation_template_period ON evaluation_template(period_type,status,updated_at);
 CREATE INDEX idx_score_scheme_period ON score_scheme(batch_id,period_type,status,effective_month);
