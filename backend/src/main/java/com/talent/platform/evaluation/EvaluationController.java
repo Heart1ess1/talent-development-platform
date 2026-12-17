@@ -73,6 +73,8 @@ public class EvaluationController {
   public record ReopenRequest(@NotBlank String reason) {}
   public record QuarterComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
   public record QuarterAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId) {}
+  public record PeriodComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="MONTH|QUARTER") String period,YearMonth month,@Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
+  public record PeriodAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="MONTH|QUARTER") String period,YearMonth month,@Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId) {}
 
   @GetMapping("/templates")
   public ApiResponse<List<Map<String,Object>>> templates() {
@@ -282,16 +284,74 @@ public class EvaluationController {
 
   @GetMapping("/monthly/candidates")
   public ApiResponse<List<Map<String,Object>>> monthlyCandidates(@RequestParam YearMonth month,@RequestParam(required=false)Long classId,@RequestParam(required=false)Long classPositionId,@RequestParam(required=false)String keyword,@RequestParam(required=false)String status){
-    permissions.require(Permissions.EVALUATION_VIEW);var user=SecurityUtils.current();String sql="select e.id,e.employee_no,e.name,e.class_id,e.class_position_id,b.name batch_name,cls.label class_name,cp.label class_position_name,s.name station_name from employee e left join talent_batch b on b.id=e.batch_id left join dictionary_item cls on cls.id=e.class_id and cls.type_code='CLASS' left join dictionary_item cp on cp.id=e.class_position_id and cp.type_code='CLASS_POSITION' left join service_station s on s.id=e.station_id where e.status='ACTIVE'";var args=new ArrayList<Object>();
-    if("MENTORED".equals(user.dataScope())){sql+=" and (e.mentor_user_id=? or e.skill_mentor_user_id=? or exists(select 1 from evaluation_rating_task rt join evaluation_rating_reviewer rr on rr.task_id=rt.id and rr.status='ACTIVE' where rt.employee_id=e.id and rt.period_month=? and rt.status='ACTIVE' and rr.reviewer_user_id=?))";args.add(user.id());args.add(user.id());args.add(month.atDay(1));args.add(user.id());}
+    return ApiResponse.ok(candidates("MONTH",month,null,classId,classPositionId,keyword,status));
+  }
+
+  /** 月度/季度共用同一套评分面板，候选人列表与状态口径保持一致。 */
+  @GetMapping("/period/candidates")
+  public ApiResponse<List<Map<String,Object>>> periodCandidates(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long classId,@RequestParam(required=false)Long classPositionId,@RequestParam(required=false)String keyword,@RequestParam(required=false)String status){
+    boolean isQuarter="QUARTER".equals(period);
+    if(isQuarter&&quarter==null)throw new BusinessException(400,"请选择季度");
+    if(!isQuarter&&month==null)throw new BusinessException(400,"请选择月份");
+    return ApiResponse.ok(candidates(period,month,quarter,classId,classPositionId,keyword,status));
+  }
+
+  @GetMapping("/period/detail")
+  public ApiResponse<Map<String,Object>> periodDetail(@RequestParam Long employeeId,@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter){
+    permissions.require(Permissions.EVALUATION_VIEW);permissions.requireNonEmployee();
+    if("QUARTER".equals(period)){
+      if(quarter==null)throw new BusinessException(400,"请选择季度");
+      requireQuarterEmployee(employeeId,quarter);
+      return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
+    }
+    if(month==null)throw new BusinessException(400,"请选择月份");
+    requireEvaluationEmployee(employeeId,month);
+    return ApiResponse.ok(service.monthlyDetail(employeeId,month));
+  }
+
+  @PutMapping("/period/components/{component}")
+  @Transactional
+  public ApiResponse<Void> submitPeriodComponent(@PathVariable String component,@Valid @RequestBody PeriodComponentRequest q){
+    if("QUARTER".equals(q.period())){
+      if(q.quarter()==null)throw new BusinessException(400,"请选择季度");
+      submitQuarterManual(component.toUpperCase(Locale.ROOT),q.employeeId(),q.quarter(),q.scopeId(),q.score(),q.comment());
+    }else{
+      if(q.month()==null)throw new BusinessException(400,"请选择月份");
+      submitManual(component.toUpperCase(Locale.ROOT),q.employeeId(),q.month(),q.scopeId(),q.score(),q.comment());
+    }
+    return ApiResponse.ok(null);
+  }
+
+  @PostMapping("/period/adjustments")
+  @Transactional
+  public ApiResponse<Long> periodAdjustment(@Valid @RequestBody PeriodAdjustmentRequest q){
+    if("QUARTER".equals(q.period())){
+      if(q.quarter()==null)throw new BusinessException(400,"请选择季度");
+      return quarterAdjustment(new QuarterAdjustmentRequest(q.employeeId(),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId()));
+    }
+    if(q.month()==null)throw new BusinessException(400,"请选择月份");
+    return adjustment(new AdjustmentRequest(q.employeeId(),q.month(),q.type(),q.points(),q.reason(),q.evidenceFileId()));
+  }
+
+  private List<Map<String,Object>> candidates(String period,YearMonth month,String quarter,Long classId,Long classPositionId,String keyword,String status){
+    permissions.require(Permissions.EVALUATION_VIEW);boolean isQuarter="QUARTER".equals(period);var user=SecurityUtils.current();String sql="select e.id,e.employee_no,e.name,e.class_id,e.class_position_id,b.name batch_name,cls.label class_name,cp.label class_position_name,s.name station_name from employee e left join talent_batch b on b.id=e.batch_id left join dictionary_item cls on cls.id=e.class_id and cls.type_code='CLASS' left join dictionary_item cp on cp.id=e.class_position_id and cp.type_code='CLASS_POSITION' left join service_station s on s.id=e.station_id where e.status='ACTIVE'";var args=new ArrayList<Object>();
+    if("MENTORED".equals(user.dataScope())){
+      if(isQuarter){sql+=" and (e.mentor_user_id=? or e.skill_mentor_user_id=? or exists(select 1 from evaluation_quarter_rating_task qt join evaluation_quarter_rating_reviewer qr on qr.task_id=qt.id and qr.status='ACTIVE' where qt.employee_id=e.id and qt.period_key=? and qt.status='ACTIVE' and qr.reviewer_user_id=?))";args.add(user.id());args.add(user.id());args.add(quarter);args.add(user.id());}
+      else{sql+=" and (e.mentor_user_id=? or e.skill_mentor_user_id=? or exists(select 1 from evaluation_rating_task rt join evaluation_rating_reviewer rr on rr.task_id=rt.id and rr.status='ACTIVE' where rt.employee_id=e.id and rt.period_month=? and rt.status='ACTIVE' and rr.reviewer_user_id=?))";args.add(user.id());args.add(user.id());args.add(month.atDay(1));args.add(user.id());}
+    }
     if("SELF".equals(user.dataScope())){sql+=" and e.user_id=?";args.add(user.id());}
     if(classId!=null){sql+=" and e.class_id=?";args.add(classId);}
     if(classPositionId!=null){sql+=" and e.class_position_id=?";args.add(classPositionId);}
     if(keyword!=null&&!keyword.isBlank()){sql+=" and (e.name like ? or e.employee_no like ?)";String value="%"+keyword.trim()+"%";args.add(value);args.add(value);}
     sql+=" order by b.name,e.employee_no,e.id";var result=new ArrayList<Map<String,Object>>();
-    for(var employee:db.queryForList(sql,args.toArray())){Long employeeId=((Number)employee.get("id")).longValue();if("STATION_MANAGER".equals(user.role())&&!managesHistoricalStation(employeeId,month,user.id())&&!assignments.hasAnyAssignment(employeeId,month,user.id()))continue;var item=new LinkedHashMap<String,Object>(employee);try{Map<String,Object> detail=service.monthlyDetail(employeeId,month);@SuppressWarnings("unchecked") List<Map<String,Object>> components=(List<Map<String,Object>>)detail.get("components");long enabled=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))).count();long complete=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))&&!"PENDING".equals(x.get("status"))).count();boolean myPending=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))).anyMatch(this::canCurrentUserEvaluatePending);String state=Boolean.TRUE.equals(detail.get("locked"))?"PUBLISHED":myPending?"MY_PENDING":complete==enabled?"READY":"IN_PROGRESS";item.put("status",state);item.put("completedCount",complete);item.put("enabledCount",enabled);item.put("finalScore",detail.get("finalScore"));item.put("missingItems",detail.get("missingItems"));}catch(BusinessException error){item.put("status","NO_SCHEME");item.put("completedCount",0);item.put("enabledCount",0);item.put("finalScore",null);item.put("missingItems",List.of());}
+    for(var employee:db.queryForList(sql,args.toArray())){Long employeeId=((Number)employee.get("id")).longValue();if("STATION_MANAGER".equals(user.role())&&!(isQuarter?managesHistoricalQuarterStation(employeeId,quarter,user.id()):managesHistoricalStation(employeeId,month,user.id()))&&!(isQuarter?assignments.hasAnyQuarterAssignment(employeeId,quarter,user.id()):assignments.hasAnyAssignment(employeeId,month,user.id())))continue;var item=new LinkedHashMap<String,Object>(employee);try{Map<String,Object> detail=isQuarter?service.quarterDetail(employeeId,quarter):service.monthlyDetail(employeeId,month);@SuppressWarnings("unchecked") List<Map<String,Object>> components=(List<Map<String,Object>>)detail.get("components");long enabled=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))).count();long complete=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))&&!"PENDING".equals(x.get("status"))).count();boolean myPending=components.stream().filter(x->Boolean.TRUE.equals(x.get("enabled"))).anyMatch(this::canCurrentUserEvaluatePending);String state=Boolean.TRUE.equals(detail.get("locked"))?"PUBLISHED":myPending?"MY_PENDING":complete==enabled?"READY":"IN_PROGRESS";item.put("status",state);item.put("completedCount",complete);item.put("enabledCount",enabled);item.put("finalScore",detail.get("finalScore"));item.put("missingItems",detail.get("missingItems"));}catch(BusinessException error){item.put("status","NO_SCHEME");item.put("completedCount",0);item.put("enabledCount",0);item.put("finalScore",null);item.put("missingItems",List.of());}
       if(status==null||status.isBlank()||status.equals(item.get("status")))result.add(item);
-    }return ApiResponse.ok(result);
+    }return result;
+  }
+
+  private boolean managesHistoricalQuarterStation(Long employeeId,String quarter,Long userId){
+    for(Long stationId:db.queryForList("select distinct station_id from station_manager_scope where user_id=?",Long.class,userId))if(service.quarterStationApplies(employeeId,quarter,stationId))return true;
+    return false;
   }
 
   @PutMapping("/monthly/components/{component}")
@@ -391,7 +451,8 @@ public class EvaluationController {
 
   @GetMapping("/quarter/detail")
   public ApiResponse<Map<String,Object>> quarterDetail(@RequestParam Long employeeId,@RequestParam @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter){
-    permissions.require(Permissions.EVALUATION_VIEW);permissions.requireEmployee(employeeId);
+    permissions.require(Permissions.EVALUATION_VIEW);
+    requireQuarterEmployee(employeeId,quarter);
     permissions.requireNonEmployee();
     return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
   }
@@ -399,17 +460,24 @@ public class EvaluationController {
   @PutMapping("/quarter/components/{component}")
   @Transactional
   public ApiResponse<Void> submitQuarterComponent(@PathVariable String component,@Valid @RequestBody QuarterComponentRequest q){
+    submitQuarterManual(component.toUpperCase(Locale.ROOT),q.employeeId(),q.quarter(),q.scopeId(),q.score(),q.comment());
+    return ApiResponse.ok(null);
+  }
+
+  private void submitQuarterManual(String code,Long employeeId,String quarter,Long requestedScopeId,BigDecimal score,String comment){
     permissions.require(Permissions.EVALUATION_SUBMIT);
-    String code=component.toUpperCase(Locale.ROOT);
     if(!Set.of("MENTOR","STATION","TRAINING").contains(code))throw new BusinessException(400,"季度评价只支持导师、站点、培训评分项");
     String role=SecurityUtils.current().role(),expected=switch(code){case "MENTOR"->"MENTOR";case "STATION"->"STATION_MANAGER";default->"TRAINING_ADMIN";};
     if(!expected.equals(role)&&!List.of("ADMIN","SUPER_ADMIN").contains(role))throw new BusinessException(403,"当前角色不能提交该季度评分项");
     long scopeId=0L;
-    if("STATION".equals(code)){if(q.scopeId()==null||!service.quarterStationApplies(q.employeeId(),q.quarter(),q.scopeId()))throw new BusinessException(400,"请选择该员工本季度实际所在站点");scopeId=q.scopeId();}
-    else permissions.requireEmployee(q.employeeId());
-    service.submitQuarterComponent(q.employeeId(),q.quarter(),code,scopeId,q.score(),q.comment(),SecurityUtils.current().id());
-    audit.log("SUBMIT_QUARTER_COMPONENT","EMPLOYEE",q.employeeId(),null,Map.of("quarter",q.quarter(),"component",code,"scopeId",scopeId,"score",q.score(),"comment",q.comment()));
-    return ApiResponse.ok(null);
+    if("STATION".equals(code)){if(requestedScopeId==null||!service.quarterStationApplies(employeeId,quarter,requestedScopeId))throw new BusinessException(400,"请选择该员工本季度实际所在站点");scopeId=requestedScopeId;}
+    boolean explicitTask=assignments.hasQuarterTask(employeeId,quarter,code,scopeId);
+    boolean admin=List.of("ADMIN","SUPER_ADMIN").contains(role);
+    // 已生成季度评分任务时以指派名单为准（含就地补人）；未生成任务的历史季度沿用关系推导。
+    if(explicitTask){if(!admin&&!assignments.isQuarterAssigned(employeeId,quarter,code,scopeId,SecurityUtils.current().id()))throw new BusinessException(403,"该季度评分任务未分配给当前用户");}
+    else if(!"STATION".equals(code))permissions.requireEmployee(employeeId);
+    service.submitQuarterComponent(employeeId,quarter,code,scopeId,score,comment,SecurityUtils.current().id());
+    audit.log("SUBMIT_QUARTER_COMPONENT","EMPLOYEE",employeeId,null,Map.of("quarter",quarter,"component",code,"scopeId",scopeId,"score",score,"comment",comment));
   }
 
   @PostMapping("/quarter/adjustments")
@@ -496,6 +564,7 @@ public class EvaluationController {
   private void replaceSourceWeights(String table,String ownerColumn,Long ownerId,List<SourceWeightRequest> exams,List<SourceWeightRequest> tasks){db.update("delete from "+table+" where "+ownerColumn+"=?",ownerId);for(var entry:sourceWeightMap(exams,"exam_plan").entrySet())db.update("insert into "+table+"("+ownerColumn+",component_type,source_id,weight) values(?,'EXAM',?,?)",ownerId,entry.getKey(),entry.getValue());for(var entry:sourceWeightMap(tasks,"challenge_task").entrySet())db.update("insert into "+table+"("+ownerColumn+",component_type,source_id,weight) values(?,'TASK',?,?)",ownerId,entry.getKey(),entry.getValue());}
   private boolean managesHistoricalStation(Long employeeId,YearMonth month,Long userId){for(var period:service.stationPeriods(employeeId,month)){Integer count=db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,period.stationId(),userId);if(count!=null&&count>0)return true;}return false;}
   private void requireEvaluationEmployee(Long employeeId,YearMonth month){if(assignments.hasAnyAssignment(employeeId,month,SecurityUtils.current().id()))return;if("STATION_MANAGER".equals(SecurityUtils.current().role())){if(!managesHistoricalStation(employeeId,month,SecurityUtils.current().id()))throw new BusinessException(403,"无权访问该员工当月站点评价");}else permissions.requireEmployee(employeeId);}
+  private void requireQuarterEmployee(Long employeeId,String quarter){if(assignments.hasAnyQuarterAssignment(employeeId,quarter,SecurityUtils.current().id()))return;if("STATION_MANAGER".equals(SecurityUtils.current().role())){if(!managesHistoricalQuarterStation(employeeId,quarter,SecurityUtils.current().id()))throw new BusinessException(403,"无权访问该员工本季度站点评价");}else permissions.requireEmployee(employeeId);}
   @SuppressWarnings("unchecked") private boolean canCurrentUserEvaluatePending(Map<String,Object> component){boolean personal=Boolean.TRUE.equals(component.get("personalOpportunity"));if(!"PENDING".equals(component.get("status"))&&!personal)return false;String code=Objects.toString(component.get("code"),"");Object raw=component.get("breakdown");List<?> entries=raw instanceof List<?> list?list:List.of();if("TRAINING".equals(code)){if(Boolean.TRUE.equals(component.get("canEvaluate")))return true;return "TRAINING_ADMIN".equals(SecurityUtils.current().role())&&numberOrZero(component.get("requiredCount"))==1&&entries.isEmpty();}return entries.stream().filter(Map.class::isInstance).map(x->(Map<String,Object>)x).anyMatch(x->Boolean.TRUE.equals(x.get("canEvaluate"))&&(personal||"PENDING".equals(x.get("status"))));}
   private long numberOrZero(Object value){return value instanceof Number number?number.longValue():0;}
   private static String blankToNull(String value){return value==null||value.isBlank()?null:value.trim();}

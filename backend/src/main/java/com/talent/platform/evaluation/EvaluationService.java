@@ -138,9 +138,9 @@ public class EvaluationService {
     SourceAggregate task=taskAggregate(employee,from,to,scheme);
     Map<String,Object> defense=defenseEnabled?quarterDefense(employee,key):null;
     Map<String,List<Map<String,Object>>> manual=quarterScores(employee,key);
-    ManualAggregate mentor=quarterMentorAggregate(employee,manual.getOrDefault("MENTOR",List.of()));
-    StationAggregate station=quarterStationAggregate(employee,start,end,manual.getOrDefault("STATION",List.of()));
-    ManualAggregate training=quarterTrainingAggregate(manual.getOrDefault("TRAINING",List.of()));
+    ManualAggregate mentor=quarterMentorAggregate(employee,key,manual.getOrDefault("MENTOR",List.of()));
+    StationAggregate station=quarterStationAggregate(employee,key,start,end,manual.getOrDefault("STATION",List.of()));
+    ManualAggregate training=quarterTrainingAggregate(employee,key,manual.getOrDefault("TRAINING",List.of()));
     Map<String,BigDecimal> sourceScores=new LinkedHashMap<>();
     sourceScores.put("EXAM",exam.score());sourceScores.put("TASK",task.score());
     sourceScores.put("MENTOR",mentor.score());sourceScores.put("STATION",station.score());sourceScores.put("TRAINING",training.score());
@@ -184,6 +184,7 @@ public class EvaluationService {
     snapshot.put("adjustments",quarterAdjustments(employee,key));snapshot.put("finalScore",finalScore);snapshot.put("missingItems",missing);
     var detail=new LinkedHashMap<String,Object>(snapshot);
     detail.put("employeeId",employee);detail.put("locked",isQuarterLocked(employee,key));
+    detail.put("period","QUARTER");detail.put("periodKey",key);
     return new QuarterCalculation(number(scheme.get("id")).longValue(),detail,effectiveScores,bonus,deduction,finalScore,sourceScores.get("DEFENSE"),missing,toJson(snapshot));
   }
 
@@ -349,7 +350,7 @@ public class EvaluationService {
       }
     }
     Map<String,Object> detail = new LinkedHashMap<>();
-    detail.put("employeeId", employeeId); detail.put("month", month.toString()); detail.put("schemeId", scheme.get("id")); detail.put("schemeVersion", scheme.get("version")); detail.put("templateId",scheme.get("template_id"));detail.put("templateName",scheme.get("template_name"));detail.put("locked", locked);
+    detail.put("employeeId", employeeId); detail.put("month", month.toString()); detail.put("period","MONTH"); detail.put("periodKey", month.toString()); detail.put("schemeId", scheme.get("id")); detail.put("schemeVersion", scheme.get("version")); detail.put("templateId",scheme.get("template_id"));detail.put("templateName",scheme.get("template_name"));detail.put("locked", locked);
     detail.put("pendingRevision",pendingRevision); detail.put("components", components); detail.put("bonus", bonus); detail.put("deduction", deduction); detail.put("finalScore", finalScore); detail.put("missingItems", missing);
     String snapshot = toJson(Map.of("schemeId", scheme.get("id"), "schemeVersion", scheme.get("version"), "components", components));
     return new MonthlyCalculation(number(scheme.get("id")).longValue(), detail, effectiveScores, bonus, deduction, finalScore, missing, snapshot);
@@ -527,7 +528,9 @@ public class EvaluationService {
       result.computeIfAbsent(String.valueOf(row.get("evaluator_type")),ignored->new ArrayList<>()).add(row);
     return result;
   }
-  private ManualAggregate quarterMentorAggregate(Long employeeId,List<Map<String,Object>> rows){
+  private ManualAggregate quarterMentorAggregate(Long employeeId,String key,List<Map<String,Object>> rows){
+    ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"MENTOR",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"MENTOR");
     Map<String,Object> employee=db.queryForMap("select e.mentor_user_id,e.skill_mentor_user_id,m.display_name mentor_name,sm.display_name skill_mentor_name from employee e left join sys_user m on m.id=e.mentor_user_id left join sys_user sm on sm.id=e.skill_mentor_user_id where e.id=?",employeeId);
     Map<Long,String> expected=new LinkedHashMap<>();
     if(employee.get("mentor_user_id")!=null)expected.put(number(employee.get("mentor_user_id")).longValue(),Objects.toString(employee.get("mentor_name"),"导师"));
@@ -543,12 +546,14 @@ public class EvaluationService {
     }
     return new ManualAggregate(EvaluationRules.completedAverage(scores,expected.size()),EvaluationRules.average(scores),entries,expected.size(),scores.size());
   }
-  private ManualAggregate quarterTrainingAggregate(List<Map<String,Object>> rows){
+  private ManualAggregate quarterTrainingAggregate(Long employeeId,String key,List<Map<String,Object>> rows){
+    ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"TRAINING",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"TRAINING_ADMIN");
     Map<String,Object> row=rows.isEmpty()?null:rows.get(rows.size()-1);var entries=new ArrayList<Map<String,Object>>();
     if(row!=null){var item=manualEntry(row);item.put("canEvaluate",List.of("TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(SecurityUtils.current().role()));entries.add(item);}
     return new ManualAggregate(row==null?null:decimal(row,"score"),row==null?null:decimal(row,"score"),entries,1,row==null?0:1);
   }
-  private StationAggregate quarterStationAggregate(Long employeeId,YearMonth start,YearMonth end,List<Map<String,Object>> rows){
+  private StationAggregate quarterStationAggregate(Long employeeId,String key,YearMonth start,YearMonth end,List<Map<String,Object>> rows){
     Map<Long,Long> days=new LinkedHashMap<>();Map<Long,String> names=new LinkedHashMap<>();
     for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:stationPeriods(employeeId,month)){days.merge(period.stationId(),period.days(),Long::sum);names.putIfAbsent(period.stationId(),period.name());}
     long totalDays=days.values().stream().mapToLong(Long::longValue).sum();
@@ -558,12 +563,30 @@ public class EvaluationService {
     for(var entry:days.entrySet()){
       BigDecimal weight=totalDays==0?BigDecimal.ZERO:new BigDecimal(entry.getValue()).multiply(new BigDecimal("100")).divide(new BigDecimal(totalDays),8,RoundingMode.HALF_UP);
       List<Map<String,Object>> ratings=byStation.getOrDefault(entry.getKey(),List.of());
-      BigDecimal score=EvaluationRules.average(ratings.stream().map(x->decimal(x,"score")).toList());
-      boolean canEvaluate="STATION_MANAGER".equals(SecurityUtils.current().role())&&db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,entry.getKey(),SecurityUtils.current().id())>0;
+      ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"STATION",entry.getKey());
+      BigDecimal score;List<Map<String,Object>> evaluationEntries;boolean canEvaluate;int reviewerCount,submittedCount;
+      if(plan.explicit()){
+        ManualAggregate assigned=assignedAggregate(plan,ratings,"STATION_MANAGER");
+        score=assigned.score();evaluationEntries=assigned.entries();canEvaluate=evaluationEntries.stream().anyMatch(x->Boolean.TRUE.equals(x.get("canEvaluate")));
+        reviewerCount=assigned.required();submittedCount=assigned.submitted();
+      }else{
+        score=EvaluationRules.average(ratings.stream().map(x->decimal(x,"score")).toList());
+        evaluationEntries=ratings.stream().map(this::manualEntry).toList();
+        canEvaluate="STATION_MANAGER".equals(SecurityUtils.current().role())&&db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,entry.getKey(),SecurityUtils.current().id())>0;
+        reviewerCount=evaluationEntries.size();submittedCount=evaluationEntries.size();
+      }
       if(weight.compareTo(BigDecimal.ZERO)>0){required++;if(score==null)complete=false;else{submitted++;total=total.add(score.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP));}}
-      var item=new LinkedHashMap<String,Object>();item.put("stationId",entry.getKey());item.put("stationName",names.get(entry.getKey()));item.put("days",entry.getValue());item.put("weight",weight.setScale(2,RoundingMode.HALF_UP));item.put("score",score);item.put("status",weight.compareTo(BigDecimal.ZERO)==0?"IGNORED":score==null?"PENDING":"SUBMITTED");item.put("evaluations",ratings.stream().map(this::manualEntry).toList());item.put("reviewerCount",ratings.size());item.put("submittedCount",ratings.size());item.put("canEvaluate",canEvaluate);entries.add(item);
+      var item=new LinkedHashMap<String,Object>();item.put("stationId",entry.getKey());item.put("stationName",names.get(entry.getKey()));item.put("days",entry.getValue());item.put("weight",weight.setScale(2,RoundingMode.HALF_UP));item.put("score",score);item.put("status",weight.compareTo(BigDecimal.ZERO)==0?"IGNORED":score==null?"PENDING":"SUBMITTED");item.put("evaluations",evaluationEntries);item.put("reviewerCount",reviewerCount);item.put("submittedCount",submittedCount);item.put("canEvaluate",canEvaluate);entries.add(item);
     }
     return new StationAggregate(complete&&required>0?total.setScale(2,RoundingMode.HALF_UP):null,entries,"AUTO_BY_DAYS",required,submitted);
+  }
+  /** 季度评分任务存在时按显式指派评分人聚合；没有任务时沿用导师关系与站点负责人推导。 */
+  private ReviewerPlan quarterReviewerPlan(Long employeeId,String key,String component,long scopeId){
+    var tasks=db.queryForList("select id from evaluation_quarter_rating_task where employee_id=? and period_key=? and component_type=? and scope_id=? and status='ACTIVE'",employeeId,key,component,scopeId);
+    if(tasks.isEmpty())return new ReviewerPlan(false,new LinkedHashMap<>());
+    Long taskId=number(tasks.get(0).get("id")).longValue();Map<Long,String> reviewers=new LinkedHashMap<>();
+    for(var row:db.queryForList("select u.id,u.display_name from evaluation_quarter_rating_reviewer r join sys_user u on u.id=r.reviewer_user_id where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id",taskId))reviewers.put(number(row.get("id")).longValue(),Objects.toString(row.get("display_name"),"评分人"));
+    return new ReviewerPlan(true,reviewers);
   }
   private Map<String,Object> quarterDefense(Long employee,String key){
     var rows=db.queryForList("select d.id,d.score,d.full_score,d.version,d.session_id,s.stage_no from defense_result d join defense_session s on s.id=d.session_id join employee e on e.id=d.employee_id where d.employee_id=? and s.talent_batch_id=e.batch_id and s.period_key=? and d.status='PUBLISHED' order by d.version desc,d.id desc limit 1",employee,key);

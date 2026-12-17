@@ -86,6 +86,8 @@ class EvaluationAutomationIntegrationTest {
     evaluations.publishScheme(quarterScheme);
     assertThat(drafts("QUARTER",quarter)).isEqualTo(1);
     assertThat(db.queryForObject("select count(*) from evaluation_rating_task where employee_id=? and period_month between ? and ?",Integer.class,employee,YearMonth.of(2027,1).atDay(1),YearMonth.of(2027,3).atEndOfMonth())).isZero();
+    assertThat(db.queryForObject("select count(*) from evaluation_quarter_rating_task where employee_id=? and period_key=?",Integer.class,employee,quarter)).isEqualTo(1);
+    assertThat(db.queryForObject("select count(*) from evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id where t.employee_id=? and t.period_key=? and r.reviewer_user_id=? and r.status='ACTIVE'",Integer.class,employee,quarter,mentor)).isEqualTo(1);
     db.update("delete from score_summary where employee_id=? and summary_type='QUARTER'",employee);
     login(mentor);
     evaluations.submitQuarterComponent("MENTOR",new EvaluationController.QuarterComponentRequest(employee,quarter,null,new BigDecimal("85"),"季度评分"));

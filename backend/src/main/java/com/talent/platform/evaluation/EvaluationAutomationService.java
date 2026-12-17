@@ -28,8 +28,9 @@ public class EvaluationAutomationService {
     long operator=SecurityUtils.current().id();
     int created=0;
     if("QUARTER".equals(String.valueOf(scheme.get("period_type")))){
-      // 季度评价不使用月度评分任务，只补季度草稿。
+      String key=start.getYear()+"-Q"+((start.getMonthValue()-1)/3+1);
       created+=evaluation.generateQuarter(start.getYear(),(start.getMonthValue()-1)/3+1,batchId);
+      created+=assignments.generateQuarter(key,dueOf(EvaluationService.quarterEnd(key)),operator);
     }else{
       created+=evaluation.generateMonth(start,batchId);
       created+=assignments.generateMonth(start,dueOf(start),operator);

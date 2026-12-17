@@ -73,7 +73,10 @@
   - `MENTOR` 只能提交 `MENTOR` 评分项。
   - `STATION_MANAGER` 只能提交 `STATION` 评分项。
 - `TRAINING_ADMIN` 只能提交 `TRAINING` 评分项。
-- 当某月已生成显式评分任务时，人工评分还必须校验当前账号是否为该任务的有效评分人；显式分配优先于旧的导师/站点数据范围推导。没有显式任务的历史月份继续按原数据范围兼容。
+- 当某月或某季度已生成显式评分任务时，人工评分还必须校验当前账号是否为该任务的有效评分人；显式分配优先于旧的导师/站点数据范围推导。没有显式任务的历史周期继续按原数据范围兼容。
+- 评分人默认自动指派：`MENTOR` 取员工技术导师与技能导师，`STATION` 取当期实际在站站点的启用站点负责人，`TRAINING` 取所有启用的培训管理员；账号必须启用且具备对应角色。`EXAM`、`TASK`、`DEFENSE` 自动汇总，不产生评分任务。
+- “调整评分人”页与 `/evaluation/assignments/exceptions` 只返回例外：`UNASSIGNED`（按默认关系匹配不到评分人）与 `CONFLICT`（评分人停用或角色变更）。自动指派成功的任务默认不展示，`includeAll=true` 时可查看全部任务用于核对。
+- 例外任务就地补人/换人需要 `evaluation:manage`：月度使用 `PUT /evaluation/assignments/reviewers`，季度使用 `PUT /evaluation/assignments/quarter/reviewers`。调整后按新的指派名单重算未发布草稿，已发布周期保持锁定。
 - 评分人范围配置需要 `evaluation:manage`；全员、批次、板块规则只会选择与评分项角色匹配的启用账号，匹配优先级为板块、批次、全员，已发布月份保持锁定。
 - 季度评价与月度评价权限一致：季度评分项提交沿用 `evaluation:submit` 与 `MENTOR`/`STATION_MANAGER`/`TRAINING_ADMIN` 角色限制（管理员可代录），季度汇总的生成与发布使用 `evaluation:manage`，重开仅 `ADMIN`、`SUPER_ADMIN`。季度方案只匹配 `period_type='QUARTER'` 的方案，不回退月度方案。
 - 季度答辩场次、成绩、导入和导出恢复使用 `evaluation:manage`，与月度答辩任务互不影响；季度评价已发布时修改答辩成绩会生成季度关联修订草稿，由关联修订审核流程处理。
@@ -125,10 +128,10 @@
 | 培养计划 / 任务跟踪 | `/training-plans/tracking` | 已登录，按员工数据范围查询任务执行情况；评分人、评分进度和最终分数均为只读信息。 |
 | 培养计划 / 任务评分 | `/task-scoring` | `task:score`；全局评分管理角色查看全部任务，导师和服务站负责人只查看本人评分任务，评分操作还必须校验本人被分配。 |
 | 综合评价 / 评价工作台 | `/evaluation/workbench` | `evaluation:view`；员工自动转到“我的评价”。 |
-| 综合评价 / 调整评分人 | `/evaluation/assignments` | `evaluation:manage`；菜单已收进评价页的“调整评分人”按钮。仅服务月度导师/站点/培训人工评分项（季度评价无需分配）。方案发布或每月初自动生成任务并预填默认评分人，本页只用于纠正异常分配；未分配任务会导致提交被拒（403）。 |
+| 综合评价 / 调整评分人 | `/evaluation/assignments` | `evaluation:manage`；菜单已收进评价页的“调整评分人”按钮。仅用于系统匹配不到评分人时：默认只列例外（未分配/评分人失效），自动指派成功的任务不展示，可打开“查看全部任务”核对；支持月度与季度切换，并可就地补人或换人。 |
 | 综合评价 / 评分任务详情 | `/evaluation/assignments/:id` | `evaluation:manage`；只读查看员工任务的匹配依据、每位评分人的提交和个人分数。 |
 | 综合评价 / 我的评分任务 | `/evaluation/my-tasks` | `evaluation:submit`；仅显示明确分配给当前账号的任务。 |
-| 综合评价 / 评价 | `/evaluation` | `evaluation:view`；页面顶部切换月度（`?period=month`，默认）与季度（`?period=quarter`），人工录分还需 `evaluation:submit`，员工自动转到“我的评价”。旧地址 `/evaluation/monthly`、`/evaluation/quarter` 重定向到对应周期。 |
+| 综合评价 / 评价 | `/evaluation` | `evaluation:view`；页面顶部切换月度（`?period=month`，默认）与季度（`?period=quarter`），两种周期使用同一套打分面板、提交与校验，差异只在周期选择与周期字段；人工录分还需 `evaluation:submit`，员工自动转到“我的评价”。旧地址 `/evaluation/monthly`、`/evaluation/quarter` 重定向到对应周期。 |
 | 综合评价 / 加减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销，任务里选择月度或季度。 |
 | 综合评价 / 我的加分申报 | `/evaluation/my-adjustments` | `evaluation:view` + 角色 `EMPLOYEE`，只显示本人参与的任务和申报。 |
 | 综合评价 / 答辩 | `/evaluation/defenses` | `evaluation:manage`；页面顶部切换月度答辩任务（默认）与季度答辩场次（`?period=quarter`），旧地址 `/evaluation/defenses/quarter` 重定向。 |
