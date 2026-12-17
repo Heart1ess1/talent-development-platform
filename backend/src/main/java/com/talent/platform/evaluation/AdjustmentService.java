@@ -1,5 +1,6 @@
 package com.talent.platform.evaluation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.talent.platform.common.BusinessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,10 +28,16 @@ public class AdjustmentService {
 
   public record ClaimSubmission(Long employeeId,Long categoryId,String content,Long evidenceFileId){}
 
+  /** 参与范围：全部员工（所属批次）、按批次/板块/班级筛选、手动挑选，多种方式取并集。 */
+  public record Scope(boolean all,List<Long> batchIds,List<Long> businessUnitIds,List<Long> classIds,List<Long> employeeIds){
+    public static Scope manual(List<Long> employeeIds){return new Scope(false,List.of(),List.of(),List.of(),employeeIds);}
+  }
+
   public Map<String,Object> task(long id,boolean lock){
     var rows=db.queryForList("select t.*,b.name batch_name,u.display_name creator_name from adjustment_task t join talent_batch b on b.id=t.talent_batch_id join sys_user u on u.id=t.created_by where t.id=?"+(lock?" for update":""),id);
     if(rows.isEmpty())throw new BusinessException(404,"加减分任务不存在");
     var task=new LinkedHashMap<>(rows.get(0));
+    task.put("scope",parseScope(task.get("scope_snapshot")));
     task.put("categories",db.queryForList("select c.* from adjustment_task_category tc join evaluation_adjustment_category c on c.id=tc.category_id where tc.task_id=? order by c.sort_order,c.id",id));
     task.put("participants",db.queryForList("select * from adjustment_task_participant where task_id=? order by employee_no_snapshot",id));
     task.put("participantCount",db.queryForObject("select count(*) from adjustment_task_participant where task_id=?",Integer.class,id));
@@ -65,27 +72,31 @@ public class AdjustmentService {
   }
 
   @Transactional
-  public Long create(String title,String adjustType,String periodType,String periodKey,Long batchId,LocalDateTime deadline,Integer maxClaims,String note,List<Long> categoryIds,List<Long> employeeIds,Object scopeSnapshot,Long operator){
+  public Long create(String title,String adjustType,String periodType,String periodKey,Long batchId,LocalDateTime deadline,Integer maxClaims,String note,List<Long> categoryIds,Scope scope,Long operator){
     String type=normalizePeriodKey(periodType,periodKey);String normalizedPeriodType="QUARTER".equals(periodType)?"QUARTER":"MONTH";
     validateCategories(adjustType,categoryIds);
-    db.update("insert into adjustment_task(title,adjust_type,period_type,period_key,talent_batch_id,scope_snapshot,deadline,max_claims_per_employee,note,created_by) values(?,?,?,?,?,cast(? as json),?,?,?,?)",
-      title.trim(),adjustType,normalizedPeriodType,type,batchId,encode(scopeSnapshot),deadline,maxClaims==null||maxClaims<1?3:maxClaims,note,operator);
+    if(scope==null)scope=Scope.manual(List.of());
+    List<Long> participants=resolveScope(batchId,scope,true);
+    db.update("insert into adjustment_task(title,adjust_type,period_type,period_key,talent_batch_id,scope_mode,scope_snapshot,deadline,max_claims_per_employee,note,created_by) values(?,?,?,?,?,?,cast(? as json),?,?,?,?)",
+      title.trim(),adjustType,normalizedPeriodType,type,batchId,scopeMode(scope),encode(scopeJson(scope,participants.size())),deadline,maxClaims==null||maxClaims<1?3:maxClaims,note,operator);
     Long id=db.queryForObject("select last_insert_id()",Long.class);
-    saveCategories(id,categoryIds);saveParticipants(id,batchId,employeeIds);
+    saveCategories(id,categoryIds);saveParticipants(id,participants);
     return id;
   }
 
   @Transactional
-  public void update(Long id,String title,String adjustType,String periodType,String periodKey,Long batchId,LocalDateTime deadline,Integer maxClaims,String note,List<Long> categoryIds,List<Long> employeeIds,Object scopeSnapshot,Integer version,Long operator){
+  public void update(Long id,String title,String adjustType,String periodType,String periodKey,Long batchId,LocalDateTime deadline,Integer maxClaims,String note,List<Long> categoryIds,Scope scope,Integer version,Long operator){
     var task=task(id,true);
     if(!"DRAFT".equals(task.get("status")))throw new BusinessException(409,"只有草稿任务可以编辑");
     checkVersion(task,version);
     String type=normalizePeriodKey(periodType,periodKey);String normalizedPeriodType="QUARTER".equals(periodType)?"QUARTER":"MONTH";
     validateCategories(adjustType,categoryIds);
-    db.update("update adjustment_task set title=?,adjust_type=?,period_type=?,period_key=?,talent_batch_id=?,scope_snapshot=cast(? as json),deadline=?,max_claims_per_employee=?,note=?,version=version+1 where id=?",
-      title.trim(),adjustType,normalizedPeriodType,type,batchId,encode(scopeSnapshot),deadline,maxClaims==null||maxClaims<1?3:maxClaims,note,id);
+    if(scope==null)scope=Scope.manual(List.of());
+    List<Long> participants=resolveScope(batchId,scope,true);
+    db.update("update adjustment_task set title=?,adjust_type=?,period_type=?,period_key=?,talent_batch_id=?,scope_mode=?,scope_snapshot=cast(? as json),deadline=?,max_claims_per_employee=?,note=?,version=version+1 where id=?",
+      title.trim(),adjustType,normalizedPeriodType,type,batchId,scopeMode(scope),encode(scopeJson(scope,participants.size())),deadline,maxClaims==null||maxClaims<1?3:maxClaims,note,id);
     db.update("delete from adjustment_task_category where task_id=?",id);saveCategories(id,categoryIds);
-    db.update("delete from adjustment_task_participant where task_id=?",id);saveParticipants(id,batchId,employeeIds);
+    db.update("delete from adjustment_task_participant where task_id=?",id);saveParticipants(id,participants);
   }
 
   private void checkVersion(Map<String,Object> task,Integer version){if(version!=null&&((Number)task.get("version")).intValue()!=version)throw new BusinessException(409,"任务已更新，请刷新");}
@@ -102,18 +113,68 @@ public class AdjustmentService {
 
   private void saveCategories(Long task,List<Long> categoryIds){for(Long id:new LinkedHashSet<>(categoryIds))db.update("insert into adjustment_task_category(task_id,category_id) values(?,?)",task,id);}
 
-  private void saveParticipants(Long task,Long batchId,List<Long> employeeIds){
-    if(employeeIds==null||employeeIds.isEmpty())throw new BusinessException(400,"请选择参与员工");
-    String batchName=db.queryForObject("select name from talent_batch where id=?",String.class,batchId);
-    for(Long employee:new LinkedHashSet<>(employeeIds)){
-      var rows=db.queryForList("select e.employee_no,e.name,e.batch_id,bu.name business_unit_name,c.label class_name from employee e left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item c on c.id=e.class_id where e.id=? and e.status='ACTIVE'",employee);
+  private void saveParticipants(Long task,List<Long> employeeIds){
+    for(Long employee:employeeIds){
+      var rows=db.queryForList("select e.employee_no,e.name,b.name batch_name,bu.name business_unit_name,c.label class_name from employee e join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item c on c.id=e.class_id where e.id=? and e.status='ACTIVE'",employee);
       if(rows.isEmpty())throw new BusinessException(400,"参与员工不存在或已停用");
       var row=rows.get(0);
-      if(!Objects.equals(number(row.get("batch_id")),batchId))throw new BusinessException(400,"参与员工不属于所选培养批次");
       db.update("insert into adjustment_task_participant(task_id,employee_id,employee_no_snapshot,employee_name_snapshot,batch_name_snapshot,business_unit_name_snapshot,class_name_snapshot) values(?,?,?,?,?,?,?)",
-        task,employee,row.get("employee_no"),row.get("name"),batchName,row.get("business_unit_name"),row.get("class_name"));
+        task,employee,row.get("employee_no"),row.get("name"),row.get("batch_name"),row.get("business_unit_name"),row.get("class_name"));
     }
   }
+
+  /** 解析参与范围，返回去重后的在职员工；strict 为真且结果为空时拒绝保存。 */
+  private List<Long> resolveScope(Long owningBatch,Scope scope,boolean strict){
+    Set<Long> ids=new LinkedHashSet<>();
+    if(scope==null)scope=new Scope(false,List.of(),List.of(),List.of(),List.of());
+    if(scope.all()){
+      if(owningBatch==null)throw new BusinessException(400,"选择全部员工前请先选择培养批次");
+      ids.addAll(db.queryForList("select id from employee where status='ACTIVE' and batch_id=?",Long.class,owningBatch));
+    }
+    if(!scope.batchIds().isEmpty()||!scope.businessUnitIds().isEmpty()||!scope.classIds().isEmpty()){
+      var sql=new StringBuilder("select id from employee where status='ACTIVE'");var args=new ArrayList<Object>();
+      List<Long> batchFilter=scope.batchIds().isEmpty()?(owningBatch==null?List.of():List.of(owningBatch)):scope.batchIds();
+      appendIn(sql,args,"batch_id",batchFilter);appendIn(sql,args,"business_unit_id",scope.businessUnitIds());appendIn(sql,args,"class_id",scope.classIds());
+      ids.addAll(db.queryForList(sql.toString(),Long.class,args.toArray()));
+    }
+    for(Long employee:new LinkedHashSet<>(scope.employeeIds())){
+      Integer active=db.queryForObject("select count(*) from employee where id=? and status='ACTIVE'",Integer.class,employee);
+      if(active==null||active==0)throw new BusinessException(400,"手动选择的员工不存在或已停用");
+      ids.add(employee);
+    }
+    if(strict&&ids.isEmpty())throw new BusinessException(400,"参与范围没有匹配到任何在职员工，请调整范围条件");
+    return new ArrayList<>(ids);
+  }
+
+  private void appendIn(StringBuilder sql,List<Object> args,String column,List<Long> values){
+    if(values==null||values.isEmpty())return;
+    sql.append(" and ").append(column).append(" in (").append(String.join(",",Collections.nCopies(values.size(),"?"))).append(")");
+    args.addAll(values);
+  }
+
+  private String scopeMode(Scope scope){
+    List<String> parts=new ArrayList<>();
+    if(scope.all())parts.add("ALL");
+    if(!scope.batchIds().isEmpty()||!scope.businessUnitIds().isEmpty()||!scope.classIds().isEmpty())parts.add("FILTER");
+    if(!scope.employeeIds().isEmpty())parts.add("MANUAL");
+    return parts.isEmpty()?"MANUAL":String.join("+",parts);
+  }
+
+  private Map<String,Object> scopeJson(Scope scope,int resolvedCount){
+    Map<String,Object> value=new LinkedHashMap<>();
+    value.put("all",scope.all());value.put("batchIds",scope.batchIds());value.put("businessUnitIds",scope.businessUnitIds());value.put("classIds",scope.classIds());value.put("employeeIds",scope.employeeIds());value.put("resolvedCount",resolvedCount);
+    return value;
+  }
+
+  private Scope parseScope(Object snapshot){
+    if(snapshot==null)return new Scope(false,List.of(),List.of(),List.of(),List.of());
+    try{
+      JsonNode node=json.readTree(String.valueOf(snapshot));
+      return new Scope(node.path("all").asBoolean(false),longList(node.path("batchIds")),longList(node.path("businessUnitIds")),longList(node.path("classIds")),longList(node.path("employeeIds")));
+    }catch(Exception error){throw new IllegalStateException("参与范围快照解析失败",error);}
+  }
+
+  private List<Long> longList(JsonNode node){var list=new ArrayList<Long>();node.forEach(item->list.add(item.asLong()));return list;}
 
   @Transactional
   public void publish(Long id,Integer version){
@@ -122,16 +183,23 @@ public class AdjustmentService {
     checkVersion(task,version);
     @SuppressWarnings("unchecked") var categories=(List<Map<String,Object>>)task.get("categories");
     if(categories.isEmpty())throw new BusinessException(400,"请先选择加减分类别");
-    if(((Number)task.get("participantCount")).intValue()==0)throw new BusinessException(400,"请先选择参与员工");
+    Scope scope=parseScope(task.get("scope_snapshot"));
+    List<Long> participants=resolveScope(number(task.get("talent_batch_id")),scope,true);
+    db.update("delete from adjustment_task_participant where task_id=?",id);
+    saveParticipants(id,participants);
     requirePublishedScheme(task);
-    db.update("update adjustment_task set status='PUBLISHED',version=version+1 where id=?",id);
+    db.update("update adjustment_task set scope_mode=?,scope_snapshot=cast(? as json),status='PUBLISHED',version=version+1 where id=?",scopeMode(scope),encode(scopeJson(scope,participants.size())),id);
   }
 
   private void requirePublishedScheme(Map<String,Object> task){
     String periodType=String.valueOf(task.get("period_type")),periodKey=String.valueOf(task.get("period_key"));
     LocalDate start="QUARTER".equals(periodType)?EvaluationService.quarterStart(periodKey).atDay(1):YearMonth.parse(periodKey).atDay(1);
-    Integer count=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and status in ('PUBLISHED','RETIRED') and effective_month<=?",Integer.class,task.get("talent_batch_id"),periodType,start);
-    if(count==null||count==0)throw new BusinessException(400,"目标周期还没有已发布的"+(("QUARTER".equals(periodType))?"季度":"月度")+"评分方案，评定后无处计分");
+    List<Long> batches=db.queryForList("select distinct e.batch_id from adjustment_task_participant p join employee e on e.id=p.employee_id where p.task_id=?",Long.class,task.get("id"));
+    if(batches.isEmpty())batches=List.of(number(task.get("talent_batch_id")));
+    for(Long batch:batches){
+      Integer count=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and status in ('PUBLISHED','RETIRED') and effective_month<=?",Integer.class,batch,periodType,start);
+      if(count==null||count==0)throw new BusinessException(400,"参与人所在培养批次在目标周期还没有已发布的"+(("QUARTER".equals(periodType))?"季度":"月度")+"评分方案，评定后无处计分");
+    }
   }
 
   @Transactional
@@ -291,11 +359,23 @@ public class AdjustmentService {
     return db.queryForList("select c.*,t.title task_title,t.period_type,t.period_key,cat.name category_name from adjustment_claim c join adjustment_task t on t.id=c.task_id join evaluation_adjustment_category cat on cat.id=c.category_id where c.employee_id=? order by c.updated_at desc,c.id desc",employeeId);
   }
 
-  public List<Map<String,Object>> employees(Long batchId,String keyword){
-    var args=new ArrayList<Object>();args.add(batchId);
-    String sql="select e.id,e.employee_no,e.name employee_name,bu.name business_unit_name,c.label class_name from employee e left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item c on c.id=e.class_id where e.status='ACTIVE' and e.batch_id=?";
-    if(keyword!=null&&!keyword.isBlank()){sql+=" and (e.name like ? or e.employee_no like ?)";String value="%"+keyword.trim()+"%";args.add(value);args.add(value);}
+  public List<Map<String,Object>> employees(Long batchId,List<Long> businessUnitIds,List<Long> classIds,String keyword){
+    var args=new ArrayList<Object>();
+    var sql=new StringBuilder("select e.id,e.employee_no,e.name employee_name,b.name batch_name,bu.name business_unit_name,c.label class_name from employee e join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item c on c.id=e.class_id where e.status='ACTIVE'");
+    if(batchId!=null){sql.append(" and e.batch_id=?");args.add(batchId);}
+    appendIn(sql,args,"e.business_unit_id",businessUnitIds);appendIn(sql,args,"e.class_id",classIds);
+    if(keyword!=null&&!keyword.isBlank()){sql.append(" and (e.name like ? or e.employee_no like ?)");String value="%"+keyword.trim()+"%";args.add(value);args.add(value);}
     return db.queryForList(sql+" order by e.employee_no",args.toArray());
+  }
+
+  public Map<String,Object> previewScope(Long owningBatch,Scope scope,int limit){
+    List<Long> ids=resolveScope(owningBatch,scope,false);
+    Map<String,Object> preview=new LinkedHashMap<>();
+    preview.put("count",ids.size());preview.put("scopeMode",ids.isEmpty()?"EMPTY":scopeMode(scope));
+    if(ids.isEmpty()){preview.put("employees",List.of());return preview;}
+    var args=new ArrayList<Object>(ids);args.add(Math.max(1,Math.min(limit,50)));
+    preview.put("employees",db.queryForList("select e.id,e.employee_no,e.name employee_name,b.name batch_name,bu.name business_unit_name,c.label class_name from employee e join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item c on c.id=e.class_id where e.id in ("+String.join(",",Collections.nCopies(ids.size(),"?"))+") order by e.employee_no limit ?",args.toArray()));
+    return preview;
   }
 
   private String encode(Object value){try{return value==null?null:json.writeValueAsString(value);}catch(Exception error){throw new IllegalStateException(error);}}

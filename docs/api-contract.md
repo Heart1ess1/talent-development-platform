@@ -421,10 +421,11 @@ Authorization: Bearer <token>
 | --- | --- | --- |
 | GET / POST / PUT / DELETE | `/api/v1/evaluation/adjustment-categories[/{id}]` | 加分/减分类别维护；被任务或申报引用时只能停用 |
 | GET | `/api/v1/evaluation/adjustment-tasks` | 任务列表，支持 periodType/periodKey/status/batchId |
-| POST / PUT | `/api/v1/evaluation/adjustment-tasks[/{id}]` | 建/改草稿：title、adjustType、periodType、periodKey、batchId、deadline、maxClaimsPerEmployee、categoryIds、employeeIds、note、version |
-| GET | `/api/v1/evaluation/adjustment-tasks/{id}` | 详情：类别、参与人快照与应评/已评统计 |
-| POST | `/{id}/publish`、`/{id}/close` | 发布（校验目标周期已有已发布方案并固化参与人）/ 结束申报 |
-| GET | `/api/v1/evaluation/adjustment-tasks/candidates?batchId=&keyword=` | 可选参与员工 |
+| POST / PUT | `/api/v1/evaluation/adjustment-tasks[/{id}]` | 建/改草稿：title、adjustType、periodType、periodKey、batchId、deadline、maxClaimsPerEmployee、categoryIds、note、scope、version。`scope` 结构见下方说明 |
+| GET | `/api/v1/evaluation/adjustment-tasks/{id}` | 详情：类别、参与人快照与应评/已评统计，并返回解析后的 `scope` 与 `scope_mode` |
+| POST | `/{id}/publish`、`/{id}/close` | 发布（重新解析范围并固化参与人快照、校验参与人所在批次已有目标周期方案）/ 结束申报 |
+| GET | `/api/v1/evaluation/adjustment-tasks/candidates?batchId=&businessUnitIds=&classIds=&keyword=` | 手动挑选参与员工，多值用逗号分隔 |
+| GET | `/api/v1/evaluation/adjustment-tasks/scope-preview?batchId=&all=&batchIds=&businessUnitIds=&classIds=&employeeIds=&limit=` | 预览当前范围人数与样例员工，用于发起页实时显示已选人数 |
 | GET | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 申报队列，支持 status、keyword |
 | POST | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 管理员直接登记（可多选员工，减分主入口） |
 | POST | `/api/v1/evaluation/adjustment-claims/{id}/review` | 评定：`action=APPROVE` 或 `REJECT`、`awardedPoints`、`comment` |
@@ -432,6 +433,8 @@ Authorization: Bearer <token>
 | GET | `/api/v1/evaluation/my-adjustment-tasks`、`/my-adjustment-claims` | 员工任务与申报结果 |
 | POST / PUT | `/api/v1/evaluation/adjustment-claims[/{id}]` | 员工提交或修改申报（仅本人、已发布任务、未截止） |
 | POST | `/api/v1/evaluation/adjustment-claims/{id}/withdraw` | 截止前撤回 |
+
+`scope` 结构：`{ all: boolean, batchIds: [], businessUnitIds: [], classIds: [], employeeIds: [] }`。`all=true` 取任务所属批次全部在职员工；批次/板块/班级筛选按“同字段多值取并集、不同字段取交集”查询，未指定批次时默认限定任务所属批次，显式指定批次可跨批次；`employeeIds` 为手动挑选。各方式最终取并集，创建/编辑时写入 `scope_mode`（如 `ALL`、`FILTER+MANUAL`）与 `scope_snapshot`，发布时按最新范围重新解析并覆盖参与人快照。
 
 评定通过或管理员直接登记时写入一条 `score_adjustment`：`period_type`、`period_key` 取任务周期，季度任务归集到季末月；`source` 为 `EMPLOYEE` 或 `ADMIN`，并回填 `category_id`、`task_id`、`claim_id`。写入前校验目标周期未发布（已发布须先重开），写入后自动刷新对应月度或季度草稿。同一任务同一员工同一类别只允许一条申报；单次给分不得超过类别 `max_points`；每人可申报类别数受任务 `maxClaimsPerEmployee` 限制；已计分申报不能重复评定。
 

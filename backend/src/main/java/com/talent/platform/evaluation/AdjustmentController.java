@@ -28,9 +28,10 @@ public class AdjustmentController {
   public record CategoryRequest(@Pattern(regexp="BONUS|DEDUCTION") String adjustType,@NotBlank @Size(max=64) String name,@Size(max=500) String description,
     @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal suggestedPoints,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal maxPoints,
     Boolean enabled,@Min(0) @Max(999) Integer sortOrder){}
+  public record ScopeRequest(boolean all,List<@NotNull Long> batchIds,List<@NotNull Long> businessUnitIds,List<@NotNull Long> classIds,List<@NotNull Long> employeeIds){}
   public record TaskRequest(@NotBlank @Size(max=128) String title,@Pattern(regexp="BONUS|DEDUCTION") String adjustType,@Pattern(regexp="MONTH|QUARTER") String periodType,
     @NotBlank @Size(max=10) String periodKey,@NotNull Long batchId,LocalDateTime deadline,@Min(1) @Max(9) Integer maxClaimsPerEmployee,@Size(max=1000) String note,
-    @NotEmpty List<@NotNull Long> categoryIds,@NotEmpty List<@NotNull Long> employeeIds,Object scopeSnapshot,@NotNull @Min(0) Integer version){}
+    @NotEmpty List<@NotNull Long> categoryIds,@NotNull @Valid ScopeRequest scope,@NotNull @Min(0) Integer version){}
   public record ReviewRequest(@Pattern(regexp="APPROVE|REJECT") String action,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal awardedPoints,@Size(max=1000) String comment){}
   public record AdminEntryRequest(@NotEmpty List<@NotNull Long> employeeIds,@NotNull Long categoryId,@NotBlank @Size(max=2000) String content,
     @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points){}
@@ -41,6 +42,11 @@ public class AdjustmentController {
   private void manage(){permissions.require(Permissions.EVALUATION_MANAGE);}
   private void requireAdmin(){if(!List.of("ADMIN","SUPER_ADMIN").contains(SecurityUtils.current().role()))throw new BusinessException(403,"仅管理员可执行此操作");}
   private long myEmployee(){Long id=db.queryForObject("select id from employee where user_id=?",Long.class,SecurityUtils.current().id());if(id==null)throw new BusinessException(403,"当前账号未绑定员工档案");return id;}
+  private AdjustmentService.Scope toScope(ScopeRequest value){
+    if(value==null)return AdjustmentService.Scope.manual(List.of());
+    return new AdjustmentService.Scope(value.all(),safe(value.batchIds()),safe(value.businessUnitIds()),safe(value.classIds()),safe(value.employeeIds()));
+  }
+  private List<Long> safe(List<Long> value){return value==null?List.of():value;}
 
   @GetMapping("/adjustment-categories")
   public ApiResponse<List<Map<String,Object>>> categories(@RequestParam(required=false)String type){
@@ -86,8 +92,14 @@ public class AdjustmentController {
   }
 
   @GetMapping("/adjustment-tasks/candidates")
-  public ApiResponse<List<Map<String,Object>>> candidates(@RequestParam Long batchId,@RequestParam(required=false)String keyword){
-    manage();return ApiResponse.ok(service.employees(batchId,keyword));
+  public ApiResponse<List<Map<String,Object>>> candidates(@RequestParam(required=false)Long batchId,@RequestParam(required=false)List<Long> businessUnitIds,@RequestParam(required=false)List<Long> classIds,@RequestParam(required=false)String keyword){
+    manage();return ApiResponse.ok(service.employees(batchId,businessUnitIds,classIds,keyword));
+  }
+
+  @GetMapping("/adjustment-tasks/scope-preview")
+  public ApiResponse<Map<String,Object>> previewScope(@RequestParam(required=false)Long batchId,@RequestParam(defaultValue="false")boolean all,@RequestParam(required=false)List<Long> batchIds,
+    @RequestParam(required=false)List<Long> businessUnitIds,@RequestParam(required=false)List<Long> classIds,@RequestParam(required=false)List<Long> employeeIds,@RequestParam(defaultValue="10")Integer limit){
+    manage();return ApiResponse.ok(service.previewScope(batchId,new AdjustmentService.Scope(all,safe(batchIds),safe(businessUnitIds),safe(classIds),safe(employeeIds)),limit==null?10:limit));
   }
 
   @GetMapping("/adjustment-tasks/{id}")
@@ -95,13 +107,13 @@ public class AdjustmentController {
 
   @PostMapping("/adjustment-tasks")
   public ApiResponse<Long> createTask(@Valid @RequestBody TaskRequest q){
-    manage();Long id=service.create(q.title(),q.adjustType(),q.periodType()==null?"MONTH":q.periodType(),q.periodKey(),q.batchId(),q.deadline(),q.maxClaimsPerEmployee(),q.note(),q.categoryIds(),q.employeeIds(),q.scopeSnapshot(),SecurityUtils.current().id());
+    manage();Long id=service.create(q.title(),q.adjustType(),q.periodType()==null?"MONTH":q.periodType(),q.periodKey(),q.batchId(),q.deadline(),q.maxClaimsPerEmployee(),q.note(),q.categoryIds(),toScope(q.scope()),SecurityUtils.current().id());
     audit.log("CREATE_ADJUSTMENT_TASK","ADJUSTMENT_TASK",id,null,q);return ApiResponse.ok(id);
   }
 
   @PutMapping("/adjustment-tasks/{id}")
   public ApiResponse<Void> updateTask(@PathVariable Long id,@Valid @RequestBody TaskRequest q){
-    manage();service.update(id,q.title(),q.adjustType(),q.periodType()==null?"MONTH":q.periodType(),q.periodKey(),q.batchId(),q.deadline(),q.maxClaimsPerEmployee(),q.note(),q.categoryIds(),q.employeeIds(),q.scopeSnapshot(),q.version(),SecurityUtils.current().id());
+    manage();service.update(id,q.title(),q.adjustType(),q.periodType()==null?"MONTH":q.periodType(),q.periodKey(),q.batchId(),q.deadline(),q.maxClaimsPerEmployee(),q.note(),q.categoryIds(),toScope(q.scope()),q.version(),SecurityUtils.current().id());
     audit.log("UPDATE_ADJUSTMENT_TASK","ADJUSTMENT_TASK",id,null,q);return ApiResponse.ok(null);
   }
 

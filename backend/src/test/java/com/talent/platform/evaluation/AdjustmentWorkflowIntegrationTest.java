@@ -56,11 +56,11 @@ class AdjustmentWorkflowIntegrationTest {
     return last();
   }
   private long task(String type,long category){
-    return service.create("季度突出贡献加分",type,"MONTH",period,batch,null,3,"说明",List.of(category),List.of(employee),null,admin);
+    return service.create("季度突出贡献加分",type,"MONTH",period,batch,null,3,"说明",List.of(category),AdjustmentService.Scope.manual(List.of(employee)),admin);
   }
 
   @Test void publishRequiresPublishedSchemeAndParticipants(){
-    assertThatThrownBy(()->service.create("空参与人","BONUS","MONTH",period,batch,null,3,"说明",List.of(bonusCategory),List.of(),null,admin)).isInstanceOf(BusinessException.class);
+    assertThatThrownBy(()->service.create("空参与人","BONUS","MONTH",period,batch,null,3,"说明",List.of(bonusCategory),AdjustmentService.Scope.manual(List.of()),admin)).isInstanceOf(BusinessException.class);
     long task=task("BONUS",bonusCategory);
     assertThatThrownBy(()->service.publish(task,0)).isInstanceOf(BusinessException.class).hasMessageContaining("评分方案");
     scheme();service.publish(task,0);
