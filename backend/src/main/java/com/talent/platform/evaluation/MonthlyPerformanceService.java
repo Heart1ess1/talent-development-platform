@@ -155,7 +155,7 @@ public class MonthlyPerformanceService {
       }
       for(long revision:revisionIds){
         for(var linked:db.queryForList("select employee_id,period_key,summary_type,summary_id,error_message from evaluation_revision_member where group_id=? order by employee_id,period_key",revision)){
-          if(!"MONTH".equals(linked.get("summary_type")))throw new BusinessException(409,"关联修订包含已停止的季度评价，请先处理");
+          if(!"MONTH".equals(linked.get("summary_type")))continue;
           long employee=number(linked.get("employee_id"));YearMonth m=YearMonth.parse(linked.get("period_key").toString());Long related=grouped(employee,m);
           if(related!=null){var relatedGroup=group(related);if("PUBLISHED".equals(relatedGroup.get("status")))related=ensureRevision(relatedGroup,"关联绩效修订");if(groupIds.add(related))added=true;}
           else if(linked.get("summary_id")!=null){

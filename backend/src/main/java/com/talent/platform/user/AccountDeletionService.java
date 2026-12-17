@@ -148,7 +148,7 @@ public class AccountDeletionService {
     db.update("delete o from submission_opportunity o join evaluation_rating_task t on t.id=o.resource_id where o.resource_type='EVALUATION' and t.employee_id=?",id);
     db.update("delete h from monthly_evaluation_history h join monthly_evaluation e on e.id=h.evaluation_id where e.employee_id=?",id);
     for(String table:List.of("evaluation_revision_permission","evaluation_revision_member","evaluation_rating_task",
-        "monthly_evaluation","monthly_station_weight","score_component_override","score_summary","legacy_exam_result",
+        "monthly_evaluation","quarter_evaluation","monthly_station_weight","score_component_override","score_summary","legacy_exam_result",
         "legacy_evaluation","attendance","course_enrollment","course_material_view_session","employee_location_report",
         "station_change_request","leave_draft"))
       db.update("delete from "+table+" where employee_id=?",id);

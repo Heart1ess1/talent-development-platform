@@ -57,9 +57,11 @@ public class EvaluationController {
     BigDecimal quarterMonth2Weight,
     BigDecimal quarterMonth3Weight,
     @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal bonusCap, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal deductionCap,
-    List<@Valid SourceWeightRequest> examSourceWeights,List<@Valid SourceWeightRequest> taskSourceWeights) { public TemplateRequest { quarterMonth1Weight=quarterMonth1Weight==null?new BigDecimal("33.33"):quarterMonth1Weight;quarterMonth2Weight=quarterMonth2Weight==null?new BigDecimal("33.33"):quarterMonth2Weight;quarterMonth3Weight=quarterMonth3Weight==null?new BigDecimal("33.34"):quarterMonth3Weight; } }
+    List<@Valid SourceWeightRequest> examSourceWeights,List<@Valid SourceWeightRequest> taskSourceWeights,
+    @Pattern(regexp="MONTH|QUARTER") String periodType,
+    @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterBonusCap,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterDeductionCap) { public TemplateRequest { quarterMonth1Weight=quarterMonth1Weight==null?new BigDecimal("33.33"):quarterMonth1Weight;quarterMonth2Weight=quarterMonth2Weight==null?new BigDecimal("33.33"):quarterMonth2Weight;quarterMonth3Weight=quarterMonth3Weight==null?new BigDecimal("33.34"):quarterMonth3Weight;periodType=periodType==null||periodType.isBlank()?"MONTH":periodType;quarterBonusCap=quarterBonusCap==null?bigDecimal("10"):quarterBonusCap;quarterDeductionCap=quarterDeductionCap==null?bigDecimal("10"):quarterDeductionCap; } private static BigDecimal bigDecimal(String value){return new BigDecimal(value);} }
   public record SourceWeightRequest(@NotNull Long sourceId,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal weight) {}
-  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth) {}
+  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter) {}
   public record EvaluationRequest(@NotNull Long employeeId, @NotNull YearMonth month, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String comment) {}
   public record ComponentEvaluationRequest(@NotNull Long employeeId, @NotNull YearMonth month, Long scopeId, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String comment) {}
   public record StationWeightItem(@NotNull Long stationId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal weight) {}
@@ -68,6 +70,8 @@ public class EvaluationController {
   public record AdjustmentRequest(@NotNull Long employeeId, @NotNull YearMonth month, @Pattern(regexp="BONUS|DEDUCTION") String type, @NotNull @DecimalMin(value="0",inclusive=false) @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal points, @NotBlank String reason, Long evidenceFileId) {}
   public record PublishRequest(String waiverReason, @DecimalMin("0") @DecimalMax("100") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal overrideScore) {}
   public record ReopenRequest(@NotBlank String reason) {}
+  public record QuarterComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
+  public record QuarterAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId) {}
 
   @GetMapping("/templates")
   public ApiResponse<List<Map<String,Object>>> templates() {
@@ -90,8 +94,8 @@ public class EvaluationController {
   public ApiResponse<Long> createTemplate(@Valid @RequestBody TemplateRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE); validateTemplate(q);
     Long userId=SecurityUtils.current().id();
-    db.update("insert into evaluation_template(name,description,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,created_by,updated_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      q.name().trim(),blankToNull(q.description()),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),q.mentorEnabled(),q.mentorWeight(),q.mentorMaxScore(),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),q.trainingEnabled(),q.trainingWeight(),q.trainingMaxScore(),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.deductionCap(),userId,userId);
+    db.update("insert into evaluation_template(name,description,period_type,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,created_by,updated_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      q.name().trim(),blankToNull(q.description()),q.periodType(),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),q.mentorEnabled(),q.mentorWeight(),q.mentorMaxScore(),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),q.trainingEnabled(),q.trainingWeight(),q.trainingMaxScore(),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),defenseScope(q.periodType()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.quarterBonusCap(),q.quarterDeductionCap(),q.deductionCap(),userId,userId);
     Long id=db.queryForObject("select last_insert_id()",Long.class);replaceSourceWeights("evaluation_template_source_weight","template_id",id,q.examSourceWeights(),q.taskSourceWeights());audit.log("CREATE_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",id,null,q);return ApiResponse.ok(id);
   }
 
@@ -100,8 +104,8 @@ public class EvaluationController {
   public ApiResponse<Void> updateTemplate(@PathVariable Long id,@Valid @RequestBody TemplateRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE);validateTemplate(q);
     Map<String,Object> before=db.queryForMap("select * from evaluation_template where id=? and status<>'DELETED'",id);
-    db.update("update evaluation_template set name=?,description=?,exam_enabled=?,exam_weight=?,exam_max_score=?,task_enabled=?,task_weight=?,task_max_score=?,mentor_enabled=?,mentor_weight=?,mentor_max_score=?,station_enabled=?,station_weight=?,station_max_score=?,station_aggregation_mode=?,training_enabled=?,training_weight=?,training_max_score=?,defense_enabled=?,defense_weight=?,defense_max_score=?,defense_scope='MONTH',quarter_month1_weight=?,quarter_month2_weight=?,quarter_month3_weight=?,bonus_cap=?,deduction_cap=?,updated_by=? where id=? and status<>'DELETED'",
-      q.name().trim(),blankToNull(q.description()),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),q.mentorEnabled(),q.mentorWeight(),q.mentorMaxScore(),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),q.trainingEnabled(),q.trainingWeight(),q.trainingMaxScore(),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.deductionCap(),SecurityUtils.current().id(),id);
+    db.update("update evaluation_template set name=?,description=?,period_type=?,exam_enabled=?,exam_weight=?,exam_max_score=?,task_enabled=?,task_weight=?,task_max_score=?,mentor_enabled=?,mentor_weight=?,mentor_max_score=?,station_enabled=?,station_weight=?,station_max_score=?,station_aggregation_mode=?,training_enabled=?,training_weight=?,training_max_score=?,defense_enabled=?,defense_weight=?,defense_max_score=?,defense_scope=?,quarter_month1_weight=?,quarter_month2_weight=?,quarter_month3_weight=?,bonus_cap=?,quarter_bonus_cap=?,quarter_deduction_cap=?,deduction_cap=?,updated_by=? where id=? and status<>'DELETED'",
+      q.name().trim(),blankToNull(q.description()),q.periodType(),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),q.mentorEnabled(),q.mentorWeight(),q.mentorMaxScore(),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),q.trainingEnabled(),q.trainingWeight(),q.trainingMaxScore(),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),defenseScope(q.periodType()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.quarterBonusCap(),q.quarterDeductionCap(),q.deductionCap(),SecurityUtils.current().id(),id);
     replaceSourceWeights("evaluation_template_source_weight","template_id",id,q.examSourceWeights(),q.taskSourceWeights());
     audit.log("UPDATE_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",id,before,q);return ApiResponse.ok(null);
   }
@@ -112,7 +116,7 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> source=db.queryForMap("select * from evaluation_template where id=? and status<>'DELETED'",id);
     Long userId=SecurityUtils.current().id();
-    db.update("insert into evaluation_template(name,description,status,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,created_by,updated_by) select concat(name,' - 副本'),description,'ACTIVE',exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,?,? from evaluation_template where id=?",userId,userId,id);
+    db.update("insert into evaluation_template(name,description,period_type,status,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,created_by,updated_by) select concat(name,' - 副本'),description,period_type,'ACTIVE',exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,?,? from evaluation_template where id=?",userId,userId,id);
     Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into evaluation_template_source_weight(template_id,component_type,source_id,weight) select ?,component_type,source_id,weight from evaluation_template_source_weight where template_id=?",created,id);audit.log("COPY_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",created,source,null);return ApiResponse.ok(created);
   }
 
@@ -129,11 +133,20 @@ public class EvaluationController {
   public ApiResponse<Long> applyTemplate(@Valid @RequestBody ApplyTemplateRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> template=db.queryForMap("select * from evaluation_template where id=? and status='ACTIVE'",q.templateId());
+    String periodType=periodType(template.get("period_type"));
+    String quarterKey=null;java.time.LocalDate effectiveMonth=q.effectiveMonth().atDay(1);
+    if("QUARTER".equals(periodType)){
+      quarterKey=q.effectiveQuarter()==null?quarterKey(q.effectiveMonth()):q.effectiveQuarter();
+      java.time.YearMonth start=EvaluationService.quarterStart(quarterKey);
+      if(!start.equals(q.effectiveMonth()))throw new BusinessException(400,"季度方案的生效月份必须是该季度的首月（"+start+"）");
+      effectiveMonth=start.atDay(1);
+    }
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
-    db.update("insert into score_scheme(batch_id,template_id,version,effective_month,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,created_by) select ?,id,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,? from evaluation_template where id=?",
-      q.batchId(),version,q.effectiveMonth().atDay(1),SecurityUtils.current().id(),q.templateId());
+    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,created_by) select ?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,? from evaluation_template where id=?",
+      q.batchId(),version,effectiveMonth,quarterKey,SecurityUtils.current().id(),q.templateId());
     Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_id,weight) select ?,component_type,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());audit.log("APPLY_EVALUATION_TEMPLATE","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
   }
+  static String quarterKey(YearMonth month){return month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1);}
 
   @GetMapping("/source-options")
   public ApiResponse<Map<String,Object>> sourceOptions(){permissions.require(Permissions.EVALUATION_MANAGE);Map<String,Object> result=new LinkedHashMap<>();result.put("tasks",db.queryForList("select id,title name,deadline from challenge_task order by deadline desc,id desc"));result.put("exams",db.queryForList("select id,name,score_month from exam_plan where status='PUBLISHED' order by score_month desc,id desc"));return ApiResponse.ok(result);}
@@ -193,7 +206,7 @@ public class EvaluationController {
     Map<String,Object> source=db.queryForMap("select * from score_scheme where id=? and status in ('PUBLISHED','RETIRED')",id);
     Long batch=((Number)source.get("batch_id")).longValue();
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,batch);
-    db.update("insert into score_scheme(batch_id,template_id,version,effective_month,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,created_by) select batch_id,template_id,?,effective_month,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,case when defense_scope='QUARTER' then false else defense_enabled end,case when defense_scope='QUARTER' then 0 else defense_weight end,defense_max_score,'MONTH',quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,deduction_cap,? from score_scheme where id=?",version,SecurityUtils.current().id(),id);
+    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,created_by) select batch_id,template_id,period_type,?,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,case when period_type='MONTH' and defense_scope='QUARTER' then false else defense_enabled end,case when period_type='MONTH' and defense_scope='QUARTER' then 0 else defense_weight end,defense_max_score,case when period_type='QUARTER' then 'QUARTER' else 'MONTH' end,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,? from score_scheme where id=?",version,SecurityUtils.current().id(),id);
     Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_id,weight) select ?,component_type,source_id,weight from score_scheme_source_weight where scheme_id=?",created,id);audit.log("COPY_SCORE_SCHEME_TO_DRAFT","SCORE_SCHEME",created,source,null);return ApiResponse.ok(created);
   }
 
@@ -213,7 +226,7 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> scheme = db.queryForMap("select * from score_scheme where id=?",id);
     if (!"DRAFT".equals(scheme.get("status"))) throw new BusinessException(400,"仅草稿方案可以发布");
-    db.update("update score_scheme set status='RETIRED' where batch_id=? and status='PUBLISHED'",scheme.get("batch_id"));
+    db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED'",scheme.get("batch_id"),periodType(scheme.get("period_type")));
     db.update("update score_scheme set status='PUBLISHED',published_at=now() where id=?",id);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);
     return ApiResponse.ok(null);
@@ -328,19 +341,51 @@ public class EvaluationController {
   @Transactional
   public ApiResponse<Long> adjustment(@Valid @RequestBody AdjustmentRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE); ensureUnlocked(q.employeeId(),q.month());
-    db.update("insert into score_adjustment(employee_id,period_month,adjustment_type,points,reason,evidence_file_id,created_by) values(?,?,?,?,?,?,?)",q.employeeId(),q.month().atDay(1),q.type(),q.points(),q.reason(),q.evidenceFileId(),SecurityUtils.current().id());
+    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,created_by,source) values(?,?,'MONTH',?,?,?,?,?,?,'MANUAL')",q.employeeId(),q.month().atDay(1),q.month().toString(),q.type(),q.points(),q.reason(),q.evidenceFileId(),SecurityUtils.current().id());
     Long id=db.queryForObject("select last_insert_id()",Long.class); service.refreshDraftIfPresent(q.employeeId(),q.month()); audit.log("CREATE_SCORE_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,q); return ApiResponse.ok(id);
   }
 
   @PostMapping("/summaries/generate-month") public ApiResponse<Integer> generateMonth(@RequestParam YearMonth month){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.generateMonth(month));}
-  @PostMapping("/summaries/generate-quarter") public ApiResponse<Integer> generateQuarter(@RequestParam int year,@RequestParam int quarter){permissions.require(Permissions.EVALUATION_MANAGE);throw new BusinessException(410,"季度评价已停止，请使用月度评价");}
+  @PostMapping("/summaries/generate-quarter") public ApiResponse<Integer> generateQuarter(@RequestParam int year,@RequestParam int quarter){permissions.require(Permissions.EVALUATION_MANAGE);Integer count=service.generateQuarter(year,quarter);audit.log("GENERATE_QUARTER_SUMMARIES","SCORE_SUMMARY",null,null,Map.of("year",year,"quarter",quarter,"count",count));return ApiResponse.ok(count);}
+
+  @GetMapping("/quarter/detail")
+  public ApiResponse<Map<String,Object>> quarterDetail(@RequestParam Long employeeId,@RequestParam @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter){
+    permissions.require(Permissions.EVALUATION_VIEW);permissions.requireEmployee(employeeId);
+    if("EMPLOYEE".equals(SecurityUtils.current().role()))throw new BusinessException(403,"员工只能查看已发布的季度评价结果");
+    return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
+  }
+
+  @PutMapping("/quarter/components/{component}")
+  @Transactional
+  public ApiResponse<Void> submitQuarterComponent(@PathVariable String component,@Valid @RequestBody QuarterComponentRequest q){
+    permissions.require(Permissions.EVALUATION_SUBMIT);
+    String code=component.toUpperCase(Locale.ROOT);
+    if(!Set.of("MENTOR","STATION","TRAINING").contains(code))throw new BusinessException(400,"季度评价只支持导师、站点、培训评分项");
+    String role=SecurityUtils.current().role(),expected=switch(code){case "MENTOR"->"MENTOR";case "STATION"->"STATION_MANAGER";default->"TRAINING_ADMIN";};
+    if(!expected.equals(role)&&!List.of("ADMIN","SUPER_ADMIN").contains(role))throw new BusinessException(403,"当前角色不能提交该季度评分项");
+    long scopeId=0L;
+    if("STATION".equals(code)){if(q.scopeId()==null||!service.quarterStationApplies(q.employeeId(),q.quarter(),q.scopeId()))throw new BusinessException(400,"请选择该员工本季度实际所在站点");scopeId=q.scopeId();}
+    else permissions.requireEmployee(q.employeeId());
+    service.submitQuarterComponent(q.employeeId(),q.quarter(),code,scopeId,q.score(),q.comment(),SecurityUtils.current().id());
+    audit.log("SUBMIT_QUARTER_COMPONENT","EMPLOYEE",q.employeeId(),null,Map.of("quarter",q.quarter(),"component",code,"scopeId",scopeId,"score",q.score(),"comment",q.comment()));
+    return ApiResponse.ok(null);
+  }
+
+  @PostMapping("/quarter/adjustments")
+  @Transactional
+  public ApiResponse<Long> quarterAdjustment(@Valid @RequestBody QuarterAdjustmentRequest q){
+    permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireEmployee(q.employeeId());
+    if(service.isQuarterLocked(q.employeeId(),q.quarter()))throw new BusinessException(409,"季度评价已发布，请由管理员重开后修改");
+    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,created_by,source) values(?,?, 'QUARTER',?,?,?,?,?,?,'MANUAL')",q.employeeId(),EvaluationService.quarterEnd(q.quarter()).atDay(1),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId(),SecurityUtils.current().id());
+    Long id=db.queryForObject("select last_insert_id()",Long.class);service.refreshQuarterIfPresent(q.employeeId(),q.quarter());audit.log("CREATE_QUARTER_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,q);return ApiResponse.ok(id);
+  }
 
   @GetMapping("/summaries")
   public ApiResponse<List<Map<String,Object>>> summaries(@RequestParam Long employeeId) {
     permissions.require(Permissions.EVALUATION_VIEW); permissions.requireEmployee(employeeId);
     boolean manage=SecurityUtils.current().can(Permissions.EVALUATION_MANAGE);
-    List<Map<String,Object>> rows=db.queryForList("select * from score_summary where employee_id=? and summary_type='MONTH'"+(manage?" and status<>'REVOKED'":" and status='PUBLISHED'")+" order by generated_at desc",employeeId);
-    for(Map<String,Object> row:rows){row.put("pending_revision",db.queryForObject("select count(*) from evaluation_revision_member m join evaluation_revision_group g on g.id=m.group_id where m.employee_id=? and m.period_key=? and m.summary_type=? and g.status='DRAFT'",Integer.class,employeeId,row.get("period_key"),row.get("summary_type"))>0);performance.decorateSummary(row);parseJson(row,"component_snapshot");parseJson(row,"quarter_snapshot");}
+    List<Map<String,Object>> rows=db.queryForList("select * from score_summary where employee_id=?"+(manage?" and status<>'REVOKED'":" and status='PUBLISHED'")+" order by generated_at desc",employeeId);
+    for(Map<String,Object> row:rows){row.put("pending_revision",db.queryForObject("select count(*) from evaluation_revision_member m join evaluation_revision_group g on g.id=m.group_id where m.employee_id=? and m.period_key=? and m.summary_type=? and g.status='DRAFT'",Integer.class,employeeId,row.get("period_key"),row.get("summary_type"))>0);if("MONTH".equals(row.get("summary_type"))){performance.decorateSummary(row);parseJson(row,"component_snapshot");}else parseJson(row,"quarter_snapshot");}
     return ApiResponse.ok(rows);
   }
 
@@ -349,19 +394,21 @@ public class EvaluationController {
   public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody PublishRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
-    if(!"MONTH".equals(summary.get("summary_type")))throw new BusinessException(410,"季度评价已停止");
+    String summaryType=String.valueOf(summary.get("summary_type"));
+    if(!Set.of("MONTH","QUARTER").contains(summaryType))throw new BusinessException(400,"不支持的汇总类型");
     permissions.requireEmployee(((Number)summary.get("employee_id")).longValue());
     db.queryForMap("select id from employee where id=? for update",summary.get("employee_id"));
-    performance.requireIndividualPublication(((Number)summary.get("employee_id")).longValue(),YearMonth.parse(summary.get("period_key").toString()));
+    if("MONTH".equals(summaryType))performance.requireIndividualPublication(((Number)summary.get("employee_id")).longValue(),YearMonth.parse(summary.get("period_key").toString()));
     var currentVersions=db.queryForList("select version from score_summary where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED' for update",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     int requestedVersion=((Number)summary.get("version")).intValue();
     if(currentVersions.stream().anyMatch(row->((Number)row.get("version")).intValue()>=requestedVersion))throw new BusinessException(409,"已有更新的正式版本，请重新生成草稿");
     if(summary.get("revision_group_id")!=null)throw new BusinessException(409,"该草稿属于关联修订组，请成组审核发布");
-    if("MONTH".equals(summary.get("summary_type"))) service.refreshDraft(id);else service.refreshQuarterDraft(id);
+    if("MONTH".equals(summaryType))service.refreshDraft(id);else service.refreshQuarterDraft(id);
     summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
     String missing=Objects.toString(summary.get("missing_items"),"");
     if(!missing.isBlank()&&(q.waiverReason()==null||q.waiverReason().isBlank()||q.overrideScore()==null)) throw new BusinessException(400,"存在缺失评分，必须填写豁免原因和人工核定总分");
-    if(Arrays.asList(missing.split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布答辩成绩，再发布月度评价");
+    if("MONTH".equals(summaryType)&&Arrays.asList(missing.split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布答辩成绩，再发布月度评价");
+    if("QUARTER".equals(summaryType)&&Arrays.asList(missing.split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布季度答辩成绩，再发布季度评价");
     if(!missing.isBlank()) requireAdmin();
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     db.update("update score_summary set status='PUBLISHED',waiver_reason=?,final_score=coalesce(?,final_score),published_at=now() where id=?",q.waiverReason(),q.overrideScore(),id);
@@ -372,16 +419,24 @@ public class EvaluationController {
   public ApiResponse<Long> reopen(@PathVariable Long id,@Valid @RequestBody ReopenRequest q) {
     requireAdmin();
     Map<String,Object> old=db.queryForMap("select * from score_summary where id=? and status='PUBLISHED'",id);
-    if(!"MONTH".equals(old.get("summary_type"))) throw new BusinessException(400,"季度汇总请重新生成");
-    performance.requireIndividualPublication(((Number)old.get("employee_id")).longValue(),YearMonth.parse(old.get("period_key").toString()));
+    String summaryType=String.valueOf(old.get("summary_type"));
     Long employeeId=((Number)old.get("employee_id")).longValue();
-    Long created=service.generateMonth(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))),service.schemeById(((Number)old.get("scheme_id")).longValue()),q.reason());
+    Long created;
+    if("QUARTER".equals(summaryType)){
+      var scheme=service.schemeById(((Number)old.get("scheme_id")).longValue());
+      created=service.writeQuarter(employeeId,String.valueOf(old.get("period_key")),scheme,null);
+    }else if("MONTH".equals(summaryType)){
+      performance.requireIndividualPublication(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))));
+      created=service.generateMonth(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))),service.schemeById(((Number)old.get("scheme_id")).longValue()),q.reason());
+    }else throw new BusinessException(400,"不支持的汇总类型");
     audit.log("REOPEN_SCORE_SUMMARY","SCORE_SUMMARY",created,old,q); return ApiResponse.ok(created);
   }
 
   private void ensureEnabled(Long employeeId,YearMonth month,String component){if("DEFENSE".equals(component))throw new BusinessException(400,"答辩成绩请通过答辩任务录入和修订");Map<String,Object> scheme=service.schemeFor(employeeId,month);Object value=scheme.get(component.toLowerCase(Locale.ROOT)+"_enabled");if(!(Boolean.TRUE.equals(value)||value instanceof Number n&&n.intValue()!=0))throw new BusinessException(400,"该评分项在当前方案中未启用");}
   private void validateScheme(SchemeRequest q){EvaluationRules.validateComponentWeights(List.of(new EvaluationRules.WeightedItem(q.examEnabled(),q.examWeight()),new EvaluationRules.WeightedItem(q.taskEnabled(),q.taskWeight()),new EvaluationRules.WeightedItem(q.mentorEnabled(),q.mentorWeight()),new EvaluationRules.WeightedItem(q.stationEnabled(),q.stationWeight()),new EvaluationRules.WeightedItem(q.trainingEnabled(),q.trainingWeight()),new EvaluationRules.WeightedItem(q.defenseEnabled(),q.defenseWeight())));validateMaxScores(List.of(maxScore(q.examMaxScore()),maxScore(q.taskMaxScore()),maxScore(q.mentorMaxScore()),maxScore(q.stationMaxScore()),maxScore(q.trainingMaxScore()),maxScore(q.defenseMaxScore())));stationMode(q.stationAggregationMode());}
   private void validateTemplate(TemplateRequest q){EvaluationRules.validateComponentWeights(List.of(new EvaluationRules.WeightedItem(q.examEnabled(),q.examWeight()),new EvaluationRules.WeightedItem(q.taskEnabled(),q.taskWeight()),new EvaluationRules.WeightedItem(q.mentorEnabled(),q.mentorWeight()),new EvaluationRules.WeightedItem(q.stationEnabled(),q.stationWeight()),new EvaluationRules.WeightedItem(q.trainingEnabled(),q.trainingWeight()),new EvaluationRules.WeightedItem(q.defenseEnabled(),q.defenseWeight())));validateMaxScores(List.of(q.examMaxScore(),q.taskMaxScore(),q.mentorMaxScore(),q.stationMaxScore(),q.trainingMaxScore(),maxScore(q.defenseMaxScore())));stationMode(q.stationAggregationMode());sourceWeightMap(q.examSourceWeights(),"exam_plan");sourceWeightMap(q.taskSourceWeights(),"challenge_task");}
+  private String periodType(Object value){String type=value==null||String.valueOf(value).isBlank()?"MONTH":String.valueOf(value);if(!Set.of("MONTH","QUARTER").contains(type))throw new BusinessException(400,"不支持的模板周期");return type;}
+  private String defenseScope(String periodType){return "QUARTER".equals(periodType)?"QUARTER":"MONTH";}
   private BigDecimal zero(BigDecimal value){return value==null?BigDecimal.ZERO:value;}
   private void validateMaxScores(List<BigDecimal> values){if(values.stream().anyMatch(x->x==null||x.compareTo(BigDecimal.ZERO)<=0||x.compareTo(new BigDecimal("999.99"))>0))throw new BusinessException(400,"各评分项满分必须在0到999.99之间");}
   private void ensureWithinFullScore(Long employeeId,YearMonth month,String component,@jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score){BigDecimal max=service.componentMaxScore(employeeId,month,component);if(score.compareTo(max)>0)throw new BusinessException(400,"评分不能超过该项满分 "+max.stripTrailingZeros().toPlainString());}

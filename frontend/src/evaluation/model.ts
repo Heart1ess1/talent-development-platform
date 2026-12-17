@@ -39,6 +39,7 @@ export const componentLabels=Object.fromEntries(componentDefinitions.map(x=>[x.c
 export const componentStatusLabels:Record<string,string>={DISABLED:'未启用',PENDING:'待评分',AUTOMATIC:'已自动取分',OVERRIDDEN:'已人工核定',SUBMITTED:'已提交'}
 
 export function emptyTemplate(){return {
+  periodType:'MONTH' as 'MONTH'|'QUARTER',
   name:'',description:'',
   examEnabled:true,examWeight:20,examMaxScore:100,
   taskEnabled:true,taskWeight:30,taskMaxScore:100,
@@ -47,10 +48,14 @@ export function emptyTemplate(){return {
   defenseEnabled:false,defenseWeight:0,defenseMaxScore:100,
   trainingEnabled:true,trainingWeight:20,trainingMaxScore:100,
   quarterMonth1Weight:33.33,quarterMonth2Weight:33.33,quarterMonth3Weight:33.34,
-  bonusCap:10,deductionCap:10,
+  bonusCap:10,deductionCap:10,quarterBonusCap:10,quarterDeductionCap:10,
   examSourceWeights:[] as Array<{sourceId:number|null;weight:number}>,
   taskSourceWeights:[] as Array<{sourceId:number|null;weight:number}>
 }}
+
+export function periodTypeText(value:unknown){return value==='QUARTER'?'季度模板':'月度模板'}
+export function quarterStartMonth(quarter:string){const year=Number(quarter.slice(0,4)),no=Number(quarter.slice(6));return `${year}-${String((no-1)*3+1).padStart(2,'0')}`}
+export function quarterOfMonth(month:string){return `${month.slice(0,4)}-Q${Math.floor((Number(month.slice(5,7))-1)/3)+1}`}
 
 export function scoreText(value:unknown){return value===null||value===undefined?'—':Number(value).toFixed(2)}
 export function monthText(value:unknown){return value?String(value).slice(0,7):'—'}
