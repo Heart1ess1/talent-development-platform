@@ -15,7 +15,7 @@ const LEGACY_EVALUATION_ROUTES:Record<string,LegacyRule>={
   '/evaluation/templates':{path:'/evaluation/config/templates'},
   '/evaluation/adjustments':{path:'/evaluation/run/adjustments'},
   '/evaluation/assignments':{path:'/evaluation/run/assignments'},
-  '/evaluation/defenses':{path:'/evaluation/run/defenses'},
+  '/evaluation/defenses':{path:'/evaluation/run/defenses',period:'month'},
   '/evaluation/revisions':{path:'/evaluation/results/revisions'},
   '/evaluation/monthly':{path:'/evaluation/run/scoring',period:'month'},
   '/evaluation/quarter':{path:'/evaluation/run/scoring',period:'quarter'},
@@ -23,12 +23,13 @@ const LEGACY_EVALUATION_ROUTES:Record<string,LegacyRule>={
   '/evaluation/results/history-imports':{path:'/evaluation/results',tab:'import'}
 }
 
+/** 评价与答辩默认进入季度；只有显式带 period=month 时才显示月度。 */
 export function evaluationPeriod(query:LocationQuery):EvaluationPeriod{
-  return query.period==='quarter'?'quarter':'month'
+  return query.period==='month'?'month':'quarter'
 }
 
 export function defensePeriod(query:LocationQuery):EvaluationPeriod{
-  return query.period==='quarter'?'quarter':'month'
+  return query.period==='month'?'month':'quarter'
 }
 
 export function resultsTab(query:LocationQuery):'list'|'import'{

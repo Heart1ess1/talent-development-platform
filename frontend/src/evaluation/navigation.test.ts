@@ -18,7 +18,7 @@ describe('评价旧路由兼容', () => {
     expect(evaluationLegacyTarget('/evaluation/templates',{})).toEqual({path:'/evaluation/config/templates',query:{}})
     expect(evaluationLegacyTarget('/evaluation/adjustments',{})).toEqual({path:'/evaluation/run/adjustments',query:{}})
     expect(evaluationLegacyTarget('/evaluation/assignments',{})).toEqual({path:'/evaluation/run/assignments',query:{}})
-    expect(evaluationLegacyTarget('/evaluation/defenses',{})).toEqual({path:'/evaluation/run/defenses',query:{}})
+    expect(evaluationLegacyTarget('/evaluation/defenses',{})).toEqual({path:'/evaluation/run/defenses',query:{period:'month'}})
     expect(evaluationLegacyTarget('/evaluation/revisions',{})).toEqual({path:'/evaluation/results/revisions',query:{}})
   })
 
@@ -31,12 +31,12 @@ describe('评价旧路由兼容', () => {
 })
 
 describe('评价与答辩的周期切换', () => {
-  it('默认月度，只有 period=quarter 才切到季度', () => {
-    expect(evaluationPeriod({})).toBe('month')
+  it('默认季度，只有 period=month 才显示月度', () => {
+    expect(evaluationPeriod({})).toBe('quarter')
     expect(evaluationPeriod({period:'month'})).toBe('month')
     expect(evaluationPeriod({period:'quarter'})).toBe('quarter')
-    expect(defensePeriod({})).toBe('month')
-    expect(defensePeriod({period:'quarter'})).toBe('quarter')
+    expect(defensePeriod({})).toBe('quarter')
+    expect(defensePeriod({period:'month'})).toBe('month')
   })
 
   it('切换周期时保留其他筛选条件', () => {

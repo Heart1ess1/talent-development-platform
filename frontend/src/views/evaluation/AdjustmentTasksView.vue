@@ -19,7 +19,7 @@ const activeSection=ref<'claims'|'entry'>('claims')
 const previewCount=ref(0),previewNames=ref<string[]>([])
 const filters=reactive<any>({periodType:'',status:'',batchId:null})
 const claimFilters=reactive<any>({status:'',keyword:''})
-const taskForm=reactive<any>({id:null,title:'',adjustType:'BONUS',periodType:'MONTH',month:new Date().toISOString().slice(0,7),year:new Date().getFullYear(),quarter:Math.floor(new Date().getMonth()/3)+1,batchId:null,deadline:null,maxClaimsPerEmployee:3,note:'',categoryIds:[],scopeMethods:['MANUAL'],scopeBatchIds:[],scopeBusinessUnitIds:[],scopeClassIds:[],employeeIds:[],version:0})
+const taskForm=reactive<any>({id:null,title:'',adjustType:'BONUS',periodType:'QUARTER',month:new Date().toISOString().slice(0,7),year:new Date().getFullYear(),quarter:Math.floor(new Date().getMonth()/3)+1,batchId:null,deadline:null,maxClaimsPerEmployee:3,note:'',categoryIds:[],scopeMethods:['MANUAL'],scopeBatchIds:[],scopeBusinessUnitIds:[],scopeClassIds:[],employeeIds:[],version:0})
 const reviewForm=reactive<any>({id:null,employeeName:'',categoryName:'',content:'',action:'APPROVE',awardedPoints:null,comment:''})
 const entryForm=reactive<any>({categoryId:null,employeeIds:[],content:'',points:null})
 const scopeModeText:any={ALL:'全部员工',FILTER:'按条件筛选',MANUAL:'手动挑选','ALL+FILTER':'全部员工 + 条件筛选','ALL+MANUAL':'全部员工 + 手动挑选','FILTER+MANUAL':'条件筛选 + 手动挑选','ALL+FILTER+MANUAL':'全部员工 + 条件筛选 + 手动挑选',EMPTY:'未匹配到员工'}
@@ -42,7 +42,7 @@ async function loadClaims(){if(!detail.value)return;claims.value=(await api.get<
 async function loadCandidates(){if(!taskForm.batchId){candidates.value=[];return}candidates.value=(await api.get<any,Envelope<any[]>>('/evaluation/adjustment-tasks/candidates',{params:{batchId:taskForm.batchId}})).data}
 async function openCreate(type:'BONUS'|'DEDUCTION'){
   const batchId=batches.value[0]?.id||null
-  Object.assign(taskForm,{id:null,title:'',adjustType:type,periodType:'MONTH',month:new Date().toISOString().slice(0,7),year:new Date().getFullYear(),quarter:Math.floor(new Date().getMonth()/3)+1,batchId,deadline:null,maxClaimsPerEmployee:3,note:'',categoryIds:[],version:0,scopeMethods:['ALL'],scopeBatchIds:batchId?[batchId]:[],scopeBusinessUnitIds:[],scopeClassIds:[],employeeIds:[]})
+  Object.assign(taskForm,{id:null,title:'',adjustType:type,periodType:'QUARTER',month:new Date().toISOString().slice(0,7),year:new Date().getFullYear(),quarter:Math.floor(new Date().getMonth()/3)+1,batchId,deadline:null,maxClaimsPerEmployee:3,note:'',categoryIds:[],version:0,scopeMethods:['ALL'],scopeBatchIds:batchId?[batchId]:[],scopeBusinessUnitIds:[],scopeClassIds:[],employeeIds:[]})
   await loadCandidates();taskOpen.value=true;await refreshScopePreview()
 }
 async function openEdit(){

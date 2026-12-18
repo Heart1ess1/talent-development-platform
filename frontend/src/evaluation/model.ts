@@ -44,7 +44,7 @@ export const componentDefinitions:ComponentDefinition[]=[
   {code:'TECH_MANAGER',label:'技管老师评价',shortLabel:'技管老师',description:'员工档案中的技管老师单独评分',enabled:'techManagerEnabled',weight:'techManagerWeight',maxScore:'techManagerMaxScore'},
   {code:'AREA_MANAGER',label:'区域经理评价',shortLabel:'区域经理',description:'按员工在站站点的区域经理平均',enabled:'areaManagerEnabled',weight:'areaManagerWeight',maxScore:'areaManagerMaxScore'},
   {code:'CLASS_TEACHER',label:'班主任评价',shortLabel:'班主任',description:'员工所在班级绑定的培训管理员评分，多人取平均',enabled:'classTeacherEnabled',weight:'classTeacherWeight',maxScore:'classTeacherMaxScore'},
-  {code:'DEFENSE',label:'答辩成绩',shortLabel:'答辩',description:'取当期已发布答辩任务成绩',enabled:'defenseEnabled',weight:'defenseWeight',maxScore:'defenseMaxScore'}
+  {code:'DEFENSE',label:'答辩成绩',shortLabel:'答辩',description:'取当期已发布答辩场次成绩',enabled:'defenseEnabled',weight:'defenseWeight',maxScore:'defenseMaxScore'}
 ]
 
 export const componentLabels=Object.fromEntries(componentDefinitions.map(x=>[x.code,x.label])) as Record<ComponentCode,string>

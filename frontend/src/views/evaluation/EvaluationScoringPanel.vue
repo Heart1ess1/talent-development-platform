@@ -211,7 +211,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                   </div>
                   <p v-if="component.recordedButDisabled" class="evaluation-warning">已记录，当前方案未启用，不计入综合分</p>
                   <p v-else-if="component.enabled&&!component.breakdown?.length" class="evaluation-warning">{{component.missingReason||'答辩成绩尚未发布'}}</p>
-                  <el-button v-if="canManage" link type="primary" @click="jump(component)">前往答辩任务</el-button>
+                  <el-button v-if="canManage" link type="primary" @click="jump(component)">前往答辩场次</el-button>
                 </template>
                 <template v-else-if="component.enabled&&component.sourceType==='AUTO'">
                   <div v-if="component.breakdown?.length" class="source-breakdown">

@@ -42,9 +42,9 @@ onMounted(async()=>{const [b,u,c]=await Promise.all([api.get<any,Envelope<any[]>
 </script>
 <template>
   <div class="ev-page" v-loading="loading">
-    <PageHeader :eyebrow="props.embedded?undefined:'综合评价 · 执行'" :title="props.embedded?'季度答辩场次':'答辩'" :description="props.embedded?undefined:'每届仅设第一至第四季度四次答辩；成绩按场次对应季度参与季度评价。月度答辩任务独立运行，互不覆盖。'">
+    <PageHeader :eyebrow="props.embedded?undefined:'综合评价 · 执行'" :title="props.embedded?'季度答辩场次':'答辩'" :description="props.embedded?undefined:'每届仅设第一至第四季度四次答辩；成绩按场次对应季度参与季度评价。月度答辩场次独立运行，互不覆盖。'">
       <template #actions>
-        <el-button v-if="!props.embedded" @click="router.push({path:'/evaluation/run/defenses',query:{period:'month'}})">月度答辩任务</el-button>
+        <el-button v-if="!props.embedded" @click="router.push({path:'/evaluation/run/defenses',query:{period:'month'}})">月度答辩场次</el-button>
         <el-button @click="download('/evaluation/defenses/template','答辩成绩导入模板.xlsx')">下载模板</el-button>
         <el-checkbox v-model="importRevision">修订已有成绩</el-checkbox>
         <el-button type="primary" :disabled="!selectedSession?.id" @click="fileInput?.click()">导入答辩成绩</el-button>

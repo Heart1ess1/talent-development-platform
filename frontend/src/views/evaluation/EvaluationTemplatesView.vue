@@ -22,7 +22,7 @@ const detailOpen=ref(false),detailKind=ref<'TEMPLATE'|'SCHEME'>('TEMPLATE'),deta
 const detailTaskWeights=computed(()=>detailRecord.value?.taskSourceWeights||[])
 const detailExamWeights=computed(()=>detailRecord.value?.examSourceWeights||[])
 const sourceOptions=reactive<{tasks:any[];exams:any[]}>({tasks:[],exams:[]})
-const templatePeriod=ref<'MONTH'|'QUARTER'>('MONTH')
+const templatePeriod=ref<'MONTH'|'QUARTER'>('QUARTER')
 const activeTab=ref<string>('TEMPLATE')
 const editorOpen=ref(false),editingId=ref<number>(),editor=reactive<any>(emptyTemplate())
 const applyOpen=ref(false),application=reactive<any>({templateId:null,batchId:null,effectiveMonth:new Date().toISOString().slice(0,7),quarterYear:Number(new Date().toISOString().slice(0,4)),quarterNo:Math.floor(new Date().getMonth()/3)+1})
@@ -149,7 +149,7 @@ onMounted(load)
           <div v-for="(row,index) in editor.examSourceWeights" :key="`exam-${index}`" class="source-weight-row"><el-select v-model="row.sourceId" filterable placeholder="选择考试"><el-option v-for="option in sourceOptions.exams" :key="option.id" :value="option.id" :label="`${option.name}（${String(option.score_month).slice(0,7)}）`"/></el-select><el-input-number v-model="row.weight" :min="0.01" :max="100" :precision="2" controls-position="right"/><span>%</span><el-button circle text type="danger" :icon="Delete" @click="removeSourceWeight('examSourceWeights',index)"/></div>
           <div class="template-total"><span>已指定考试权重</span><strong :class="{bad:examWeightTotal>100}">{{examWeightTotal.toFixed(2)}}%</strong></div>
         </section>
-        <el-alert v-if="editor.defenseEnabled" :title="editor.periodType==='QUARTER'?'答辩计入季度综合评价':'答辩计入月度综合评价'" :description="editor.periodType==='QUARTER'?'季度方案启用答辩后，该季度必须有已发布的季度答辩成绩才能发布；月度答辩任务不受影响。':'启用答辩项的月份必须有已发布成绩才能发布月评；无答辩月份请另行发布关闭答辩项的方案。'" type="info" :closable="false"/>
+        <el-alert v-if="editor.defenseEnabled" :title="editor.periodType==='QUARTER'?'答辩计入季度综合评价':'答辩计入月度综合评价'" :description="editor.periodType==='QUARTER'?'季度方案启用答辩后，该季度必须有已发布的季度答辩成绩才能发布；月度答辩场次不受影响。':'启用答辩项的月份必须有已发布成绩才能发布月评；无答辩月份请另行发布关闭答辩项的方案。'" type="info" :closable="false"/>
         <div v-if="visibleFields.includes('quarterCaps')" class="evaluation-filters" style="margin-top:15px"><el-form-item label="季度加分上限"><el-input-number v-model="editor.quarterBonusCap" :min="0" :max="100" :precision="2"/></el-form-item><el-form-item label="季度扣分上限"><el-input-number v-model="editor.quarterDeductionCap" :min="0" :max="100" :precision="2"/></el-form-item></div>
         <div v-else-if="visibleFields.includes('monthCaps')" class="evaluation-filters" style="margin-top:15px"><el-form-item label="加分上限"><el-input-number v-model="editor.bonusCap" :min="0" :max="100" :precision="2"/></el-form-item><el-form-item label="扣分上限"><el-input-number v-model="editor.deductionCap" :min="0" :max="100" :precision="2"/></el-form-item></div>
       </el-form>

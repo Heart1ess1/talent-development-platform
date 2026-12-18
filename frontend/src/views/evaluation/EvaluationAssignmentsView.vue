@@ -18,11 +18,11 @@ interface Reviewer{id:number;username:string;display_name:string;role:string}
 interface ExceptionSummary{period:string;periodKey:string;totalCount:number;exceptionCount:number;unassignedCount:number;conflictCount:number}
 interface ExceptionItem{id:number;employee_id:number;employee_no:string;employee_name:string;batch_name?:string;business_unit_name?:string;component_type:ComponentCode;scope_id:number;scope_name?:string;due_at?:string;status:string;reviewers:Array<{reviewerId:number;reviewerName:string;username:string;role:string;eligible:boolean}>;exceptionType:string;exceptionReason?:string;period:string;periodKey:string}
 
-const period=ref<AssignmentPeriod>('MONTH')
+const period=ref<AssignmentPeriod>('QUARTER')
 const month=ref(new Date().toISOString().slice(0,7))
 const quarter=reactive(parseQuarterKey(quarterKey(quarterFromDate())))
 const includeAll=ref(false),loading=ref(false),items=ref<ExceptionItem[]>([])
-const summary=ref<ExceptionSummary>({period:'MONTH',periodKey:'',totalCount:0,exceptionCount:0,unassignedCount:0,conflictCount:0})
+const summary=ref<ExceptionSummary>({period:'QUARTER',periodKey:'',totalCount:0,exceptionCount:0,unassignedCount:0,conflictCount:0})
 const fixOpen=ref(false),fixing=ref<ExceptionItem|null>(null),reviewerIds=ref<number[]>([]),mode=ref<'REPLACE'|'ADD'>('REPLACE'),saving=ref(false),reviewerOptions=ref<Reviewer[]>([])
 const generationOpen=ref(false),generation=reactive<any>({scheduleMode:'IMMEDIATE',startsAt:'',endsAt:'',baseDate:localDateTime().slice(0,10),offsetDays:7})
 const quarterText=computed(()=>quarterKey(quarter))
