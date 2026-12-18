@@ -150,7 +150,7 @@ onMounted(async()=>{
       <ErrorState v-if="rosterError" :message="rosterError" @retry="loadRoster"/>
       <SectionCard :title="`${rosterPeriod==='quarter'?'季度':'月度'}评价 · ${rosterPeriodKey}`" :description="rosterPeriod==='quarter'?'季度评价按季度方案独立计分：季度评分项 + 季度答辩 + 季度加减分。':'月度评价按当月方案独立计分，只读取当月数据。'">
         <el-table v-loading="rosterLoading" :data="rosterRows" row-key="employeeId" empty-text="该周期范围内暂无员工" @row-click="openEmployee">
-          <el-table-column prop="employeeName" label="姓名" min-width="100" fixed/>
+          <el-table-column label="姓名" min-width="100" fixed><template #default="s"><el-button link type="primary" @click.stop="openEmployee(s.row)">{{s.row.employeeName}}</el-button></template></el-table-column>
           <el-table-column prop="employeeNo" label="工号" min-width="140"/>
           <el-table-column prop="businessUnitName" label="板块" min-width="110"/>
           <el-table-column prop="className" label="班级" min-width="110"/>
