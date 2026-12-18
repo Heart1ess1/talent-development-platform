@@ -466,6 +466,56 @@ public class EvaluationController {
     return ApiResponse.ok(rows);
   }
 
+  /** 结果中心「按场次浏览」：按周期与批次列出范围内全部员工的最新结果，未生成汇总的显示为未完成。 */
+  @GetMapping("/summaries/roster")
+  public ApiResponse<List<Map<String,Object>>> summaryRoster(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword){
+    permissions.require(Permissions.EVALUATION_VIEW);permissions.requireNonEmployee();
+    boolean isQuarter="QUARTER".equals(period);
+    if(isQuarter&&quarter==null)throw new BusinessException(400,"请选择季度");
+    if(!isQuarter&&month==null)throw new BusinessException(400,"请选择月份");
+    String grade=(isQuarter
+      ?"select m.grade from quarterly_performance_member m join quarterly_performance_group g on g.id=m.group_id"
+      :"select m.grade from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id")
+      +" where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1";
+    String sql="select e.id employee_id,e.employee_no,e.name employee_name,b.name batch_name,bu.name business_unit_name,cls.label class_name,s.id summary_id,s.version,s.status,s.final_score,s.missing_items,s.component_snapshot,s.quarter_snapshot,("+grade+") performance_grade from employee e left join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item cls on cls.id=e.class_id and cls.type_code='CLASS' left join score_summary s on s.id=(select s2.id from score_summary s2 where s2.employee_id=e.id and s2.summary_type=? and s2.period_key=? and s2.status<>'REVOKED' order by (s2.status='PUBLISHED') desc,s2.version desc limit 1) where e.status='ACTIVE'";
+    var args=new ArrayList<Object>();args.add(isQuarter?"QUARTER":"MONTH");args.add(isQuarter?quarter:month.toString());
+    if(batchId!=null){sql+=" and e.batch_id=?";args.add(batchId);}
+    if(businessUnitId!=null){sql+=" and e.business_unit_id=?";args.add(businessUnitId);}
+    if(classId!=null){sql+=" and e.class_id=?";args.add(classId);}
+    if(keyword!=null&&!keyword.isBlank()){sql+=" and (e.name like ? or e.employee_no like ?)";String value="%"+keyword.trim()+"%";args.add(value);args.add(value);}
+    var scope=permissions.employeeFilter("e");args.addAll(scope.args());
+    var result=new ArrayList<Map<String,Object>>();
+    for(var row:db.queryForList(sql+scope.sql()+" order by e.employee_no,e.id",args.toArray())){
+      Map<String,Object> item=new LinkedHashMap<>();
+      item.put("employeeId",row.get("employee_id"));item.put("employeeNo",row.get("employee_no"));item.put("employeeName",row.get("employee_name"));
+      item.put("batchName",row.get("batch_name"));item.put("businessUnitName",row.get("business_unit_name"));item.put("className",row.get("class_name"));
+      item.put("summaryId",row.get("summary_id"));item.put("version",row.get("version"));
+      item.put("status",row.get("summary_id")==null?"NOT_STARTED":row.get("status"));
+      item.put("finalScore",row.get("final_score"));item.put("grade",row.get("performance_grade"));item.put("missingItems",row.get("missing_items"));
+      parseJson(row,isQuarter?"quarter_snapshot":"component_snapshot");
+      item.put("components",rosterComponents(row.get(isQuarter?"quarter_snapshot":"component_snapshot")));
+      result.add(item);
+    }
+    return ApiResponse.ok(result);
+  }
+
+  private List<Map<String,Object>> rosterComponents(Object snapshot){
+    if(!(snapshot instanceof Map<?,?> map)||!(map.get("components") instanceof List<?> components))return List.of();
+    var result=new ArrayList<Map<String,Object>>();
+    for(Object raw:components){
+      if(!(raw instanceof Map<?,?> component))continue;
+      Map<String,Object> item=new LinkedHashMap<>();
+      item.put("code",Objects.toString(component.get("code"),Objects.toString(component.get("componentCode"),"")));
+      item.put("enabled",component.get("enabled"));
+      item.put("weight",component.get("weight"));
+      item.put("fullScore",component.get("fullScore")!=null?component.get("fullScore"):component.get("maxScore"));
+      item.put("effectiveScore",component.get("effectiveScore")!=null?component.get("effectiveScore"):component.get("sourceScore")!=null?component.get("sourceScore"):component.get("rawScore"));
+      item.put("weightedScore",component.get("weightedScore"));
+      result.add(item);
+    }
+    return result;
+  }
+
   @PostMapping("/summaries/{id}/publish")
   @org.springframework.transaction.annotation.Transactional
   public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody PublishRequest q) {

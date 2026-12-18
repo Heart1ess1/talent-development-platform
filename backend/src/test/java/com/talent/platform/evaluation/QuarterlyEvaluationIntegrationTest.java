@@ -124,6 +124,22 @@ class QuarterlyEvaluationIntegrationTest {
     assertThat(evaluations.scheme(quarterScheme).data()).containsEntry("id",quarterScheme);
   }
 
+  @Test void rosterListsEveryEmployeeAndLatestQuarterResult(){
+    db.update("insert into employee(employee_no,name,batch_id,status,mentor_user_id) values(?,?,?,'ACTIVE',?)",tag+"-02",tag+"-02",batch,mentor);long second=last();
+    var empty=evaluations.summaryRoster("QUARTER",null,key,batch,null,null,tag).data();
+    assertThat(empty).extracting(row->row.get("employeeId")).containsExactly(employee,second);
+    assertThat(empty).allMatch(row->"NOT_STARTED".equals(row.get("status")));
+    mentorScore();defense("90");
+    long summary=evaluation.writeQuarter(employee,key,evaluation.schemeById(quarterScheme),null);
+    var rows=evaluations.summaryRoster("QUARTER",null,key,batch,null,null,tag).data();
+    assertThat(rows).hasSize(2);
+    var row=rows.stream().filter(item->((Number)item.get("employeeId")).longValue()==employee).findFirst().orElseThrow();
+    assertThat(row).containsEntry("status","DRAFT").containsEntry("summaryId",summary);
+    assertThat((BigDecimal)row.get("finalScore")).isEqualByComparingTo("84.00");
+    assertThat((List<?>)row.get("components")).isNotEmpty();
+    assertThat(rows.stream().filter(item->((Number)item.get("employeeId")).longValue()==second).findFirst().orElseThrow()).containsEntry("status","NOT_STARTED");
+  }
+
   @Test void quarterlySchemeIsMatchedIndependentlyFromMonthlySchemes(){
     assertThat(evaluation.quarterSchemeFor(employee,key)).containsEntry("id",quarterScheme);
     assertThat(evaluation.schemeFor(employee,YearMonth.of(2027,3))).containsEntry("id",monthScheme);
