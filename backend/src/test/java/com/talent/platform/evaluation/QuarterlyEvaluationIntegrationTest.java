@@ -1,6 +1,8 @@
 package com.talent.platform.evaluation;
 
+import com.talent.platform.common.BusinessException;
 import com.talent.platform.security.PermissionService;
+import com.talent.platform.user.AccountDeletionService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,11 +36,17 @@ class QuarterlyEvaluationIntegrationTest {
   @Autowired EvaluationController evaluations;
   @Autowired AdjustmentController adjustments;
   @Autowired PermissionService permissions;
+  @Autowired AccountDeletionService deletion;
   long admin,mentor,batch,employee,quarterScheme,monthScheme;
   String tag,key="2027-Q1";
 
   void login(long id){RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(permissions.load(id),null,List.of()));}
   long last(){return db.queryForObject("select last_insert_id()",Long.class);}
+  long station(String name){db.update("insert into service_station(name,enabled) values(?,1)",name);return last();}
+  long roleUser(String suffix,String role){
+    db.update("insert into sys_user(username,display_name,password_hash,role,must_change_password) values(?,?,'unused',?,false)",tag+suffix,tag+suffix,role);
+    long id=last();db.update("insert into sys_user_role(user_id,role_code,is_primary,assigned_by) values(?,?,true,?)",id,role,id);return id;
+  }
 
   @BeforeEach void fixture(){
     tag="qt-"+UUID.randomUUID().toString().substring(0,8);
@@ -154,5 +162,42 @@ class QuarterlyEvaluationIntegrationTest {
     var detail=evaluations.scheme(draft).data();
     assertThat(detail).containsEntry("status","PUBLISHED").containsEntry("publisher_name",tag).containsKeys("examSourceWeights","taskSourceWeights","published_at","version");
     assertThat(detail.get("published_at")).isNotNull();
+  }
+
+  @Test void quarterStationFallbackRequiresStationOwnership(){
+    long stationA=station(tag+"-A"),stationB=station(tag+"-B");
+    db.update("update employee set station_id=? where id=?",stationA,employee);
+    db.update("update score_scheme set station_enabled=true,station_weight=60,station_aggregation_mode='AUTO_BY_DAYS',tech_manager_enabled=false,tech_manager_weight=0 where id=?",quarterScheme);
+    long managerA=roleUser("ma","STATION_MANAGER"),managerB=roleUser("mb","STATION_MANAGER");
+    db.update("insert into station_manager_scope(user_id,station_id) values(?,?),(?,?)",managerA,stationA,managerB,stationB);
+    login(managerB);
+    assertThatThrownBy(()->evaluations.submitQuarterComponent("STATION",new EvaluationController.QuarterComponentRequest(employee,key,stationA,new BigDecimal("80"),"跨站评分")))
+      .isInstanceOf(BusinessException.class).hasMessageContaining("本人负责的站点");
+    assertThat(db.queryForObject("select count(*) from quarter_evaluation where employee_id=? and period_key=?",Integer.class,employee,key)).isZero();
+    login(managerA);
+    evaluations.submitQuarterComponent("STATION",new EvaluationController.QuarterComponentRequest(employee,key,stationA,new BigDecimal("80"),"本站评分"));
+    assertThat(db.queryForObject("select count(*) from quarter_evaluation where employee_id=? and period_key=? and evaluator_type='STATION'",Integer.class,employee,key)).isEqualTo(1);
+  }
+
+  @Test void deletingEmployeeClearsQuarterRatingTasksAndReviewers(){
+    db.update("insert into evaluation_quarter_rating_task(employee_id,period_key,component_type,scope_id,status,created_by,updated_by) values(?,?,'TECH_MANAGER',0,'ACTIVE',?,?)",employee,key,admin,admin);long task=last();
+    db.update("insert into evaluation_quarter_rating_reviewer(task_id,reviewer_user_id,status,assigned_by) values(?,?,'ACTIVE',?)",task,mentor,admin);
+    long superAdmin=roleUser("sa","SUPER_ADMIN");
+    login(superAdmin);
+    deletion.deleteEmployee(employee);
+    assertThat(db.queryForObject("select count(*) from employee where id=?",Integer.class,employee)).isZero();
+    assertThat(db.queryForObject("select count(*) from evaluation_quarter_rating_task where id=?",Integer.class,task)).isZero();
+    assertThat(db.queryForObject("select count(*) from evaluation_quarter_rating_reviewer where task_id=?",Integer.class,task)).isZero();
+  }
+
+  @Test void stationManagerCandidatesStayInsideOwnStations(){
+    long stationA=station(tag+"-CA"),stationB=station(tag+"-CB");
+    db.update("update employee set station_id=? where id=?",stationA,employee);
+    db.update("insert into employee(employee_no,name,batch_id,status,station_id) values(?,?,?,'ACTIVE',?)",tag+"-02",tag+"-02",batch,stationB);long other=last();
+    long manager=roleUser("cm","STATION_MANAGER");
+    db.update("insert into station_manager_scope(user_id,station_id) values(?,?)",manager,stationA);
+    login(manager);
+    var ids=evaluations.periodCandidates("QUARTER",null,key,null,null,null,null).data().stream().map(row->((Number)row.get("id")).longValue()).toList();
+    assertThat(ids).contains(employee).doesNotContain(other);
   }
 }

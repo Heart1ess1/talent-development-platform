@@ -443,7 +443,14 @@ public class EvaluationController {
     boolean explicitTask=assignments.hasQuarterTask(employeeId,quarter,code,scopeId);
     // 已生成季度评分任务时以指派名单为准（含就地补人）；未生成任务的历史季度沿用关系推导。
     if(explicitTask){if(!admin&&!assignments.isQuarterAssigned(employeeId,quarter,code,scopeId,SecurityUtils.current().id()))throw new BusinessException(403,"该季度评分任务未分配给当前用户");}
-    else if(!"STATION".equals(code)){permissions.requireEmployee(employeeId);requireComponentRelationship(code,employeeId,null,quarter);}
+    else if("STATION".equals(code)){
+      // 没有显式季度任务时回退到关系推导：必须确实是该站点负责人，避免任意站长跨站打分。
+      if(!admin){
+        Integer managed=db.queryForObject("select count(*) from station_manager_scope where user_id=? and station_id=?",Integer.class,SecurityUtils.current().id(),scopeId);
+        if(managed==null||managed==0)throw new BusinessException(403,"只能评价本人负责的站点");
+      }
+    }
+    else{permissions.requireEmployee(employeeId);requireComponentRelationship(code,employeeId,null,quarter);}
     service.submitQuarterComponent(employeeId,quarter,code,scopeId,score,comment,SecurityUtils.current().id());
     audit.log("SUBMIT_QUARTER_COMPONENT","EMPLOYEE",employeeId,null,Map.of("quarter",quarter,"component",code,"scopeId",scopeId,"score",score,"comment",comment));
   }
