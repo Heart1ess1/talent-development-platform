@@ -24,7 +24,6 @@ public class EvaluationScheduler {
       ZoneId zone=ZoneId.of("Asia/Shanghai");
       YearMonth previous=YearMonth.now(zone).minusMonths(1);
       long operator=com.talent.platform.security.SecurityUtils.current().id();
-      service.generateMonth(previous);
       automation.ensureMonthAutomation(previous,operator);
       automation.ensureMonthAutomation(YearMonth.now(zone),operator);
       return null;

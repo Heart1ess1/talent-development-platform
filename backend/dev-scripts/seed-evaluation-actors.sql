@@ -1,18 +1,19 @@
 -- =====================================================================================
 -- 【仅限本地开发库】评价流程演示账号与关系（技管导师 / 技能导师 / 区域经理 / 站长）
--- 目标实例：本机 Docker 容器 talent-platform-mysql-1，localhost:3306，库 talent_platform
--- 严禁在生产库（139.224.51.21 或任何线上实例）执行本脚本。
+-- 目标实例：本机 Docker 容器 talent-platform-mysql-1，库 talent_platform（端口以本地环境为准）
+-- 严禁在任何线上实例执行本脚本。
 --
--- 执行方式（项目根目录，PowerShell）：
+-- 执行方式（项目根目录，PowerShell；root 密码从环境变量读取，不在仓库记录）：
+--   $env:MYSQL_ROOT_PASSWORD = '<本地 root 密码>'
 --   docker cp backend\dev-scripts\seed-evaluation-actors.sql talent-platform-mysql-1:/tmp/seed-evaluation-actors.sql
---   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "SET @demo_eval_actors_confirmed=1; source /tmp/seed-evaluation-actors.sql"
+--   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -p"$env:MYSQL_ROOT_PASSWORD" -e "SET @demo_eval_actors_confirmed=1; source /tmp/seed-evaluation-actors.sql"
 -- 护栏：DATABASE() 必须为 talent_platform 且显式传入 @demo_eval_actors_confirmed=1，否则直接报错中止。
 --
 -- 幂等：账号按 username 唯一键先查后插并归一化密码/角色/状态；范围与班级绑定用 INSERT IGNORE；
 --       员工导师字段按板块重新赋值。重复执行不会产生重复账号或重复关系。
 -- 清理：backend\dev-scripts\cleanup-evaluation-actors.sql（只删本脚本创建的 [DEMO] 账号与关系）。
 --
--- 演示密码统一为 12345678（BCrypt 哈希固定，must_change_password=0，登录不会被强制改密拦住）。
+-- 演示账号初始密码由本地约定，仓库仅保留下方 BCrypt 哈希（不可逆），不在脚本中记录明文。
 -- =====================================================================================
 USE talent_platform;
 SET NAMES utf8mb4;
@@ -28,7 +29,7 @@ EXECUTE demo_guard_stmt;
 DEALLOCATE PREPARE demo_guard_stmt;
 
 -- -------------------------------------------------------------------------------------
--- 1. 账号：8 个 [DEMO] 演示账号（密码均为 12345678）
+-- 1. 账号：8 个 [DEMO] 演示账号（初始密码为本地约定值，仓库不记录明文）
 --    tech=技管导师(读 employee.mentor_user_id)，skill=技能导师(读 employee.skill_mentor_user_id)
 -- -------------------------------------------------------------------------------------
 SET @demo_pwd := '$2a$10$G/3M7nT2RTDR8o.huuHSs.kkETu2aAPtQga5z/sMzLGnLyHvGQRZu';

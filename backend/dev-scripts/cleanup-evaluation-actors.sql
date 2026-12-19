@@ -1,11 +1,12 @@
 -- =====================================================================================
 -- 【仅限本地开发库】清理评价流程演示账号与关系（seed-evaluation-actors.sql 的回滚脚本）
--- 目标实例：本机 Docker 容器 talent-platform-mysql-1，localhost:3306，库 talent_platform
--- 严禁在生产库（139.224.51.21 或任何线上实例）执行本脚本。
+-- 目标实例：本机 Docker 容器 talent-platform-mysql-1，库 talent_platform（端口以本地环境为准）
+-- 严禁在任何线上实例执行本脚本。
 --
--- 执行方式（项目根目录，PowerShell）：
+-- 执行方式（项目根目录，PowerShell；root 密码从环境变量读取，不在仓库记录）：
+--   $env:MYSQL_ROOT_PASSWORD = '<本地 root 密码>'
 --   docker cp backend\dev-scripts\cleanup-evaluation-actors.sql talent-platform-mysql-1:/tmp/cleanup-evaluation-actors.sql
---   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -proot_dev -e "SET @demo_eval_actors_confirmed=1; source /tmp/cleanup-evaluation-actors.sql"
+--   docker exec talent-platform-mysql-1 mysql --default-character-set=utf8mb4 -uroot -p"$env:MYSQL_ROOT_PASSWORD" -e "SET @demo_eval_actors_confirmed=1; source /tmp/cleanup-evaluation-actors.sql"
 -- 护栏：DATABASE() 必须为 talent_platform 且显式传入 @demo_eval_actors_confirmed=1，否则直接报错中止。
 --
 -- 删除范围（只限本脚本创建的 [DEMO] 账号及其关系）：
