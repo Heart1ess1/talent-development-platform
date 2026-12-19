@@ -200,4 +200,29 @@ class QuarterlyEvaluationIntegrationTest {
     var ids=evaluations.periodCandidates("QUARTER",null,key,null,null,null,null).data().stream().map(row->((Number)row.get("id")).longValue()).toList();
     assertThat(ids).contains(employee).doesNotContain(other);
   }
+
+  @Test void legacyQuarterDraftCannotBeRefreshedOrPublished(){
+    db.update("update score_scheme set dimension_version=1 where id=?",quarterScheme);
+    db.update("insert into score_summary(employee_id,summary_type,period_key,scheme_id,version,status) values(?,'QUARTER',?,?,1,'DRAFT')",employee,key,quarterScheme);long draft=last();
+    assertThatThrownBy(()->evaluation.refreshQuarterDraft(draft)).isInstanceOf(BusinessException.class).hasMessageContaining("旧六维");
+    assertThatThrownBy(()->evaluations.publish(draft,new EvaluationController.PublishRequest(null,null))).isInstanceOf(BusinessException.class).hasMessageContaining("旧六维");
+    assertThat(db.queryForObject("select status from score_summary where id=?",String.class,draft)).isEqualTo("DRAFT");
+  }
+
+  @Test void deletingQuarterEvaluatorIsBlockedWithActionableMessage(){
+    long evaluator=roleUser("ev","MENTOR");
+    db.update("insert into quarter_evaluation(employee_id,period_key,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,'TECH_MANAGER',?,0,80,'评分')",employee,key,evaluator);
+    long superAdmin=roleUser("sa","SUPER_ADMIN");login(superAdmin);
+    assertThatThrownBy(()->deletion.deleteAccount(evaluator)).isInstanceOf(BusinessException.class).hasMessageContaining("季度评分");
+    assertThat(db.queryForObject("select count(*) from sys_user where id=?",Integer.class,evaluator)).isEqualTo(1);
+  }
+
+  @Test void deletingQuarterReviewerIsBlockedWithActionableMessage(){
+    long reviewer=roleUser("rv","MENTOR");
+    db.update("insert into evaluation_quarter_rating_task(employee_id,period_key,component_type,scope_id,status,created_by,updated_by) values(?,?,'TECH_MANAGER',0,'ACTIVE',?,?)",employee,key,admin,admin);long task=last();
+    db.update("insert into evaluation_quarter_rating_reviewer(task_id,reviewer_user_id,status,assigned_by) values(?,?,'ACTIVE',?)",task,reviewer,admin);
+    long superAdmin=roleUser("sb","SUPER_ADMIN");login(superAdmin);
+    assertThatThrownBy(()->deletion.deleteAccount(reviewer)).isInstanceOf(BusinessException.class).hasMessageContaining("评分人");
+    assertThat(db.queryForObject("select count(*) from sys_user where id=?",Integer.class,reviewer)).isEqualTo(1);
+  }
 }

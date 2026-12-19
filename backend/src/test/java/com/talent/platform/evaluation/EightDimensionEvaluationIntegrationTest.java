@@ -183,4 +183,28 @@ class EightDimensionEvaluationIntegrationTest {
     assertThatThrownBy(()->evaluation.generateMonth(staffedEmployee,legacyMonth,scheme,null))
       .isInstanceOf(BusinessException.class).hasMessageContaining("八维");
   }
+
+  @Test void legacyDraftCannotBeRefreshedOrPublished(){
+    db.update("""
+      insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,bonus_cap,deduction_cap,created_by)
+      values(?,'MONTH',1,2,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',10,10,?)
+      """,batch,legacyMonth.atDay(1),admin);
+    long legacyScheme=db.queryForObject("select id from score_scheme where batch_id=? and period_type='MONTH' and dimension_version=1 order by id desc limit 1",Long.class,batch);
+    db.update("insert into score_summary(employee_id,summary_type,period_key,scheme_id,version,status) values(?,'MONTH',?,?,1,'DRAFT')",staffedEmployee,legacyMonth.toString(),legacyScheme);
+    long draft=last();
+    assertThatThrownBy(()->evaluation.refreshDraft(draft)).isInstanceOf(BusinessException.class).hasMessageContaining("旧六维");
+    assertThatThrownBy(()->evaluation.refreshDraftIfPresent(staffedEmployee,legacyMonth)).isInstanceOf(BusinessException.class).hasMessageContaining("旧六维");
+    assertThatThrownBy(()->evaluations.publish(draft,new EvaluationController.PublishRequest(null,null))).isInstanceOf(BusinessException.class).hasMessageContaining("旧六维");
+    assertThat(db.queryForObject("select status from score_summary where id=?",String.class,draft)).isEqualTo("DRAFT");
+  }
+
+  @Test void eightDimensionDraftStillRefreshes(){
+    long templateId=evaluations.createTemplate(template(tag+"-ok",false,"0",true,"100",false,"0",false)).data();
+    long schemeId=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(templateId,batch,month,null,false)).data();
+    long draft=evaluation.generateMonth(staffedEmployee,month,evaluation.schemeById(schemeId),null);
+    assertThat(draft).isPositive();
+    evaluation.refreshDraft(draft);
+    assertThat(db.queryForObject("select status from score_summary where id=?",String.class,draft)).isEqualTo("DRAFT");
+    assertThat(db.queryForObject("select scheme_id from score_summary where id=?",Long.class,draft)).isEqualTo(schemeId);
+  }
 }

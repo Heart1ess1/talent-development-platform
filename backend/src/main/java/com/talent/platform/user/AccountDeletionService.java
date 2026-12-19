@@ -117,6 +117,13 @@ public class AccountDeletionService {
     block("select count(*) from task_reviewer where reviewer_user_id=?",id,"该账号仍有任务评分职责，请先转交");
     block("select count(*) from task_submission_review where reviewer_user_id=? and status='PENDING'",id,"该账号仍有待办任务评分，请先处理");
     block("select count(*) from evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE'",id,"该账号仍有评价评分职责，请先转交");
+    block("select count(*) from quarter_evaluation q where q.evaluator_user_id=? and q.employee_id not in (select id from employee where user_id=?)",new Object[]{id,id},"该账号已为他人员工提交季度评分，请先由管理员转交或保留该评分记录后再删除");
+    block("select count(*) from evaluation_quarter_rating_task where (created_by=? or updated_by=?) and employee_id not in (select id from employee where user_id=?)",new Object[]{id,id,id},"该账号生成或更新过他人员工的季度评分任务，请先转交评分人并处理后再删除");
+    block("select count(*) from evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id where (r.reviewer_user_id=? or r.assigned_by=?) and t.employee_id not in (select id from employee where user_id=?)",new Object[]{id,id,id},"该账号仍是他人季度评分任务的评分人或指派人，请先在评价分配中更换评分人");
+    block("select count(*) from quarterly_performance_group where created_by=?",new Object[]{id},"该账号创建过季度绩效分组，请先删除或转交季度绩效后再删除账号");
+    block("select count(*) from evaluation_adjustment_category where created_by=? or updated_by=?",new Object[]{id,id},"该账号创建或更新过加减分类别，请先删除这些类别或改用停用账号");
+    block("select count(*) from adjustment_claim where submitted_by=? and employee_id not in (select id from employee where user_id=?)",new Object[]{id,id},"该账号为他人员工提交过加减分申报，请先处理相关申报或保留记录后再删除");
+    block("select count(*) from score_scheme where published_by=?",new Object[]{id},"该账号发布过评分方案，请保留发布记录并改用停用账号");
     block("select count(*) from evaluation_reviewer_scope_member where reviewer_user_id=?",id,"该账号仍有评价分组职责，请先解除");
     for(String table:List.of("course","course_session","challenge_task","training_plan","task_template","exam_plan",
         "exam_paper","question_bank","exam_question_bank","score_scheme","defense_import_batch","defense_session",

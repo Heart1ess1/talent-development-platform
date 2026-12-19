@@ -74,14 +74,14 @@ public class EvaluationService {
     var rows = db.queryForList("select id,scheme_id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT' order by version desc limit 1", employeeId, month.toString());
     if (rows.isEmpty()) return;
     Map<String,Object> row = rows.get(0);
-    updateMonthly(number(row.get("id")).longValue(), calculate(employeeId, month, schemeById(number(row.get("scheme_id")).longValue())));
+    updateMonthly(number(row.get("id")).longValue(), calculate(employeeId, month, requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue())));
   }
 
   @Transactional
   public Map<String,Object> refreshDraft(Long summaryId) {
     var row = db.queryForMap("select employee_id,period_key,scheme_id from score_summary where id=? and summary_type='MONTH' and status='DRAFT'", summaryId);
     Long employeeId = number(row.get("employee_id")).longValue();
-    MonthlyCalculation calculation = calculate(employeeId, YearMonth.parse(String.valueOf(row.get("period_key"))), schemeById(number(row.get("scheme_id")).longValue()));
+    MonthlyCalculation calculation = calculate(employeeId, YearMonth.parse(String.valueOf(row.get("period_key"))), requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue()));
     updateMonthly(summaryId, calculation);
     return calculation.detail();
   }
@@ -213,7 +213,7 @@ public class EvaluationService {
     db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
   }
   @Transactional public void refreshQuarterDraft(Long id){
-    var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=schemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
+    var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
     updateQuarter(id,scheme,calculateQuarter(number(row.get("employee_id")).longValue(),row.get("period_key").toString(),scheme,group),group);
   }
   @Transactional public void refreshQuarterIfPresent(Long employee,String key){for(Long id:db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Long.class,employee,key))refreshQuarterDraft(id);}
@@ -254,6 +254,12 @@ public class EvaluationService {
   public static List<String> componentsOf(Map<String,Object> scheme){return EIGHT_COMPONENTS;}
   /** 旧六维方案只保留历史快照，不再参与新的评分写入与重开重算。 */
   private static void requireEightDimensionScheme(Map<String,Object> scheme){Object version=scheme.get("dimension_version");if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"旧六维方案不可再用于评分，请使用八维模板重新应用并发布后再操作");}
+  /** 已存在草稿的刷新/发布同样不允许沿用旧六维方案。 */
+  private Map<String,Object> requireEightDimensionSchemeById(Long schemeId){
+    Map<String,Object> scheme=schemeById(schemeId);Object version=scheme.get("dimension_version");
+    if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"该评价使用的是旧六维方案，请用八维模板重新应用并发布后再评分");
+    return scheme;
+  }
 
   public static boolean supports(String component){return EIGHT_COMPONENTS.contains(component);}
 
