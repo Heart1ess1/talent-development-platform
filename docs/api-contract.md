@@ -354,7 +354,7 @@ Authorization: Bearer <token>
 | `DELETE` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 删除方案 | 路径 `id` | 空 |
 | `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案；`dimension_version<2` 的旧方案拒绝发布；发布后自动补齐当期草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人（幂等） | 路径 `id` | 空 |
 | `GET` | `/api/v1/evaluation/quarter/detail` | `evaluation:view`，按数据范围校验，`EMPLOYEE` 不可用 | 查询季度评价明细（分项、答辩、加减分） | `employeeId`、`quarter=2026-Q1` | 季度明细 |
-| `PUT` | `/api/v1/evaluation/quarter/components/{component}` | `evaluation:submit`，按评分项角色限制（`MENTOR`：旧导师/技能导师/技管老师；`STATION_MANAGER`：站长；`TRAINING_ADMIN`：旧培训；`AREA_MANAGER`：区域经理） | 提交季度评分项；站点必须指定本季度实际站点；已生成季度评分任务时只有被指派（含就地补人）的评分人可提交 | `employeeId`、`quarter`、可选 `scopeId`、`score`、`comment` | 空 |
+| `PUT` | `/api/v1/evaluation/quarter/components/{component}` | `evaluation:submit`，按评分项角色限制（`MENTOR`：旧导师/技能导师/技管老师；`STATION_MANAGER`：站长；`TRAINING_ADMIN`：旧培训；`AREA_MANAGER`：区域经理） | 提交季度评分项；站点必须指定本季度实际站点；已生成季度评分任务时只有被指派（含就地补人）的评分人可提交；未生成任务时按关系推导，站长还必须本人负责该站点（管理员除外） | `employeeId`、`quarter`、可选 `scopeId`、`score`、`comment` | 空 |
 | `POST` | `/api/v1/evaluation/quarter/adjustments` | `evaluation:manage` | 登记季度加扣分（写入 `period_type='QUARTER'` 流水） | `employeeId`、`quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/monthly/detail` | `evaluation:view`，非 `EMPLOYEE`，按数据范围校验 | 查询月度评分明细 | `employeeId`、`month` | 月度明细 |
 | `GET` | `/api/v1/evaluation/monthly/candidates` | `evaluation:view`，按数据范围及当月历史站点过滤 | 查询月度评价员工队列 | `month`；可选 `keyword`、`status` | 员工、完成进度、待办状态和预览分 |
@@ -369,6 +369,7 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/summaries/generate-month` | `evaluation:manage` | 生成月度汇总 | `month` | 生成数量 |
 | `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 按已发布季度方案生成季度汇总草稿 | `year`、`quarter` | 生成数量 |
 | `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
+| `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`components[{code,enabled,weight,fullScore,effectiveScore,weightedScore}]` |
 | `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总 | `waiverReason`、`overrideScore` | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
 
@@ -378,7 +379,7 @@ Authorization: Bearer <token>
 
 ### 八维评价维度（V70 / V71）
 
-评价模块统一使用八维，模板、方案、算分、指派与展示都不再有六维分支；`evaluation_template` 与 `score_scheme` 保留 `dimension_version` 列（新数据固定写 `2`），仅用于标识与历史数据审计。
+评价模块统一使用八维，模板、方案、算分、指派与展示都不再有六维分支；`evaluation_template` 与 `score_scheme` 保留 `dimension_version` 列（新数据固定写 `2`），仅用于标识与历史数据审计。`dimension_version=1` 的旧六维方案与历史汇总只保留只读快照：不会参与方案匹配、评分任务生成、加减分任务发布与重开重算；继续评分前必须用八维模板重新应用并发布方案。
 
 | 顺序 | code | 维度 | 类型 | 评分人来源 | 聚合方式 |
 | --- | --- | --- | --- | --- | --- |

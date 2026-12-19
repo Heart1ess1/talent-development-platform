@@ -52,7 +52,7 @@ class AdjustmentWorkflowIntegrationTest {
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
   private long scheme(){
-    db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,'PUBLISHED',?,false,0,false,0,true,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.parse(period).atDay(1),admin);
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',2,1,'PUBLISHED',?,false,0,false,0,false,0,100,false,0,false,0,true,100,100,false,0,'MONTH',?)",batch,YearMonth.parse(period).atDay(1),admin);
     return last();
   }
   private long task(String type,long category){
@@ -103,5 +103,11 @@ class AdjustmentWorkflowIntegrationTest {
     service.review(claim,"APPROVE",new BigDecimal("3"),null,admin);
     assertThat(db.queryForObject("select status from adjustment_claim where id=?",String.class,claim)).isEqualTo("APPROVED");
     assertThatThrownBy(()->service.submit(task,employee,new AdjustmentService.ClaimSubmission(employee,bonusCategory,"再次提交",null),"EMPLOYEE",admin)).isInstanceOf(BusinessException.class);
+  }
+
+  @Test void legacySixDimensionSchemeCannotPublishAdjustmentTask(){
+    db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,1,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.parse(period).atDay(1),admin);
+    long task=task("BONUS",bonusCategory);
+    assertThatThrownBy(()->service.publish(task,0)).isInstanceOf(BusinessException.class).hasMessageContaining("八维");
   }
 }

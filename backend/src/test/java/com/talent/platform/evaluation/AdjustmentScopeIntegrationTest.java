@@ -55,7 +55,7 @@ class AdjustmentScopeIntegrationTest {
     db.update("insert into dictionary_item(type_code,item_value,label) values('CLASS',?,?)",tag+"-C2",tag+"-C2");class2=last();
     employeeA=employee(batch,unit1,class1,"A");employeeB=employee(batch,unit1,class2,"B");employeeC=employee(batch,unit2,class1,"C");employeeD=employee(batch,unit2,class2,"D");employeeE=employee(batch2,unit1,class1,"E");
     for(long target:List.of(batch,batch2))
-      db.update("insert into score_scheme(batch_id,period_type,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,'PUBLISHED',?,false,0,false,0,true,100,false,0,false,0,false,0,'MONTH',?)",target,YearMonth.parse(period).atDay(1),admin);
+      db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',2,1,'PUBLISHED',?,false,0,false,0,false,0,100,false,0,false,0,true,100,100,false,0,'MONTH',?)",target,YearMonth.parse(period).atDay(1),admin);
     db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('BONUS',?,3,5,?,?)",tag+"-突出贡献",admin,admin);category=last();
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}

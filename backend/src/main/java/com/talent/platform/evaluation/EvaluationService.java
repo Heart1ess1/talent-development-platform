@@ -199,6 +199,7 @@ public class EvaluationService {
   }
 
   public Long writeQuarter(Long employee,String key,Map<String,Object> scheme,Long group){
+    requireEightDimensionScheme(scheme);
     var value=calculateQuarter(employee,key,scheme,group);
     var draft=db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT' order by version desc limit 1",employee,key);Long id;
     if(draft.isEmpty()){
@@ -251,6 +252,8 @@ public class EvaluationService {
 
   /** 评价只使用八维口径：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
   public static List<String> componentsOf(Map<String,Object> scheme){return EIGHT_COMPONENTS;}
+  /** 旧六维方案只保留历史快照，不再参与新的评分写入与重开重算。 */
+  private static void requireEightDimensionScheme(Map<String,Object> scheme){Object version=scheme.get("dimension_version");if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"旧六维方案不可再用于评分，请使用八维模板重新应用并发布后再操作");}
 
   public static boolean supports(String component){return EIGHT_COMPONENTS.contains(component);}
 
@@ -260,6 +263,7 @@ public class EvaluationService {
   }
 
   private Long writeMonthly(Long employeeId, YearMonth month, Map<String,Object> scheme, String reopenReason) {
+    requireEightDimensionScheme(scheme);
     db.queryForMap("select id from employee where id=? for update",employeeId);
     if (isLocked(employeeId, month) && (reopenReason == null || reopenReason.isBlank())) throw new BusinessException(400, "已发布月度汇总必须填写原因后重开");
     MonthlyCalculation calculation = calculate(employeeId, month, scheme);

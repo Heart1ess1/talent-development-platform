@@ -197,8 +197,8 @@ public class AdjustmentService {
     List<Long> batches=db.queryForList("select distinct e.batch_id from adjustment_task_participant p join employee e on e.id=p.employee_id where p.task_id=?",Long.class,task.get("id"));
     if(batches.isEmpty())batches=List.of(number(task.get("talent_batch_id")));
     for(Long batch:batches){
-      Integer count=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and status in ('PUBLISHED','RETIRED') and effective_month<=?",Integer.class,batch,periodType,start);
-      if(count==null||count==0)throw new BusinessException(400,"参与人所在培养批次在目标周期还没有已发布的"+(("QUARTER".equals(periodType))?"季度":"月度")+"评分方案，评定后无处计分");
+      Integer count=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and status in ('PUBLISHED','RETIRED') and dimension_version>=2 and effective_month<=?",Integer.class,batch,periodType,start);
+      if(count==null||count==0)throw new BusinessException(400,"参与人所在培养批次在目标周期还没有已发布的八维评分方案（旧六维方案不可再用于新任务），评定后无处计分");
     }
   }
 
