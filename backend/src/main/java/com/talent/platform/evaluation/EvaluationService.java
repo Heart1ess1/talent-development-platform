@@ -18,7 +18,8 @@ import java.util.*;
 
 @Service
 public class EvaluationService {
-  public static final List<String> COMPONENTS = List.of("EXAM", "TASK", "MENTOR", "STATION", "TRAINING", "DEFENSE");
+  /** 八维评分项：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
+  public static final List<String> EIGHT_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "DEFENSE");
   private static final Set<String> AUTO_COMPONENTS = Set.of("EXAM", "TASK", "DEFENSE");
   private final JdbcTemplate db;
   private final ObjectMapper json;
@@ -35,8 +36,13 @@ public class EvaluationService {
   }
 
   @Transactional
-  public int generateMonth(YearMonth month) {
-    var employees = db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null");
+  public int generateMonth(YearMonth month) { return generateMonth(month, null); }
+
+  @Transactional
+  public int generateMonth(YearMonth month, Long batchId) {
+    var employees = batchId == null
+      ? db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null")
+      : db.queryForList("select id from employee where status='ACTIVE' and batch_id=?", batchId);
     int count = 0;
     for (var employee : employees) {
       Long id = number(employee.get("id")).longValue();
@@ -45,6 +51,17 @@ public class EvaluationService {
       catch (BusinessException ignored) { /* 未配置适用方案的员工不生成 */ }
     }
     return count;
+  }
+
+  /** 首次录入评分或方案发布后自动补齐当期草稿；已有草稿只刷新，已发布不重复创建。 */
+  @Transactional
+  public void ensureMonthDraft(Long employeeId, YearMonth month) {
+    if (!db.queryForList("select id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT'", employeeId, month.toString()).isEmpty()) {
+      refreshDraftIfPresent(employeeId, month); return;
+    }
+    if (isLocked(employeeId, month)) return;
+    try { writeMonthly(employeeId, month, schemeFor(employeeId, month), null); }
+    catch (BusinessException ignored) { /* 没有可用方案时不打断评分 */ }
   }
 
   @Transactional
@@ -57,71 +74,133 @@ public class EvaluationService {
     var rows = db.queryForList("select id,scheme_id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT' order by version desc limit 1", employeeId, month.toString());
     if (rows.isEmpty()) return;
     Map<String,Object> row = rows.get(0);
-    updateMonthly(number(row.get("id")).longValue(), calculate(employeeId, month, schemeById(number(row.get("scheme_id")).longValue())));
+    updateMonthly(number(row.get("id")).longValue(), calculate(employeeId, month, requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue())));
   }
 
   @Transactional
   public Map<String,Object> refreshDraft(Long summaryId) {
     var row = db.queryForMap("select employee_id,period_key,scheme_id from score_summary where id=? and summary_type='MONTH' and status='DRAFT'", summaryId);
     Long employeeId = number(row.get("employee_id")).longValue();
-    MonthlyCalculation calculation = calculate(employeeId, YearMonth.parse(String.valueOf(row.get("period_key"))), schemeById(number(row.get("scheme_id")).longValue()));
+    MonthlyCalculation calculation = calculate(employeeId, YearMonth.parse(String.valueOf(row.get("period_key"))), requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue()));
     updateMonthly(summaryId, calculation);
     return calculation.detail();
   }
 
   @Transactional
-  public int generateQuarter(int year,int quarter){
+  public int generateQuarter(int year,int quarter){return generateQuarter(year,quarter,null);}
+
+  @Transactional
+  public int generateQuarter(int year,int quarter,Long batchId){
     if(quarter<1||quarter>4)throw new BusinessException(400,"季度必须为1到4");
     String key=year+"-Q"+quarter;int count=0;
-    for(var employee:db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null")){
+    var employees=batchId==null?db.queryForList("select id from employee where status='ACTIVE' and batch_id is not null"):db.queryForList("select id from employee where status='ACTIVE' and batch_id=?",batchId);
+    for(var employee:employees){
       Long id=number(employee.get("id")).longValue();
+      if(isQuarterLocked(id,key))continue;
       try{writeQuarter(id,key,quarterSchemeFor(id,key),null);count++;}catch(BusinessException ignored){/* 缺方案保留待配置 */}
     }return count;
   }
 
-  public static YearMonth quarterEnd(String key){
+  public static YearMonth quarterStart(String key){
     if(key==null||!key.matches("[0-9]{4}-Q[1-4]"))throw new BusinessException(400,"季度格式应为2026-Q1至Q4");
-    return YearMonth.of(Integer.parseInt(key.substring(0,4)),Integer.parseInt(key.substring(6))*3);
+    return YearMonth.of(Integer.parseInt(key.substring(0,4)),(Integer.parseInt(key.substring(6))-1)*3+1);
+  }
+
+  public static String quarterKey(YearMonth month){return month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1);}
+
+  public static YearMonth quarterEnd(String key){return quarterStart(key).plusMonths(2);}
+
+  public boolean isQuarterLocked(Long employeeId,String key){
+    var rows=db.queryForList("select status from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",employeeId,key);
+    return !rows.isEmpty()&&"PUBLISHED".equals(String.valueOf(rows.get(0).get("status")));
   }
 
   public Map<String,Object> quarterSchemeFor(Long employee,String key){
-    var old=db.queryForList("select scheme_id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED' and scheme_id is not null",employee,key);
-    return old.isEmpty()?schemeFor(employee,quarterEnd(key)):schemeById(number(old.get(0).get("scheme_id")).longValue());
+    quarterStart(key);
+    var old=db.queryForList("select scheme_id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED' and scheme_id is not null order by version desc limit 1",employee,key);
+    if(!old.isEmpty())return schemeById(number(old.get(0).get("scheme_id")).longValue());
+    Long batchId=db.queryForObject("select batch_id from employee where id=?",Long.class,employee);
+    if(batchId==null)throw new BusinessException(400,"员工未绑定培养批次");
+    var rows=db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='QUARTER' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 order by s.effective_month desc,s.version desc limit 1",batchId,quarterStart(key).atDay(1));
+    if(rows.isEmpty())throw new BusinessException(400,"该季度没有已发布的季度评分方案");
+    return rows.get(0);
   }
 
-  public record QuarterCalculation(BigDecimal finalScore,BigDecimal defenseScore,List<String> missing,String snapshot){}
+  public Map<String,Object> quarterDetail(Long employeeId,String key){return calculateQuarter(employeeId,key,quarterSchemeFor(employeeId,key),null).detail();}
 
-  public QuarterCalculation calculateQuarter(Long employee,String key,Map<String,Object> scheme,Long group,Map<String,Map<String,Object>> projections){
-    YearMonth end=quarterEnd(key);var months=new ArrayList<Map<String,Object>>();var missing=new ArrayList<String>();BigDecimal total=BigDecimal.ZERO;
-    boolean defenseEnabled="QUARTER".equals(scheme.get("defense_scope"))&&bool(scheme.get("defense_enabled"));
-    BigDecimal defenseWeight=defenseEnabled?decimal(scheme,"defense_weight"):BigDecimal.ZERO;
-    BigDecimal monthlyWeight=new BigDecimal("100").subtract(defenseWeight);
-    for(int i=0;i<3;i++){
-      String month=end.minusMonths(2-i).toString();Map<String,Object> projected=projections==null?null:projections.get(employee+":"+month);
-      var rows=projected==null?db.queryForList("select id,final_score,version from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and (status='PUBLISHED' or (status='DRAFT' and revision_group_id=?)) order by (status='DRAFT' and revision_group_id=?) desc,version desc limit 1",employee,month,group,group):List.<Map<String,Object>>of();
-      BigDecimal score=projected!=null?(projected.get("newScore")==null?null:new BigDecimal(projected.get("newScore").toString())):rows.isEmpty()?null:decimal(rows.get(0),"final_score");
-      BigDecimal weight=decimal(scheme,"quarter_month"+(i+1)+"_weight");BigDecimal contribution=score==null?null:score.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
-      if(score==null&&monthlyWeight.signum()>0)missing.add(month);if(contribution!=null)total=total.add(contribution);
-      var item=new LinkedHashMap<String,Object>();item.put("month",month);item.put("score",score);item.put("weight",weight);item.put("contribution",contribution==null?null:contribution.setScale(2,RoundingMode.HALF_UP));item.put("monthlySummaryId",rows.isEmpty()?null:rows.get(0).get("id"));months.add(item);
-    }
-    BigDecimal monthlyContribution=total.multiply(monthlyWeight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
-    var defense=new LinkedHashMap<String,Object>();defense.put("enabled",defenseEnabled);defense.put("weight",defenseWeight);
-    BigDecimal defenseScore=null,defenseContribution=BigDecimal.ZERO;
-    if(defenseEnabled){
-      var grades=db.queryForList("select d.id,d.score,d.full_score,d.version,d.session_id,s.stage_no from defense_result d join defense_session s on s.id=d.session_id join employee e on e.id=d.employee_id where d.employee_id=? and s.talent_batch_id=e.batch_id and s.period_key=? and d.status='PUBLISHED'",employee,key);
-      if(grades.isEmpty())missing.add("DEFENSE");else{
-        var grade=grades.get(0);defenseScore=decimal(grade,"score");BigDecimal normalized=defenseScore.multiply(new BigDecimal("100")).divide(decimal(grade,"full_score"),8,RoundingMode.HALF_UP);
-        defenseContribution=normalized.multiply(defenseWeight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
-        defense.put("score",defenseScore);defense.put("fullScore",grade.get("full_score"));defense.put("normalizedScore",normalized.setScale(2,RoundingMode.HALF_UP));defense.put("sourceId",grade.get("id"));defense.put("version",grade.get("version"));defense.put("sessionId",grade.get("session_id"));defense.put("stageNo",grade.get("stage_no"));defense.put("contribution",defenseContribution.setScale(2,RoundingMode.HALF_UP));
+  public record QuarterCalculation(Long schemeId,Map<String,Object> detail,Map<String,BigDecimal> scores,BigDecimal bonus,BigDecimal deduction,BigDecimal finalScore,BigDecimal defenseScore,List<String> missing,String snapshot){}
+
+  /** 季度独立算分：季度方案各评分项 + 季度答辩 + 季度加减分，不合成三个月度结果。 */
+  public QuarterCalculation calculateQuarter(Long employee,String key,Map<String,Object> scheme,Long group){
+    YearMonth start=quarterStart(key),end=quarterEnd(key);
+    LocalDate from=start.atDay(1),to=end.atEndOfMonth();
+    boolean defenseEnabled=bool(scheme.get("defense_enabled"));
+    SourceAggregate exam=examAggregate(employee,from,to,scheme);
+    SourceAggregate task=taskAggregate(employee,from,to,scheme);
+    Map<String,Object> defense=defenseEnabled?quarterDefense(employee,key):null;
+    Map<String,List<Map<String,Object>>> manual=quarterScores(employee,key);
+    StationAggregate station=quarterStationAggregate(employee,key,start,end,manual.getOrDefault("STATION",List.of()));
+    // 技能导师与技管老师分别取员工档案字段；区域经理按整季在站站点的管辖范围指派；班主任按员工班级绑定的培训管理员平均。
+    ManualAggregate skillMentor=quarterPersonAggregate(employee,key,"SKILL_MENTOR","skill_mentor_user_id","技能导师",manual.getOrDefault("SKILL_MENTOR",List.of()));
+    ManualAggregate techManager=quarterPersonAggregate(employee,key,"TECH_MANAGER","mentor_user_id","技管老师",manual.getOrDefault("TECH_MANAGER",List.of()));
+    ManualAggregate areaManager=quarterAreaManagerAggregate(employee,key,manual.getOrDefault("AREA_MANAGER",List.of()),quarterStationIds(employee,key));
+    ManualAggregate classTeacher=quarterClassTeacherAggregate(employee,key,manual.getOrDefault("CLASS_TEACHER",List.of()));
+    Map<String,BigDecimal> sourceScores=new LinkedHashMap<>();
+    sourceScores.put("EXAM",exam.score());sourceScores.put("TASK",task.score());
+    sourceScores.put("STATION",station.score());
+    sourceScores.put("SKILL_MENTOR",skillMentor.score());sourceScores.put("TECH_MANAGER",techManager.score());sourceScores.put("AREA_MANAGER",areaManager.score());
+    sourceScores.put("CLASS_TEACHER",classTeacher.score());
+    sourceScores.put("DEFENSE",defense==null?null:decimal(defense,"score").multiply(maxScore(scheme,"DEFENSE")).divide(decimal(defense,"full_score"),8,RoundingMode.HALF_UP));
+    List<Map<String,Object>> components=new ArrayList<>();List<String> missing=new ArrayList<>();
+    List<EvaluationRules.WeightedScore> weighted=new ArrayList<>();Map<String,BigDecimal> effectiveScores=new LinkedHashMap<>();
+    for(String code:componentsOf(scheme)){
+      boolean enabled=bool(scheme.get(code.toLowerCase(Locale.ROOT)+"_enabled"));
+      BigDecimal weight=decimal(scheme,code.toLowerCase(Locale.ROOT)+"_weight");
+      BigDecimal fullScore=maxScore(scheme,code);
+      BigDecimal source=sourceScores.get(code);
+      BigDecimal normalized=source==null?null:source.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
+      BigDecimal contribution=enabled&&normalized!=null?normalized.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP):null;
+      if(enabled&&source==null)missing.add(code);
+      weighted.add(new EvaluationRules.WeightedScore(enabled,weight,normalized));
+      effectiveScores.put(code,source);
+      var item=new LinkedHashMap<String,Object>();
+      item.put("code",code);item.put("enabled",enabled);item.put("weight",weight);item.put("fullScore",fullScore);
+      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("normalizedScore",normalized==null?null:normalized.setScale(2,RoundingMode.HALF_UP));
+      item.put("weightedScore",contribution==null?null:contribution.setScale(2,RoundingMode.HALF_UP));
+      item.put("status",!enabled?"DISABLED":source==null?"PENDING":"SUBMITTED");
+      if("EXAM".equals(code))item.put("breakdown",exam.items());
+      if("TASK".equals(code))item.put("breakdown",task.items());
+      if("DEFENSE".equals(code)){
+        item.put("breakdown",defense==null?List.of():List.of(quarterDefenseItem(defense)));
+        if(defense==null)item.put("missingReason","本季度答辩成绩尚未发布");
       }
+      ManualAggregate manualAggregate=switch(code){case "SKILL_MENTOR"->skillMentor;case "TECH_MANAGER"->techManager;case "AREA_MANAGER"->areaManager;case "CLASS_TEACHER"->classTeacher;default->null;};
+      if("STATION".equals(code)){item.put("breakdown",station.entries());item.put("submittedCount",station.submitted());item.put("requiredCount",station.required());}
+      if(manualAggregate!=null){
+        item.put("breakdown",manualAggregate.entries());item.put("submittedCount",manualAggregate.submitted());item.put("requiredCount",manualAggregate.required());
+        String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
+        if(!names.isBlank())item.put("evaluatorName",names);
+      }
+      components.add(item);
     }
-    var snapshot=new LinkedHashMap<String,Object>();snapshot.put("schemeId",scheme.get("id"));snapshot.put("months",months);snapshot.put("monthlyBaseScore",total.setScale(2,RoundingMode.HALF_UP));snapshot.put("monthlyWeight",monthlyWeight);snapshot.put("monthlyContribution",monthlyContribution.setScale(2,RoundingMode.HALF_UP));snapshot.put("defense",defense);
-    BigDecimal finalScore=missing.isEmpty()?monthlyContribution.add(defenseContribution).max(BigDecimal.ZERO).min(new BigDecimal("100")).setScale(2,RoundingMode.HALF_UP):null;
-    return new QuarterCalculation(finalScore,defenseScore,missing,toJson(snapshot));
+    BigDecimal bonusCap=cap(scheme,"quarter_bonus_cap"),deductionCap=cap(scheme,"quarter_deduction_cap");
+    BigDecimal bonus=sumQuarterAdjustment(employee,key,"BONUS").min(bonusCap);
+    BigDecimal deduction=sumQuarterAdjustment(employee,key,"DEDUCTION").min(deductionCap);
+    BigDecimal finalScore=EvaluationRules.finalScore(weighted,bonus,deduction);
+    var snapshot=new LinkedHashMap<String,Object>();
+    snapshot.put("quarter",key);snapshot.put("quarterStart",from.toString());snapshot.put("quarterEnd",to.toString());
+    snapshot.put("schemeId",scheme.get("id"));snapshot.put("schemeVersion",scheme.get("version"));snapshot.put("templateId",scheme.get("template_id"));snapshot.put("templateName",scheme.get("template_name"));
+    snapshot.put("components",components);snapshot.put("bonus",bonus);snapshot.put("deduction",deduction);snapshot.put("bonusCap",bonusCap);snapshot.put("deductionCap",deductionCap);
+    snapshot.put("adjustments",quarterAdjustments(employee,key));snapshot.put("finalScore",finalScore);snapshot.put("missingItems",missing);
+    var detail=new LinkedHashMap<String,Object>(snapshot);
+    detail.put("employeeId",employee);detail.put("locked",isQuarterLocked(employee,key));
+    detail.put("period","QUARTER");detail.put("periodKey",key);
+    return new QuarterCalculation(number(scheme.get("id")).longValue(),detail,effectiveScores,bonus,deduction,finalScore,sourceScores.get("DEFENSE"),missing,toJson(snapshot));
   }
 
   public Long writeQuarter(Long employee,String key,Map<String,Object> scheme,Long group){
-    var value=calculateQuarter(employee,key,scheme,group,null);
+    requireEightDimensionScheme(scheme);
+    var value=calculateQuarter(employee,key,scheme,group);
     var draft=db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT' order by version desc limit 1",employee,key);Long id;
     if(draft.isEmpty()){
       int version=nextOrDraftVersion(employee,"QUARTER",key);
@@ -130,32 +209,67 @@ public class EvaluationService {
     updateQuarter(id,scheme,value,group);return id;
   }
   private void updateQuarter(Long id,Map<String,Object> scheme,QuarterCalculation value,Long group){
-    db.update("update score_summary set scheme_id=?,defense_score=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),value.defenseScore(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
+    Map<String,BigDecimal> scores=value.scores();
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
   }
   @Transactional public void refreshQuarterDraft(Long id){
-    var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=schemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
-    updateQuarter(id,scheme,calculateQuarter(number(row.get("employee_id")).longValue(),row.get("period_key").toString(),scheme,group,null),group);
+    var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
+    updateQuarter(id,scheme,calculateQuarter(number(row.get("employee_id")).longValue(),row.get("period_key").toString(),scheme,group),group);
   }
   @Transactional public void refreshQuarterIfPresent(Long employee,String key){for(Long id:db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Long.class,employee,key))refreshQuarterDraft(id);}
+
+  /** 首次录入季度评分或季度方案发布后自动补齐季度草稿；已发布季度不重复创建。 */
+  @Transactional public void ensureQuarterDraft(Long employee,String key){
+    var drafts=db.queryForList("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Long.class,employee,key);
+    if(!drafts.isEmpty()){refreshQuarterDraft(drafts.get(0));return;}
+    if(isQuarterLocked(employee,key))return;
+    try{writeQuarter(employee,key,quarterSchemeFor(employee,key),null);}catch(BusinessException ignored){/* 没有季度方案时不打断评分 */}
+  }
+
+  @Transactional
+  public void submitQuarterComponent(Long employeeId,String key,String component,Long scopeId,BigDecimal score,String comment,Long evaluatorId){
+    quarterStart(key);
+    Map<String,Object> scheme=quarterSchemeFor(employeeId,key);
+    if(!bool(scheme.get(component.toLowerCase(Locale.ROOT)+"_enabled")))throw new BusinessException(400,"该评分项在当前季度方案中未启用");
+    BigDecimal max=maxScore(scheme,component);
+    if(score.compareTo(max)>0)throw new BusinessException(400,"评分不能超过该项满分 "+max.stripTrailingZeros().toPlainString());
+    if(isQuarterLocked(employeeId,key))throw new BusinessException(409,"季度评价已发布，请由管理员重开后修改");
+    db.update("insert into quarter_evaluation(employee_id,period_key,evaluator_type,evaluator_user_id,scope_id,score,comment) values(?,?,?,?,?,?,?) on duplicate key update score=values(score),comment=values(comment),submitted_at=now()",employeeId,key,component,evaluatorId,scopeId==null?0L:scopeId,score,comment);
+    ensureQuarterDraft(employeeId,key);
+  }
 
   public Map<String,Object> schemeFor(Long employeeId, YearMonth month) {
     var published=db.queryForList("select scheme_id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='PUBLISHED' and scheme_id is not null order by version desc limit 1",employeeId,month.toString());
     if(!published.isEmpty())return schemeById(((Number)published.get(0).get("scheme_id")).longValue());
     Long batchId = db.queryForObject("select batch_id from employee where id=?", Long.class, employeeId);
     if (batchId == null) throw new BusinessException(400, "员工未绑定培养批次");
-    var rows = db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? order by s.effective_month desc,s.version desc limit 1", batchId, month.atDay(1));
+    var rows = db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='MONTH' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 order by s.effective_month desc,s.version desc limit 1", batchId, month.atDay(1));
     if (rows.isEmpty()) throw new BusinessException(400, "该月份没有已发布的评分方案");
     return rows.get(0);
   }
 
   public Map<String,Object> schemeById(Long id) { return db.queryForMap("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.id=?", id); }
 
+  /** 评价只使用八维口径：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
+  public static List<String> componentsOf(Map<String,Object> scheme){return EIGHT_COMPONENTS;}
+  /** 旧六维方案只保留历史快照，不再参与新的评分写入与重开重算。 */
+  private static void requireEightDimensionScheme(Map<String,Object> scheme){Object version=scheme.get("dimension_version");if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"旧六维方案不可再用于评分，请使用八维模板重新应用并发布后再操作");}
+  /** 已存在草稿的刷新/发布同样不允许沿用旧六维方案。 */
+  private Map<String,Object> requireEightDimensionSchemeById(Long schemeId){
+    Map<String,Object> scheme=schemeById(schemeId);Object version=scheme.get("dimension_version");
+    if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"该评价使用的是旧六维方案，请用八维模板重新应用并发布后再评分");
+    return scheme;
+  }
+
+  public static boolean supports(String component){return EIGHT_COMPONENTS.contains(component);}
+
   public BigDecimal componentMaxScore(Long employeeId,YearMonth month,String component) {
-    if(!COMPONENTS.contains(component))throw new BusinessException(400,"不支持的评分项");
+    if(!supports(component))throw new BusinessException(400,"不支持的评分项");
     return maxScore(schemeFor(employeeId,month),component);
   }
 
   private Long writeMonthly(Long employeeId, YearMonth month, Map<String,Object> scheme, String reopenReason) {
+    requireEightDimensionScheme(scheme);
     db.queryForMap("select id from employee where id=? for update",employeeId);
     if (isLocked(employeeId, month) && (reopenReason == null || reopenReason.isBlank())) throw new BusinessException(400, "已发布月度汇总必须填写原因后重开");
     MonthlyCalculation calculation = calculate(employeeId, month, scheme);
@@ -165,15 +279,15 @@ public class EvaluationService {
     }
     Integer version = nextOrDraftVersion(employeeId, "MONTH", month.toString());
     Map<String,BigDecimal> scores = calculation.scores();
-    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
-      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
+    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,skill_mentor_score,tech_manager_score,area_manager_score,class_teacher_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
+      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
     return db.queryForObject("select last_insert_id()", Long.class);
   }
 
   private void updateMonthly(Long id, MonthlyCalculation c) {
     Map<String,BigDecimal> scores = c.scores();
-    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
-      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
+      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
   }
 
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme) {
@@ -195,20 +309,26 @@ public class EvaluationService {
     if(!taskDefense)defenseRows=db.queryForList("select score,full_score,id source_id,version from defense_result where employee_id=? and period_month=? and task_id is null and session_id is null and status='PUBLISHED'",employeeId,start);
     BigDecimal defense=defenseRows.isEmpty()?null:decimal(defenseRows.get(0),"score").multiply(maxScore(scheme,"DEFENSE")).divide(decimal(defenseRows.get(0),"full_score"),8,RoundingMode.HALF_UP);
     Map<String,List<Map<String,Object>>> manual = manualScores(employeeId, start);
-    ManualAggregate mentor=mentorAggregate(employeeId,month,manual.getOrDefault("MENTOR",List.of()));
     StationAggregate station=stationAggregate(employeeId,month,scheme,manual.getOrDefault("STATION",List.of()));
-    ManualAggregate training=trainingAggregate(employeeId,month,manual.getOrDefault("TRAINING",List.of()));
+    // 八维：技能导师取 employee.skill_mentor_user_id，技管老师取 employee.mentor_user_id，区域经理按员工当期在站站点的管辖范围指派。
+    ManualAggregate skillMentor=personAggregate(employeeId,month,"SKILL_MENTOR","skill_mentor_user_id","技能导师",manual.getOrDefault("SKILL_MENTOR",List.of()));
+    ManualAggregate techManager=personAggregate(employeeId,month,"TECH_MANAGER","mentor_user_id","技管老师",manual.getOrDefault("TECH_MANAGER",List.of()));
+    ManualAggregate areaManager=areaManagerAggregate(employeeId,month,manual.getOrDefault("AREA_MANAGER",List.of()),stationIds(employeeId,month));
+    // 班主任评价：按员工班级查培训管理员带班班级关系（training_admin_class_scope），多人同一班取平均。
+    ManualAggregate classTeacher=classTeacherAggregate(employeeId,month,manual.getOrDefault("CLASS_TEACHER",List.of()));
     Map<String,Map<String,Object>> overrides = overrideScores(employeeId, start);
     Map<String,BigDecimal> sourceScores = new LinkedHashMap<>();
     sourceScores.put("DEFENSE",defense); sourceScores.put("EXAM", exam.score()); sourceScores.put("TASK", task.score());
-    sourceScores.put("MENTOR",mentor.score()); sourceScores.put("STATION",station.score()); sourceScores.put("TRAINING",training.score());
+    sourceScores.put("STATION",station.score());
+    sourceScores.put("SKILL_MENTOR",skillMentor.score()); sourceScores.put("TECH_MANAGER",techManager.score()); sourceScores.put("AREA_MANAGER",areaManager.score());
+    sourceScores.put("CLASS_TEACHER",classTeacher.score());
 
     Set<String> personalComponents=new HashSet<>();for(var opportunity:db.queryForList("select distinct t.component_type from submission_opportunity o join evaluation_rating_task t on t.id=o.resource_id where o.resource_type='EVALUATION' and o.participant_id=? and o.status='ACTIVE' and o.starts_at<=now() and o.ends_at>now() and t.employee_id=? and t.period_month=?",SecurityUtils.current().id(),employeeId,start))personalComponents.add(opportunity.get("component_type").toString());
     List<Map<String,Object>> components = new ArrayList<>();
     List<String> missing = new ArrayList<>();
     List<EvaluationRules.WeightedScore> weightedScores = new ArrayList<>();
     Map<String,BigDecimal> effectiveScores = new LinkedHashMap<>();
-    for (String code : COMPONENTS) {
+    for (String code : componentsOf(scheme)) {
       if("DEFENSE".equals(code)&&!taskDefense&&"QUARTER".equals(scheme.get("defense_scope")))continue;
       boolean enabled = bool(scheme.get(code.toLowerCase() + "_enabled"));
       BigDecimal weight = decimal(scheme, code.toLowerCase() + "_weight");
@@ -237,12 +357,11 @@ public class EvaluationService {
         }
         item.put("recordedButDisabled",!enabled&&!defenseRows.isEmpty());
       }
-      if("MENTOR".equals(code)){item.put("breakdown",mentor.entries());item.put("submittedCount",mentor.submitted());item.put("requiredCount",mentor.required());item.put("partialScore",mentor.partialScore());}
+      ManualAggregate manualAggregate=switch(code){case "SKILL_MENTOR"->skillMentor;case "TECH_MANAGER"->techManager;case "AREA_MANAGER"->areaManager;case "CLASS_TEACHER"->classTeacher;default->null;};
       if("STATION".equals(code)){item.put("breakdown",station.entries());item.put("aggregationMode",station.mode());item.put("submittedCount",station.submitted());item.put("requiredCount",station.required());}
-      if("TRAINING".equals(code)){item.put("breakdown",training.entries());item.put("submittedCount",training.submitted());item.put("requiredCount",training.required());item.put("partialScore",training.partialScore());item.put("canEvaluate",training.entries().stream().anyMatch(x->Boolean.TRUE.equals(x.get("canEvaluate"))));}
-      if(List.of("MENTOR","STATION","TRAINING").contains(code)){
-        List<Map<String,Object>> entries=switch(code){case "MENTOR"->mentor.entries();case "STATION"->station.entries();default->training.entries();};
-        String names=entries.stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
+      if(manualAggregate!=null){
+        item.put("breakdown",manualAggregate.entries());item.put("submittedCount",manualAggregate.submitted());item.put("requiredCount",manualAggregate.required());item.put("partialScore",manualAggregate.partialScore());
+        String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
         if(!names.isBlank())item.put("evaluatorName",names);
       }
       if (override != null) { item.put("overrideReason", override.get("reason")); item.put("overrideBy", override.get("operator_name")); item.put("overrideAt", override.get("updated_at")); }
@@ -255,13 +374,13 @@ public class EvaluationService {
     boolean locked = isLocked(employeeId, month) && !pendingRevision;
     if(pendingRevision){
       Set<String> allowed=new HashSet<>();for(var permit:db.queryForList("select p.component_type,p.scope_id from evaluation_revision_permission p join evaluation_revision_group g on g.id=p.group_id where p.employee_id=? and p.period_month=? and p.reviewer_id=? and g.status='DRAFT'",employeeId,start,SecurityUtils.current().id()))allowed.add(permit.get("component_type")+":"+permit.get("scope_id"));
-      for(var component:components){String code=component.get("code").toString();if(!List.of("MENTOR","STATION","TRAINING").contains(code))continue;
+      for(var component:components){String code=component.get("code").toString();if(!List.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER").contains(code))continue;
         if(!allowed.contains(code+":0"))component.put("canEvaluate",false);
         Object breakdown=component.get("breakdown");if(breakdown instanceof List<?> entries)for(Object raw:entries)if(raw instanceof Map<?,?>){@SuppressWarnings("unchecked") var entry=(Map<String,Object>)raw;long scope="STATION".equals(code)?((Number)entry.get("stationId")).longValue():0;if(!allowed.contains(code+":"+scope))entry.put("canEvaluate",false);}
       }
     }
     Map<String,Object> detail = new LinkedHashMap<>();
-    detail.put("employeeId", employeeId); detail.put("month", month.toString()); detail.put("schemeId", scheme.get("id")); detail.put("schemeVersion", scheme.get("version")); detail.put("templateId",scheme.get("template_id"));detail.put("templateName",scheme.get("template_name"));detail.put("locked", locked);
+    detail.put("employeeId", employeeId); detail.put("month", month.toString()); detail.put("period","MONTH"); detail.put("periodKey", month.toString()); detail.put("schemeId", scheme.get("id")); detail.put("schemeVersion", scheme.get("version")); detail.put("templateId",scheme.get("template_id"));detail.put("templateName",scheme.get("template_name"));detail.put("locked", locked);
     detail.put("pendingRevision",pendingRevision); detail.put("components", components); detail.put("bonus", bonus); detail.put("deduction", deduction); detail.put("finalScore", finalScore); detail.put("missingItems", missing);
     String snapshot = toJson(Map.of("schemeId", scheme.get("id"), "schemeVersion", scheme.get("version"), "components", components));
     return new MonthlyCalculation(number(scheme.get("id")).longValue(), detail, effectiveScores, bonus, deduction, finalScore, missing, snapshot);
@@ -324,36 +443,21 @@ public class EvaluationService {
     return new SourceAggregate(scalePercent(percent,maxScore(scheme,component)),items);
   }
 
-  private ManualAggregate mentorAggregate(Long employeeId,YearMonth month,List<Map<String,Object>> rows){
-    Map<String,Object> employee=db.queryForMap("""
-      select e.mentor_user_id,e.skill_mentor_user_id,m.display_name mentor_name,sm.display_name skill_mentor_name
-      from employee e left join sys_user m on m.id=e.mentor_user_id left join sys_user sm on sm.id=e.skill_mentor_user_id where e.id=?
-      """,employeeId);
-    ReviewerPlan plan=reviewerPlan(employeeId,month,"MENTOR",0);Map<Long,String> expected=new LinkedHashMap<>(plan.reviewers());
-    if(!plan.explicit()){
-      if(employee.get("mentor_user_id")!=null)expected.put(number(employee.get("mentor_user_id")).longValue(),Objects.toString(employee.get("mentor_name"),"导师"));
-      if(employee.get("skill_mentor_user_id")!=null)expected.put(number(employee.get("skill_mentor_user_id")).longValue(),Objects.toString(employee.get("skill_mentor_name"),"技能导师"));
-    }
-    Map<Long,Map<String,Object>> submittedRows=new LinkedHashMap<>();
-    for(var row:rows)submittedRows.put(number(row.get("evaluator_user_id")).longValue(),row);
-    var entries=new ArrayList<Map<String,Object>>();var submittedScores=new ArrayList<BigDecimal>();
-    for(var expectedEntry:expected.entrySet()){
-      var row=submittedRows.get(expectedEntry.getKey());var item=new LinkedHashMap<String,Object>();
-      item.put("evaluatorId",expectedEntry.getKey());item.put("evaluatorName",expectedEntry.getValue());item.put("score",row==null?null:decimal(row,"score"));item.put("comment",row==null?null:row.get("comment"));item.put("submittedAt",row==null?null:row.get("submitted_at"));item.put("status",row==null?"PENDING":"SUBMITTED");
-      item.put("canEvaluate","MENTOR".equals(SecurityUtils.current().role())&&SecurityUtils.current().id().equals(expectedEntry.getKey()));entries.add(item);if(row!=null)submittedScores.add(decimal(row,"score"));
-    }
-    BigDecimal partial=EvaluationRules.average(submittedScores);BigDecimal score=EvaluationRules.completedAverage(submittedScores,expected.size());
-    return new ManualAggregate(score,partial,entries,expected.size(),submittedScores.size());
+  /** 班主任评价：员工所在班级绑定的培训管理员（training_admin_class_scope），全部提交后取平均。 */
+  private ManualAggregate classTeacherAggregate(Long employeeId,YearMonth month,List<Map<String,Object>> rows){
+    ReviewerPlan plan=reviewerPlan(employeeId,month,"CLASS_TEACHER",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"TRAINING_ADMIN");
+    return manualAverage(classTeacherReviewers(employeeId),rows,"TRAINING_ADMIN");
   }
 
-  private ManualAggregate trainingAggregate(Long employeeId,YearMonth month,List<Map<String,Object>> rows){
-    ReviewerPlan plan=reviewerPlan(employeeId,month,"TRAINING",0);
-    if(!plan.explicit()){
-      Map<String,Object> row=rows.isEmpty()?null:rows.get(rows.size()-1);var entries=new ArrayList<Map<String,Object>>();
-      if(row!=null){var item=manualEntry(row);item.put("canEvaluate","TRAINING_ADMIN".equals(SecurityUtils.current().role()));entries.add(item);}
-      return new ManualAggregate(row==null?null:decimal(row,"score"),row==null?null:decimal(row,"score"),entries,1,row==null?0:1);
-    }
-    return assignedAggregate(plan,rows,"TRAINING_ADMIN");
+  /** 班主任评分人：培训管理员带班班级关系中与员工档案班级相同的启用账号。 */
+  public Map<Long,String> classTeacherReviewers(Long employeeId){
+    Map<Long,String> result=new LinkedHashMap<>();
+    Long classId=db.queryForObject("select class_id from employee where id=?",Long.class,employeeId);
+    if(classId==null)return result;
+    for(var row:db.queryForList("select distinct u.id,u.display_name from training_admin_class_scope s join sys_user u on u.id=s.user_id where s.class_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='TRAINING_ADMIN') order by u.display_name,u.id",classId))
+      result.put(number(row.get("id")).longValue(),Objects.toString(row.get("display_name"),"班主任"));
+    return result;
   }
 
   private StationAggregate stationAggregate(Long employeeId,YearMonth month,Map<String,Object> scheme,List<Map<String,Object>> rows){
@@ -412,6 +516,69 @@ public class EvaluationService {
     var entries=new ArrayList<Map<String,Object>>();var scores=new ArrayList<BigDecimal>();for(var reviewer:plan.reviewers().entrySet()){Map<String,Object> row=submittedRows.get(reviewer.getKey());var item=new LinkedHashMap<String,Object>();item.put("evaluatorId",reviewer.getKey());item.put("evaluatorName",reviewer.getValue());item.put("score",row==null?null:decimal(row,"score"));item.put("comment",row==null?null:row.get("comment"));item.put("submittedAt",row==null?null:row.get("submitted_at"));item.put("status",row==null?"PENDING":"SUBMITTED");item.put("canEvaluate",role.equals(SecurityUtils.current().role())&&SecurityUtils.current().id().equals(reviewer.getKey()));entries.add(item);if(row!=null)scores.add(decimal(row,"score"));}
     BigDecimal partial=EvaluationRules.average(scores),score=EvaluationRules.completedAverage(scores,plan.reviewers().size());return new ManualAggregate(score,partial,entries,plan.reviewers().size(),scores.size());
   }
+
+  /** 单人评分维度（技能导师评价、技管老师评价）：按员工档案字段确定评分人，仍支持评分任务显式指派覆盖。 */
+  private ManualAggregate personAggregate(Long employeeId,YearMonth month,String component,String field,String label,List<Map<String,Object>> rows){
+    ReviewerPlan plan=reviewerPlan(employeeId,month,component,0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"MENTOR");
+    return manualAverage(personReviewers(employeeId,field,label),rows,"MENTOR");
+  }
+
+  private ManualAggregate quarterPersonAggregate(Long employeeId,String key,String component,String field,String label,List<Map<String,Object>> rows){
+    ReviewerPlan plan=quarterReviewerPlan(employeeId,key,component,0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"MENTOR");
+    return manualAverage(personReviewers(employeeId,field,label),rows,"MENTOR");
+  }
+
+  private Map<Long,String> personReviewers(Long employeeId,String field,String label){
+    Map<String,Object> employee=db.queryForMap("select e."+field+" reviewer_id,u.display_name reviewer_name from employee e left join sys_user u on u.id=e."+field+" where e.id=?",employeeId);
+    Map<Long,String> expected=new LinkedHashMap<>();
+    if(employee.get("reviewer_id")!=null)expected.put(number(employee.get("reviewer_id")).longValue(),Objects.toString(employee.get("reviewer_name"),label));
+    return expected;
+  }
+
+  /** 区域经理评价：按员工当期在站站点查 area_manager_scope，多个区域经理全部提交后取平均。 */
+  private ManualAggregate areaManagerAggregate(Long employeeId,YearMonth month,List<Map<String,Object>> rows,Set<Long> stations){
+    ReviewerPlan plan=reviewerPlan(employeeId,month,"AREA_MANAGER",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"AREA_MANAGER");
+    return manualAverage(areaManagers(stations),rows,"AREA_MANAGER");
+  }
+
+  private ManualAggregate quarterAreaManagerAggregate(Long employeeId,String key,List<Map<String,Object>> rows,Set<Long> stations){
+    ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"AREA_MANAGER",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"AREA_MANAGER");
+    return manualAverage(areaManagers(stations),rows,"AREA_MANAGER");
+  }
+
+  private Map<Long,String> areaManagers(Collection<Long> stations){
+    Map<Long,String> result=new LinkedHashMap<>();
+    if(stations==null||stations.isEmpty())return result;
+    String placeholders=String.join(",",Collections.nCopies(stations.size(),"?"));
+    for(var row:db.queryForList("select distinct u.id,u.display_name from area_manager_scope s join sys_user u on u.id=s.user_id where s.station_id in ("+placeholders+") and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='AREA_MANAGER') order by u.display_name,u.id",stations.toArray()))
+      result.put(number(row.get("id")).longValue(),Objects.toString(row.get("display_name"),"区域经理"));
+    return result;
+  }
+
+  private ManualAggregate manualAverage(Map<Long,String> expected,List<Map<String,Object>> rows,String role){
+    Map<Long,Map<String,Object>> submitted=new LinkedHashMap<>();
+    for(var row:rows)submitted.put(number(row.get("evaluator_user_id")).longValue(),row);
+    var entries=new ArrayList<Map<String,Object>>();var scores=new ArrayList<BigDecimal>();
+    for(var reviewer:expected.entrySet()){
+      Map<String,Object> row=submitted.get(reviewer.getKey());var item=new LinkedHashMap<String,Object>();
+      item.put("evaluatorId",reviewer.getKey());item.put("evaluatorName",reviewer.getValue());item.put("score",row==null?null:decimal(row,"score"));item.put("comment",row==null?null:row.get("comment"));item.put("submittedAt",row==null?null:row.get("submitted_at"));item.put("status",row==null?"PENDING":"SUBMITTED");
+      item.put("canEvaluate",role.equals(SecurityUtils.current().role())&&SecurityUtils.current().id().equals(reviewer.getKey()));entries.add(item);if(row!=null)scores.add(decimal(row,"score"));
+    }
+    return new ManualAggregate(EvaluationRules.completedAverage(scores,expected.size()),EvaluationRules.average(scores),entries,expected.size(),scores.size());
+  }
+
+  private Set<Long> stationIds(Long employeeId,YearMonth month){Set<Long> ids=new LinkedHashSet<>();for(var period:stationPeriods(employeeId,month))ids.add(period.stationId());return ids;}
+
+  private Set<Long> quarterStationIds(Long employeeId,String key){
+    Set<Long> ids=new LinkedHashSet<>();YearMonth start=quarterStart(key),end=quarterEnd(key);
+    for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))ids.addAll(stationIds(employeeId,month));
+    return ids;
+  }
+
   private LocalDate toDate(Object value){if(value instanceof LocalDate d)return d;if(value instanceof LocalDateTime d)return d.toLocalDate();if(value instanceof java.sql.Timestamp t)return t.toLocalDateTime().toLocalDate();if(value instanceof java.sql.Date d)return d.toLocalDate();return LocalDate.parse(String.valueOf(value).substring(0,10));}
 
   private Map<String,Map<String,Object>> overrideScores(Long employeeId, LocalDate month) {
@@ -424,7 +591,91 @@ public class EvaluationService {
     return db.queryForObject("select coalesce(max(version),0)+1 from score_summary where employee_id=? and summary_type=? and period_key=?", Integer.class, employeeId, type, key);
   }
 
-  private BigDecimal sumAdjustment(Long employeeId, LocalDate month, String type) { BigDecimal value = db.queryForObject("select coalesce(sum(points),0) from score_adjustment where employee_id=? and period_month=? and adjustment_type=?", BigDecimal.class, employeeId, month, type); return value == null ? BigDecimal.ZERO : value; }
+  private BigDecimal sumAdjustment(Long employeeId, LocalDate month, String type) { BigDecimal value = db.queryForObject("select coalesce(sum(points),0) from score_adjustment where employee_id=? and period_month=? and period_type='MONTH' and adjustment_type=?", BigDecimal.class, employeeId, month, type); return value == null ? BigDecimal.ZERO : value; }
+  public BigDecimal sumQuarterAdjustment(Long employeeId,String key,String type){BigDecimal value=db.queryForObject("select coalesce(sum(points),0) from score_adjustment where employee_id=? and period_type='QUARTER' and period_key=? and adjustment_type=?",BigDecimal.class,employeeId,key,type);return value==null?BigDecimal.ZERO:value;}
+  public List<Map<String,Object>> quarterAdjustments(Long employeeId,String key){return db.queryForList("select a.id,a.adjustment_type,a.points,a.reason,a.created_at,a.source,u.display_name creator_name from score_adjustment a left join sys_user u on u.id=a.created_by where a.employee_id=? and a.period_type='QUARTER' and a.period_key=? order by a.id",employeeId,key);}
+  private BigDecimal cap(Map<String,Object> scheme,String key){BigDecimal value=decimal(scheme,key);return value==null?new BigDecimal("10"):value;}
+  public boolean quarterStationApplies(Long employeeId,String key,Long stationId){
+    YearMonth start=quarterStart(key),end=quarterEnd(key);
+    for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))if(stationApplies(employeeId,month,stationId))return true;
+    return false;
+  }
+  private Map<String,List<Map<String,Object>>> quarterScores(Long employeeId,String key){
+    Map<String,List<Map<String,Object>>> result=new HashMap<>();
+    for(var row:db.queryForList("select q.*,u.display_name evaluator_name from quarter_evaluation q join sys_user u on u.id=q.evaluator_user_id where q.employee_id=? and q.period_key=? order by q.submitted_at",employeeId,key))
+      result.computeIfAbsent(String.valueOf(row.get("evaluator_type")),ignored->new ArrayList<>()).add(row);
+    return result;
+  }
+  private ManualAggregate quarterClassTeacherAggregate(Long employeeId,String key,List<Map<String,Object>> rows){
+    ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"CLASS_TEACHER",0);
+    if(plan.explicit())return assignedAggregate(plan,rows,"TRAINING_ADMIN");
+    return manualAverage(classTeacherReviewers(employeeId),rows,"TRAINING_ADMIN");
+  }
+  private StationAggregate quarterStationAggregate(Long employeeId,String key,YearMonth start,YearMonth end,List<Map<String,Object>> rows){
+    Map<Long,Long> days=new LinkedHashMap<>();Map<Long,String> names=new LinkedHashMap<>();
+    for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:stationPeriods(employeeId,month)){days.merge(period.stationId(),period.days(),Long::sum);names.putIfAbsent(period.stationId(),period.name());}
+    long totalDays=days.values().stream().mapToLong(Long::longValue).sum();
+    Map<Long,List<Map<String,Object>>> byStation=new LinkedHashMap<>();
+    for(var row:rows)byStation.computeIfAbsent(number(row.get("scope_id")).longValue(),ignored->new ArrayList<>()).add(row);
+    var entries=new ArrayList<Map<String,Object>>();BigDecimal total=BigDecimal.ZERO;int required=0,submitted=0;boolean complete=true;
+    for(var entry:days.entrySet()){
+      BigDecimal weight=totalDays==0?BigDecimal.ZERO:new BigDecimal(entry.getValue()).multiply(new BigDecimal("100")).divide(new BigDecimal(totalDays),8,RoundingMode.HALF_UP);
+      List<Map<String,Object>> ratings=byStation.getOrDefault(entry.getKey(),List.of());
+      ReviewerPlan plan=quarterReviewerPlan(employeeId,key,"STATION",entry.getKey());
+      BigDecimal score;List<Map<String,Object>> evaluationEntries;boolean canEvaluate;int reviewerCount,submittedCount;
+      if(plan.explicit()){
+        ManualAggregate assigned=assignedAggregate(plan,ratings,"STATION_MANAGER");
+        score=assigned.score();evaluationEntries=assigned.entries();canEvaluate=evaluationEntries.stream().anyMatch(x->Boolean.TRUE.equals(x.get("canEvaluate")));
+        reviewerCount=assigned.required();submittedCount=assigned.submitted();
+      }else{
+        score=EvaluationRules.average(ratings.stream().map(x->decimal(x,"score")).toList());
+        evaluationEntries=ratings.stream().map(this::manualEntry).toList();
+        canEvaluate="STATION_MANAGER".equals(SecurityUtils.current().role())&&db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,entry.getKey(),SecurityUtils.current().id())>0;
+        reviewerCount=evaluationEntries.size();submittedCount=evaluationEntries.size();
+      }
+      if(weight.compareTo(BigDecimal.ZERO)>0){required++;if(score==null)complete=false;else{submitted++;total=total.add(score.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP));}}
+      var item=new LinkedHashMap<String,Object>();item.put("stationId",entry.getKey());item.put("stationName",names.get(entry.getKey()));item.put("days",entry.getValue());item.put("weight",weight.setScale(2,RoundingMode.HALF_UP));item.put("score",score);item.put("status",weight.compareTo(BigDecimal.ZERO)==0?"IGNORED":score==null?"PENDING":"SUBMITTED");item.put("evaluations",evaluationEntries);item.put("reviewerCount",reviewerCount);item.put("submittedCount",submittedCount);item.put("canEvaluate",canEvaluate);entries.add(item);
+    }
+    return new StationAggregate(complete&&required>0?total.setScale(2,RoundingMode.HALF_UP):null,entries,"AUTO_BY_DAYS",required,submitted);
+  }
+  /** 季度评分任务存在时按显式指派评分人聚合；没有任务时沿用导师关系与站点负责人推导。 */
+  private ReviewerPlan quarterReviewerPlan(Long employeeId,String key,String component,long scopeId){
+    var tasks=db.queryForList("select id from evaluation_quarter_rating_task where employee_id=? and period_key=? and component_type=? and scope_id=? and status='ACTIVE'",employeeId,key,component,scopeId);
+    if(tasks.isEmpty())return new ReviewerPlan(false,new LinkedHashMap<>());
+    Long taskId=number(tasks.get(0).get("id")).longValue();Map<Long,String> reviewers=new LinkedHashMap<>();
+    for(var row:db.queryForList("select u.id,u.display_name from evaluation_quarter_rating_reviewer r join sys_user u on u.id=r.reviewer_user_id where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id",taskId))reviewers.put(number(row.get("id")).longValue(),Objects.toString(row.get("display_name"),"评分人"));
+    return new ReviewerPlan(true,reviewers);
+  }
+  private Map<String,Object> quarterDefense(Long employee,String key){
+    var rows=db.queryForList("select d.id,d.score,d.full_score,d.version,d.session_id,s.stage_no from defense_result d join defense_session s on s.id=d.session_id join employee e on e.id=d.employee_id where d.employee_id=? and s.talent_batch_id=e.batch_id and s.period_key=? and d.status='PUBLISHED' order by d.version desc,d.id desc limit 1",employee,key);
+    return rows.isEmpty()?null:rows.get(0);
+  }
+  private Map<String,Object> quarterDefenseItem(Map<String,Object> row){var value=new LinkedHashMap<String,Object>();value.put("sourceId",row.get("id"));value.put("sessionId",row.get("session_id"));value.put("stageNo",row.get("stage_no"));value.put("version",row.get("version"));value.put("score",row.get("score"));value.put("fullScore",row.get("full_score"));value.put("status","PUBLISHED");return value;}
+  private SourceAggregate examAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
+    var rows=db.queryForList("""
+      select p.id source_id,p.name source_name,
+        coalesce((select max(a.total_score*100/nullif(coalesce(
+          (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
+          (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
+          from exam_attempt a where a.plan_id=p.id and a.employee_id=ea.employee_id and a.published=true),
+          case when coalesce(ea.window_ends_at,p.ends_at)<now() and not exists(select 1 from exam_attempt x where x.plan_id=p.id and x.employee_id=ea.employee_id) then 0 else null end) score_percent
+      from exam_assignment ea join exam_plan p on p.id=ea.plan_id
+      where ea.employee_id=? and p.status='PUBLISHED' and coalesce(ea.score_month,p.score_month) between ? and ?
+      order by p.starts_at,p.id
+      """,employeeId,from,to);
+    return automaticAggregate(rows,scheme,"EXAM");
+  }
+  private SourceAggregate taskAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
+    var rows=db.queryForList("""
+      select t.id source_id,t.title source_name,
+        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' then 0 else null end) score_percent,
+        a.status source_status
+      from task_assignment a join challenge_task t on t.id=a.task_id
+      where a.employee_id=? and coalesce(a.score_month,date(t.deadline)) between ? and ?
+      order by t.deadline,t.id
+      """,employeeId,from,to);
+    return automaticAggregate(rows,scheme,"TASK");
+  }
   private BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase()+"_max_score");return value==null?new BigDecimal("100"):value;}
   private BigDecimal scalePercent(BigDecimal percent,BigDecimal fullScore){return percent==null?null:percent.multiply(fullScore).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP);}
   static BigDecimal decimal(Map<String,Object> row, String key) { Object value = row.get(key); return value == null ? null : new BigDecimal(String.valueOf(value)); }

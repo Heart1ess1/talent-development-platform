@@ -59,8 +59,8 @@ async function save(){
   const type=activeType.value
   if(!type)return
   const label=form.label.trim()
-  if(!label)return ElMessage.warning('请填写显示名称')
-  if(type.coded&&!form.value.trim())return ElMessage.warning('请填写保存值')
+  if(!label)return ElMessage.warning('请填写名称')
+  if(type.coded&&!form.value.trim())return ElMessage.warning('请填写编码')
   saving.value=true
   try{
     const payload={
@@ -150,13 +150,13 @@ onMounted(()=>load())
         </div>
 
         <div class="value-toolbar">
-          <el-input v-model="keyword" clearable :prefix-icon="Search" placeholder="搜索显示名称或保存值"/>
+          <el-input v-model="keyword" clearable :prefix-icon="Search" placeholder="搜索名称或编码"/>
           <span>共 {{filteredItems.length}} 项</span>
         </div>
 
         <el-table :data="filteredItems" stripe class="value-table">
-          <el-table-column prop="label" label="显示名称" min-width="180"/>
-          <el-table-column v-if="activeType.coded" prop="value" label="保存值" min-width="180">
+          <el-table-column prop="label" label="名称" min-width="180"/>
+          <el-table-column v-if="activeType.coded" prop="value" label="编码" min-width="180">
             <template #default="{row}"><code>{{row.value}}</code></template>
           </el-table-column>
           <el-table-column prop="sortOrder" label="排序" width="100" align="center"/>
@@ -191,17 +191,17 @@ onMounted(()=>load())
         <el-form-item label="字典分类">
           <el-input :model-value="activeType?.name" disabled/>
         </el-form-item>
-        <el-form-item label="显示名称" required>
-          <el-input v-model="form.label" maxlength="64" show-word-limit placeholder="用户看到的名称"/>
+        <el-form-item label="名称（界面上显示）" required>
+          <el-input v-model="form.label" maxlength="64" show-word-limit placeholder="例如 城轨班"/>
         </el-form-item>
-        <el-form-item v-if="activeType?.coded" label="保存值" required>
+        <el-form-item v-if="activeType?.coded" label="编码（创建后不可修改）" required>
           <el-input
             v-model="form.value"
             :disabled="editingId!==null"
             maxlength="64"
-            placeholder="写入业务数据的稳定值"
+            placeholder="例如 CITY_RAIL_2026（不展示给学员）"
           />
-          <span class="field-hint">创建后不可修改，避免历史数据含义变化。</span>
+          <span class="field-hint">用于导入/对接匹配；同一分类下不可重复，如需改名请改名称，不要新建重复项。</span>
         </el-form-item>
         <div class="form-row">
           <el-form-item label="排序值">

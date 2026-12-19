@@ -44,12 +44,13 @@ public class EvaluationRevisionService {
 
   @Transactional
   public Long quarterChanged(Long employee,String key,String reason){
-    throw new BusinessException(410,"季度评价已停止");
+    YearMonth start=EvaluationService.quarterStart(key);
+    return changed(Map.of(employee,Set.of(start)),reason,true);
   }
 
   private Long changed(Map<Long,Set<YearMonth>> affected,String reason,boolean quarterOnly){
     if(affected.isEmpty()) return null;
-    affected=performance.expandAffected(affected,reason);
+    if(!quarterOnly) affected=performance.expandAffected(affected,reason);
     for(Long employee:new TreeSet<>(affected.keySet()))db.queryForMap("select id from employee where id=? for update",employee);
     Set<Long> groups=new TreeSet<>();
     boolean published=false;
@@ -58,7 +59,10 @@ public class EvaluationRevisionService {
       published |= db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",Integer.class,entry.getKey(),quarterOnly?"QUARTER":"MONTH",quarterOnly?month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1):month.toString())>0;
     }
     if(!published && groups.isEmpty()) {
-      for(var e:affected.entrySet())for(var m:e.getValue())evaluation.refreshDraftIfPresent(e.getKey(),m);
+      for(var e:affected.entrySet())for(var m:e.getValue()){
+        if(quarterOnly)evaluation.refreshQuarterIfPresent(e.getKey(),m.getYear()+"-Q"+((m.getMonthValue()-1)/3+1));
+        else evaluation.refreshDraftIfPresent(e.getKey(),m);
+      }
       return null;
     }
     Long id;
@@ -73,7 +77,8 @@ public class EvaluationRevisionService {
       db.update("update evaluation_revision_group set status='SUPERSEDED' where id=?",old);
     }
     for(var entry:affected.entrySet())for(var month:entry.getValue()){
-      if(!quarterOnly)db.update("insert ignore into evaluation_revision_member(group_id,employee_id,period_key,summary_type) values(?,?,?,'MONTH')",id,entry.getKey(),month.toString());
+      if(quarterOnly)db.update("insert ignore into evaluation_revision_member(group_id,employee_id,period_key,summary_type) values(?,?,?,'QUARTER')",id,entry.getKey(),month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1));
+      else db.update("insert ignore into evaluation_revision_member(group_id,employee_id,period_key,summary_type) values(?,?,?,'MONTH')",id,entry.getKey(),month.toString());
     }
     db.update("update evaluation_revision_group set generation=generation+1,reason=? where id=?",reason,id);
     refresh(id);
@@ -93,7 +98,9 @@ public class EvaluationRevisionService {
         db.update("update evaluation_revision_member set summary_id=?,error_message=null where group_id=? and employee_id=? and period_key=? and summary_type='MONTH'",summary,id,employee,month.toString());
       }catch(BusinessException ex){db.update("update evaluation_revision_member set error_message=? where group_id=? and employee_id=? and period_key=? and summary_type='MONTH'",ex.getMessage(),id,employee,month.toString());}
     }
-    for(var member:members(id))if("QUARTER".equals(member.get("summary_type"))){db.update("update evaluation_revision_member set error_message=? where group_id=? and employee_id=? and period_key=? and summary_type='QUARTER'", "季度评价已停止",id,member.get("employee_id"),member.get("period_key"));}
+    for(var member:members(id))if("QUARTER".equals(member.get("summary_type"))){
+      try{refreshQuarter(id,member);}catch(BusinessException ex){db.update("update evaluation_revision_member set error_message=? where group_id=? and employee_id=? and period_key=? and summary_type='QUARTER'",ex.getMessage(),id,member.get("employee_id"),member.get("period_key"));}
+    }
     return detail(id);
   }
 

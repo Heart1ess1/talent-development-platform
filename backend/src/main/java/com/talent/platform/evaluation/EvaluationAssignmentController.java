@@ -33,9 +33,14 @@ public class EvaluationAssignmentController {
     @Pattern(regexp="REPLACE|ADD") String mode,
     LocalDateTime dueAt,
     @Size(max=500) String note){}
+  public record QuarterAssignRequest(
+    @NotEmpty List<@NotNull Long> taskIds,
+    List<@NotNull Long> reviewerIds,
+    @Pattern(regexp="REPLACE|ADD") String mode){}
+  public record QuarterGenerateRequest(@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,LocalDateTime dueAt){}
   public record ScopeRuleRequest(
     @NotNull YearMonth month,
-    @NotNull @Pattern(regexp="MENTOR|STATION|TRAINING") String component,
+    @NotNull @Pattern(regexp="STATION|SKILL_MENTOR|TECH_MANAGER|AREA_MANAGER|CLASS_TEACHER") String component,
     @NotNull @Pattern(regexp="ALL|BATCH|BUSINESS_UNIT") String targetType,
     Long targetId,
     @NotEmpty List<@NotNull Long> reviewerIds,
@@ -59,6 +64,36 @@ public class EvaluationAssignmentController {
 
   @GetMapping("/{id}")
   public ApiResponse<Map<String,Object>> detail(@PathVariable Long id){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.detail(id));}
+
+  /** 仅例外：自动匹配不到评分人或评分人失效的任务；includeAll=true 时返回当期全部评分任务。 */
+  @GetMapping("/exceptions")
+  public ApiResponse<Map<String,Object>> exceptions(
+    @RequestParam(defaultValue="MONTH") @Pattern(regexp="MONTH|QUARTER") String period,
+    @RequestParam(required=false) YearMonth month,
+    @RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,
+    @RequestParam(defaultValue="false") boolean includeAll){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    boolean isQuarter="QUARTER".equals(period);
+    if(isQuarter&&quarter==null)throw new com.talent.platform.common.BusinessException(400,"请选择季度");
+    if(!isQuarter&&month==null)throw new com.talent.platform.common.BusinessException(400,"请选择月份");
+    return ApiResponse.ok(service.exceptions(period,month,quarter,includeAll));
+  }
+
+  @GetMapping("/quarter/{id}")
+  public ApiResponse<Map<String,Object>> quarterDetail(@PathVariable Long id){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.quarterDetail(id));}
+
+  @PutMapping("/quarter/reviewers")
+  public ApiResponse<Void> assignQuarter(@Valid @RequestBody QuarterAssignRequest request){
+    permissions.require(Permissions.EVALUATION_MANAGE);service.assignQuarter(request.taskIds(),request.reviewerIds(),request.mode());audit.log("ASSIGN_QUARTER_EVALUATION_REVIEWERS","EVALUATION_QUARTER_RATING_TASK",null,null,request);return ApiResponse.ok(null);
+  }
+
+  @PostMapping("/generate-quarter")
+  public ApiResponse<Integer> generateQuarter(@Valid @RequestBody QuarterGenerateRequest request){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    int created=service.generateQuarter(request.quarter(),request.dueAt(),SecurityUtils.current().id());
+    audit.log("GENERATE_QUARTER_EVALUATION_RATING_TASKS","EVALUATION_QUARTER",null,null,Map.of("quarter",request.quarter(),"created",created));
+    return ApiResponse.ok(created);
+  }
 
   @GetMapping("/reviewers")
   public ApiResponse<List<Map<String,Object>>> reviewers(@RequestParam String component){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.reviewerOptions(component));}

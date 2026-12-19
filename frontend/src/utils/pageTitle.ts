@@ -10,7 +10,7 @@ const ROLE_PAGE_TITLES:Record<string,PageTitleValue>={
   '/location-reports':role=>role==='EMPLOYEE'?'位置报备':'人员流动',
   '/courses/attendance':role=>role==='EMPLOYEE'?'我的签到记录':'签到管理',
   '/tasks':role=>role==='EMPLOYEE'?'我的任务':'任务下发',
-  '/evaluation/results':role=>role==='EMPLOYEE'?'我的综合评价':'评价结果中心',
+  '/evaluation/results':role=>role==='EMPLOYEE'?'我的评价':'结果中心',
   '/exams/results':role=>role==='EMPLOYEE'?'我的成绩':'成绩管理',
   '/profile':role=>role==='EMPLOYEE'?'个人资料':'账号设置'
 }
@@ -18,7 +18,7 @@ const ROLE_PAGE_TITLES:Record<string,PageTitleValue>={
 function titleValue(path:string,role?:Role|null,routeTitle?:string){
   const roleSpecific=ROLE_PAGE_TITLES[path]
   if(roleSpecific)return roleSpecific(role)
-  if(path.startsWith('/evaluation/assignments/'))return '评分任务详情'
+  if(path.startsWith('/evaluation/run/assignments/'))return '评分任务详情'
   return routeTitle||'页面'
 }
 

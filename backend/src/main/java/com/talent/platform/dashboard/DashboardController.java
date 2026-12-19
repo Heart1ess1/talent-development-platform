@@ -242,7 +242,7 @@ public class DashboardController {
           u.display_name evaluator_name
         from monthly_evaluation m
         join sys_user u on u.id=m.evaluator_user_id
-        where m.employee_id=? and m.evaluator_type='MENTOR'
+        where m.employee_id=? and m.evaluator_type in ('SKILL_MENTOR','TECH_MANAGER')
           and exists(select 1 from score_summary s where s.employee_id=m.employee_id
             and s.summary_type='MONTH' and s.period_key=date_format(m.period_month,'%Y-%m') and s.status='PUBLISHED')
         order by m.period_month desc limit 4
@@ -504,9 +504,9 @@ public class DashboardController {
 
   private long pendingManualScores(CurrentUser user, String month, PermissionService.ScopeFilter scope) {
     String component = switch (user.role()) {
-      case "MENTOR" -> "MENTOR";
+      case "MENTOR" -> "SKILL_MENTOR";
       case "STATION_MANAGER" -> "STATION";
-      case "TRAINING_ADMIN" -> "TRAINING";
+      case "TRAINING_ADMIN" -> "CLASS_TEACHER";
       default -> null;
     };
     if (component == null) return 0;
@@ -518,7 +518,7 @@ public class DashboardController {
     args.addAll(scope.args());
     Number value = db.queryForObject("select count(*) from employee e where e.status='ACTIVE' " +
         "and coalesce((select s." + enabledColumn + " from score_scheme s where s.batch_id=e.batch_id " +
-        "and s.status='PUBLISHED' and s.effective_month<=? order by s.effective_month desc,s.version desc limit 1),false)=true " +
+        "and s.status='PUBLISHED' and s.dimension_version>=2 and s.effective_month<=? order by s.effective_month desc,s.version desc limit 1),false)=true " +
         "and not exists(select 1 from monthly_evaluation m where m.employee_id=e.id and m.period_month=? and m.evaluator_type=?)" +
         scope.sql(), Number.class, args.toArray());
     Number assigned=db.queryForObject("select count(distinct t.employee_id) from evaluation_rating_task t join evaluation_rating_reviewer r on r.task_id=t.id and r.status='ACTIVE' where r.reviewer_user_id=? and t.period_month=? and t.component_type=? and t.status='ACTIVE' and exists(select 1 from monthly_evaluation m where m.employee_id=t.employee_id and m.period_month=t.period_month and m.evaluator_type=t.component_type) and (not exists(select 1 from monthly_evaluation mine where mine.employee_id=t.employee_id and mine.period_month=t.period_month and mine.evaluator_type=t.component_type and mine.scope_id=t.scope_id and mine.evaluator_user_id=r.reviewer_user_id) or exists(select 1 from submission_opportunity o where o.resource_type='EVALUATION' and o.resource_id=t.id and o.participant_id=r.reviewer_user_id and o.status='ACTIVE' and o.starts_at<=now() and o.ends_at>now()))",Number.class,user.id(),month+"-01",component);
@@ -604,9 +604,9 @@ public class DashboardController {
 
   private String manualEvaluationTitle(String role) {
     return switch (role) {
-      case "MENTOR" -> "提交导师评价";
-      case "STATION_MANAGER" -> "提交站点评价";
-      case "TRAINING_ADMIN" -> "提交培训评价";
+      case "MENTOR" -> "提交技能导师/技管老师评价";
+      case "STATION_MANAGER" -> "提交站长评价";
+      case "TRAINING_ADMIN" -> "提交班主任评价";
       default -> "提交人工评价";
     };
   }

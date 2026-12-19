@@ -3,90 +3,137 @@ import {computed,onMounted,reactive,ref} from 'vue'
 import {CopyDocument,Delete,Plus,Setting,SwitchButton} from '@element-plus/icons-vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
-import {componentDefinitions,monthlyComponentDefinitions,emptyTemplate,monthText,schemeStatus} from '@/evaluation/model'
+import {useAuthStore} from '@/stores/auth'
+import {componentDefinitions,emptyTemplate,monthText,quarterStartMonth,schemeStatus} from '@/evaluation/model'
+import {detailComponents,schemeDetailRows,templateDetailRows} from '@/evaluation/detail'
+import {periodOfRow,schemesOfPeriod,templatePayload,visibleTemplateFields} from '@/evaluation/template'
+import PageHeader from '@/components/evaluation/PageHeader.vue'
+import ErrorState from '@/components/evaluation/ErrorState.vue'
+import StatCard from '@/components/evaluation/StatCard.vue'
+import SectionCard from '@/components/evaluation/SectionCard.vue'
+import StatusTag from '@/components/evaluation/StatusTag.vue'
+import EmptyState from '@/components/evaluation/EmptyState.vue'
 import '@/styles/evaluation-center.css'
 
+const auth=useAuthStore()
+const canManage=computed(()=>auth.can('evaluation:manage'))
 const templates=ref<any[]>([]),schemes=ref<any[]>([]),batches=ref<any[]>([]),loading=ref(false),saving=ref(false)
+const detailOpen=ref(false),detailKind=ref<'TEMPLATE'|'SCHEME'>('TEMPLATE'),detailRecord=ref<any>(null),detailRows=ref<any[]>([]),detailComponentRows=ref<any[]>([])
+const detailTaskWeights=computed(()=>detailRecord.value?.taskSourceWeights||[])
+const detailExamWeights=computed(()=>detailRecord.value?.examSourceWeights||[])
 const sourceOptions=reactive<{tasks:any[];exams:any[]}>({tasks:[],exams:[]})
+const templatePeriod=ref<'MONTH'|'QUARTER'>('QUARTER')
+const activeTab=ref<string>('TEMPLATE')
 const editorOpen=ref(false),editingId=ref<number>(),editor=reactive<any>(emptyTemplate())
-const applyOpen=ref(false),application=reactive<any>({templateId:null,batchId:null,effectiveMonth:new Date().toISOString().slice(0,7)})
-const weightTotal=computed(()=>Number(monthlyComponentDefinitions.reduce((sum,item)=>sum+(editor[item.enabled]?Number(editor[item.weight]||0):0),0).toFixed(2)))
-const activeTemplates=computed(()=>templates.value.filter(x=>x.status==='ACTIVE'))
-const draftSchemes=computed(()=>schemes.value.filter(x=>x.status==='DRAFT'))
-const publishedSchemes=computed(()=>schemes.value.filter(x=>x.status!=='DRAFT'))
+const applyOpen=ref(false),application=reactive<any>({templateId:null,batchId:null,effectiveMonth:new Date().toISOString().slice(0,7),quarterYear:Number(new Date().toISOString().slice(0,4)),quarterNo:Math.floor(new Date().getMonth()/3)+1})
+const activeDefinitions=componentDefinitions
+const weightTotal=computed(()=>Number(activeDefinitions.reduce((sum,item)=>sum+(editor[item.enabled]?Number(editor[item.weight]||0):0),0).toFixed(2)))
+const activeTemplates=computed(()=>templates.value.filter(x=>x.status==='ACTIVE'&&periodOf(x)===templatePeriod.value))
+const visibleTemplates=computed(()=>templates.value.filter(x=>periodOf(x)===templatePeriod.value))
+const draftSchemes=computed(()=>schemesOfPeriod(schemes.value.filter(x=>x.status==='DRAFT'),templatePeriod.value))
+const publishedSchemes=computed(()=>schemesOfPeriod(schemes.value.filter(x=>x.status!=='DRAFT'),templatePeriod.value))
+const visibleFields=computed(()=>visibleTemplateFields(editor.periodType==='QUARTER'?'QUARTER':'MONTH'))
+const applyTemplateRow=computed(()=>templates.value.find(x=>x.id===application.templateId))
+const applyPeriod=computed(()=>periodOf(applyTemplateRow.value))
 const examWeightTotal=computed(()=>sourceWeightTotal('examSourceWeights'))
 const taskWeightTotal=computed(()=>sourceWeightTotal('taskSourceWeights'))
 
+function periodOf(row:any){return periodOfRow(row)}
+
 function truthy(value:any){return value===true||value===1||value==='1'}
 function resetEditor(value:any=emptyTemplate()){Object.keys(editor).forEach(key=>delete editor[key]);Object.assign(editor,value)}
-function openCreate(){editingId.value=undefined;resetEditor();editorOpen.value=true}
-function fromRow(row:any){const value:any={name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
-function openEdit(row:any){editingId.value=row.id;resetEditor(fromRow(row));editorOpen.value=true}
+function openCreate(){editingId.value=undefined;resetEditor();editor.periodType=templatePeriod.value;editorOpen.value=true}
+function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]||0);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
+function openEdit(row:any){editingId.value=row.id;resetEditor({...emptyTemplate(),...fromRow(row)});editorOpen.value=true}
 function toggle(item:any){if(!editor[item.enabled])editor[item.weight]=0;else if(Number(editor[item.weight])<=0)editor[item.weight]=10}
-async function load(){loading.value=true;try{const [templateResponse,schemeResponse,batchResponse,sourceResponse]=await Promise.all([api.get<any,Envelope<any[]>>('/evaluation/templates'),api.get<any,Envelope<any[]>>('/evaluation/schemes'),api.get<any,Envelope<any[]>>('/batches'),api.get<any,Envelope<any>>('/evaluation/source-options')]);templates.value=templateResponse.data;schemes.value=schemeResponse.data;batches.value=batchResponse.data.filter(x=>truthy(x.enabled));sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams}finally{loading.value=false}}
+const loadError=ref('')
+async function load(){
+  loadError.value='';loading.value=true
+  try{
+    const requests:any[]=[api.get<any,Envelope<any[]>>('/evaluation/templates'),api.get<any,Envelope<any[]>>('/evaluation/schemes'),api.get<any,Envelope<any[]>>('/batches')]
+    if(canManage.value)requests.push(api.get<any,Envelope<any>>('/evaluation/source-options'))
+    const [templateResponse,schemeResponse,batchResponse,sourceResponse]=await Promise.all(requests)
+    templates.value=templateResponse.data;schemes.value=schemeResponse.data;batches.value=batchResponse.data.filter((x:any)=>truthy(x.enabled))
+    if(sourceResponse){sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams}
+  }catch(error:any){loadError.value=error?.response?.data?.message||'模板与方案加载失败，请稍后重试'}
+  finally{loading.value=false}
+}
+async function openDetail(kind:'TEMPLATE'|'SCHEME',row:any){detailKind.value=kind;const data=(await api.get<any,Envelope<any>>(kind==='TEMPLATE'?`/evaluation/templates/${row.id}`:`/evaluation/schemes/${row.id}`)).data;detailRecord.value=data;detailRows.value=kind==='TEMPLATE'?templateDetailRows(data):schemeDetailRows(data);detailComponentRows.value=detailComponents(data);detailOpen.value=true}
 function sourceWeightTotal(key:'examSourceWeights'|'taskSourceWeights'){return Number((editor[key]||[]).reduce((sum:number,x:any)=>sum+Number(x.weight||0),0).toFixed(2))}
 function addSourceWeight(key:'examSourceWeights'|'taskSourceWeights'){editor[key].push({sourceId:null,weight:10})}
 function removeSourceWeight(key:'examSourceWeights'|'taskSourceWeights',index:number){editor[key].splice(index,1)}
-async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if([...editor.examSourceWeights,...editor.taskSourceWeights].some((x:any)=>!x.sourceId))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');for(const rows of [editor.examSourceWeights,editor.taskSourceWeights])if(new Set(rows.map((x:any)=>x.sourceId)).size!==rows.length)return ElMessage.warning('同一个任务或考试不能重复配置权重');saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,editor);else await api.post('/evaluation/templates',editor);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
+async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if([...editor.examSourceWeights,...editor.taskSourceWeights].some((x:any)=>!x.sourceId))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');for(const rows of [editor.examSourceWeights,editor.taskSourceWeights])if(new Set(rows.map((x:any)=>x.sourceId)).size!==rows.length)return ElMessage.warning('同一个任务或考试不能重复配置权重');const payload=templatePayload(editor.periodType==='QUARTER'?'QUARTER':'MONTH',editor);saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,payload);else await api.post('/evaluation/templates',payload);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
 async function copy(row:any){const id=(await api.post<any,Envelope<number>>(`/evaluation/templates/${row.id}/copy`)).data;await load();const created=templates.value.find(x=>x.id===id);if(created)openEdit(created);ElMessage.success('已复制为独立模板，请修改名称和规则')}
-async function removeTemplate(row:any){await ElMessageBox.confirm(`删除“${row.name}”后不能再用于新月份，已应用方案和历史结果不会改变。`,'删除评价模板',{type:'warning'});await api.delete(`/evaluation/templates/${row.id}`);ElMessage.success('模板已删除');await load()}
-function openApply(row?:any){application.templateId=row?.id||activeTemplates.value[0]?.id||null;application.batchId=null;application.effectiveMonth=new Date().toISOString().slice(0,7);applyOpen.value=true}
-async function applyTemplate(){if(!application.templateId||!application.batchId||!application.effectiveMonth)return ElMessage.warning('请选择模板、批次和生效月份');await api.post('/evaluation/templates/apply',application);ElMessage.success('已生成方案草稿，确认后请发布');applyOpen.value=false;await load()}
-async function publishScheme(row:any){await ElMessageBox.confirm(`发布后，“${row.batch_name}”从 ${monthText(row.effective_month)} 起采用此规则，该规则将持续沿用到后续月份；无答辩月份须另行发布关闭答辩的方案。确认发布吗？`,'发布月度方案',{type:'warning'});await api.post(`/evaluation/schemes/${row.id}/publish`);ElMessage.success('方案已发布并开始按生效月份匹配');await load()}
-async function deleteScheme(row:any){await ElMessageBox.confirm('确认删除该方案？历史汇总快照不会被删除。','删除方案');await api.delete(`/evaluation/schemes/${row.id}`);ElMessage.success('方案已删除');await load()}
+async function removeTemplate(row:any){await ElMessageBox.confirm(`删除“${row.name}”后不能再用于新月份，已应用方案和历史结果不会改变。`,'删除评价模板',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});await api.delete(`/evaluation/templates/${row.id}`);ElMessage.success('模板已删除');await load()}
+function openApply(row?:any){templatePeriod.value=row?periodOf(row):templatePeriod.value;const candidates=templates.value.filter(x=>x.status==='ACTIVE'&&periodOf(x)===templatePeriod.value);application.templateId=row?.id||candidates[0]?.id||null;application.batchId=null;application.effectiveMonth=new Date().toISOString().slice(0,7);application.quarterYear=Number(new Date().toISOString().slice(0,4));application.quarterNo=Math.floor(new Date().getMonth()/3)+1;applyOpen.value=true}
+async function applyTemplate(){const period=applyPeriod.value;if(!application.templateId||!application.batchId)return ElMessage.warning('请选择模板和批次');let body:any;if(period==='QUARTER'){const quarter=application.quarterYear+'-Q'+application.quarterNo;body={templateId:application.templateId,batchId:application.batchId,effectiveMonth:quarterStartMonth(quarter),effectiveQuarter:quarter}}else{if(!application.effectiveMonth)return ElMessage.warning('请选择生效月份');body={templateId:application.templateId,batchId:application.batchId,effectiveMonth:application.effectiveMonth}}await ElMessageBox.confirm(`应用后将立即发布${period==='QUARTER'?'季度':'月度'}方案，并自动为 ${period==='QUARTER'?application.quarterYear+'-Q'+application.quarterNo:application.effectiveMonth} 生成评价草稿与评分任务；评分人马上就能看到待办。确认继续吗？`,'应用并发布方案',{type:'warning'});await api.post('/evaluation/templates/apply',{...body,publish:true});ElMessage.success('方案已发布，评价草稿与评分任务已自动生成');applyOpen.value=false;await load()}
+async function publishScheme(row:any){const quarter=row.period_type==='QUARTER'?`季度 ${row.effective_quarter||''} `:monthText(row.effective_month);await ElMessageBox.confirm(`发布后，“${row.batch_name}”从 ${quarter}起采用此${row.period_type==='QUARTER'?'季度':'月度'}规则；只替换同周期的生效方案。确认发布吗？`,'发布评分方案',{type:'warning'});await api.post(`/evaluation/schemes/${row.id}/publish`);ElMessage.success('方案已发布并开始按周期匹配');await load()}
+async function deleteScheme(row:any){await ElMessageBox.confirm('确认删除该方案？历史汇总快照不会被删除。','删除方案',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});await api.delete(`/evaluation/schemes/${row.id}`);ElMessage.success('方案已删除');await load()}
 onMounted(load)
 </script>
 
 <template>
-  <div class="evaluation-module-page" v-loading="loading">
-    <header class="evaluation-page-head">
-      <div><h1>评价模板与评分方案</h1></div>
-      <div class="evaluation-head-actions"><el-button :icon="SwitchButton" :disabled="!activeTemplates.length" @click="openApply()">应用到月份</el-button><el-button type="primary" :icon="Plus" @click="openCreate">新建模板</el-button></div>
-    </header>
+  <div class="ev-page" v-loading="loading">
+    <PageHeader eyebrow="综合评价 · 配置" title="评价模板与方案" description="月度模板按月独立计分；季度模板按季度独立计分（季度评分项 + 季度答辩 + 季度加减分），两者互不覆盖。模板是可复用的定义，方案是某批次某期的一次应用。">
+      <template #actions>
+        <el-radio-group v-model="templatePeriod"><el-radio-button value="MONTH">月度模板</el-radio-button><el-radio-button value="QUARTER">季度模板</el-radio-button></el-radio-group>
+        <template v-if="canManage"><el-button :icon="SwitchButton" :disabled="!activeTemplates.length" @click="openApply()">应用到{{templatePeriod==='QUARTER'?'季度':'月份'}}</el-button><el-button type="primary" :icon="Plus" @click="openCreate">新建{{templatePeriod==='QUARTER'?'季度':'月度'}}模板</el-button></template>
+      </template>
+    </PageHeader>
 
-    <section class="evaluation-summary-grid">
-      <article class="evaluation-summary-card blue"><span class="summary-icon"><el-icon><Setting/></el-icon></span><div><small>可用模板</small><strong>{{activeTemplates.length}}</strong></div></article>
-      <article class="evaluation-summary-card amber"><span class="summary-icon"><el-icon><CopyDocument/></el-icon></span><div><small>待发布方案</small><strong>{{draftSchemes.length}}</strong></div></article>
-      <article class="evaluation-summary-card green"><span class="summary-icon"><el-icon><SwitchButton/></el-icon></span><div><small>已发布方案</small><strong>{{publishedSchemes.filter(x=>x.status==='PUBLISHED').length}}</strong></div></article>
-      <article class="evaluation-summary-card violet"><span class="summary-icon"><el-icon><Setting/></el-icon></span><div><small>历史方案</small><strong>{{publishedSchemes.filter(x=>x.status==='RETIRED').length}}</strong></div></article>
-    </section>
+    <ErrorState v-if="loadError" :message="loadError" @retry="load"/>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>模板库</h2></div></div>
-      <div v-if="templates.length" class="template-list">
-        <article v-for="row in templates" :key="row.id" class="template-card">
-          <div class="template-card-head"><div><h3>{{row.name}}</h3><p>{{row.description||'暂无模板说明'}}</p></div><el-tag :type="row.status==='ACTIVE'?'success':'info'" effect="plain">{{row.status==='ACTIVE'?'可用':'停用'}}</el-tag></div>
-          <div class="template-metrics"><span>月度评分项<b>{{monthlyComponentDefinitions.filter(x=>truthy(row[`${x.code.toLowerCase()}_enabled`])).length}} 项</b></span><span>任务 / 考试重点<b>{{row.taskSourceWeights?.length||0}} / {{row.examSourceWeights?.length||0}} 项</b></span><span>答辩评分<b>{{truthy(row.defense_enabled)?`${row.defense_weight}%`:'关闭'}}</b></span><span>站点汇总<b>{{row.station_aggregation_mode==='PRIMARY_STATION'?'主站计分':'按在站天数'}}</b></span><span>已应用<b>{{row.applied_count||0}} 次</b></span><span>更新人<b>{{row.updater_name}}</b></span></div>
-          <div class="template-actions"><el-button link type="primary" @click="openApply(row)">应用</el-button><el-button link @click="openEdit(row)">编辑</el-button><el-button link @click="copy(row)">复制</el-button><el-button link type="danger" @click="removeTemplate(row)">删除</el-button></div>
-        </article>
-      </div>
-      <div v-else class="evaluation-empty">还没有评价模板。先创建一个模板，再应用到具体批次和月份。</div>
-    </section>
+    <div class="ev-stat-grid">
+      <StatCard label="可用模板" :value="activeTemplates.length" tone="primary" :icon="Setting"/>
+      <StatCard label="待发布方案" :value="draftSchemes.length" tone="warning" :icon="CopyDocument"/>
+      <StatCard label="已发布方案" :value="publishedSchemes.filter(x=>x.status==='PUBLISHED').length" tone="success" :icon="SwitchButton"/>
+      <StatCard label="历史方案" :value="publishedSchemes.filter(x=>x.status==='RETIRED').length" tone="info" :icon="Setting"/>
+    </div>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>待发布方案</h2></div></div>
-      <el-table :data="draftSchemes" empty-text="暂无待发布方案">
-        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="生效月份" width="105"><template #default="s">{{monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="操作" width="150"><template #default="s"><el-button link type="primary" @click="publishScheme(s.row)">发布</el-button><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
-      </el-table>
-    </section>
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="模板" name="TEMPLATE">
+        <SectionCard :title="templatePeriod==='QUARTER'?'季度模板库':'月度模板库'" description="模板定义评分项、权重与加减分上限；应用到批次和周期后生成方案。">
+          <div v-if="visibleTemplates.length" class="template-list">
+            <article v-for="row in visibleTemplates" :key="row.id" class="template-card">
+              <div class="template-card-head">
+                <div><h3>{{row.name}}</h3><p>{{row.description||'暂无模板说明'}}</p></div>
+                <div class="template-tags"><StatusTag :status="row.status" :label="row.status==='ACTIVE'?'可用':'停用'"/><el-tag :type="periodOf(row)==='QUARTER'?'warning':'info'" effect="plain">{{periodOf(row)==='QUARTER'?'季度':'月度'}}</el-tag><el-tag type="primary" effect="plain">八维</el-tag></div>
+              </div>
+              <div class="template-metrics"><span>{{periodOf(row)==='QUARTER'?'季度':'月度'}}评分项<b>{{componentDefinitions.filter(x=>truthy(row[`${x.code.toLowerCase()}_enabled`])).length}} 项</b></span><span>任务 / 考试重点<b>{{row.taskSourceWeights?.length||0}} / {{row.examSourceWeights?.length||0}} 项</b></span><span>{{periodOf(row)==='QUARTER'?'季度答辩':'月度答辩'}}<b>{{truthy(row.defense_enabled)?`${row.defense_weight}%`:'关闭'}}</b></span><span>加 / 扣分上限<b>{{periodOf(row)==='QUARTER'?`${row.quarter_bonus_cap} / ${row.quarter_deduction_cap}`:`${row.bonus_cap} / ${row.deduction_cap}`}}</b></span><span>已应用<b>{{row.applied_count||0}} 次</b></span><span>更新人<b>{{row.updater_name}}</b></span></div>
+              <div class="template-actions"><el-button link type="primary" @click="openDetail('TEMPLATE',row)">查看详情</el-button><template v-if="canManage"><el-button link @click="openApply(row)">应用</el-button><el-button link @click="openEdit(row)">编辑</el-button><el-button link @click="copy(row)">复制</el-button><el-button link type="danger" @click="removeTemplate(row)">删除</el-button></template></div>
+            </article>
+          </div>
+          <EmptyState v-else :title="`还没有${templatePeriod==='QUARTER'?'季度':'月度'}评价模板`" :description="`先创建一个模板，再应用到具体批次和${templatePeriod==='QUARTER'?'季度':'月份'}。`"/>
+        </SectionCard>
+      </el-tab-pane>
 
-    <section class="evaluation-workspace">
-      <div class="evaluation-workspace-head"><div><h2>已发布与历史方案</h2></div></div>
-      <el-table :data="publishedSchemes" empty-text="暂无已发布方案">
-        <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="生效月份" width="105"><template #default="s">{{monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><el-tag :type="s.row.status==='PUBLISHED'?'success':'info'" effect="plain">{{schemeStatus(s.row.status)}}</el-tag></template></el-table-column><el-table-column label="操作" width="90"><template #default="s"><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
-      </el-table>
-    </section>
+      <el-tab-pane label="方案" name="SCHEME">
+        <SectionCard title="待发布方案" description="草稿方案确认无误后发布；发布后按生效周期为该批次匹配评分任务。">
+          <el-table :data="draftSchemes" empty-text="暂无待发布方案">
+            <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="操作" width="170"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><template v-if="canManage"><el-button link @click="publishScheme(s.row)">发布</el-button><el-button link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></template></el-table-column>
+          </el-table>
+        </SectionCard>
+
+        <SectionCard title="已发布与历史方案" description="已发布方案为只读快照；被新版本替代的方案保留为历史方案。">
+          <el-table :data="publishedSchemes" empty-text="暂无已发布方案">
+            <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" :label="schemeStatus(s.row.status)"/></template></el-table-column><el-table-column label="操作" width="170"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><el-button v-if="canManage" link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
+          </el-table>
+        </SectionCard>
+      </el-tab-pane>
+    </el-tabs>
 
     <el-drawer v-model="editorOpen" size="min(760px, 94vw)" :close-on-click-modal="false">
       <template #header><div><h3 style="margin:0">{{editingId?'编辑评价模板':'新建评价模板'}}</h3></div></template>
       <el-form label-position="top">
+        <el-form-item label="周期类型" required><el-radio-group v-model="editor.periodType"><el-radio-button value="MONTH">月度模板</el-radio-button><el-radio-button value="QUARTER">季度模板</el-radio-button></el-radio-group><div class="evaluation-muted" style="margin-top:8px">季度模板独立覆盖一个季度（如 2026-Q1 覆盖 1—3 月），不读取也不合成三个月度评价。</div></el-form-item>
+        <el-form-item label="评分维度"><div class="evaluation-muted">八维：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。启用项权重必须合计 100%。</div></el-form-item>
         <el-form-item label="模板名称" required><el-input v-model="editor.name" maxlength="128" show-word-limit placeholder="例如：生产一线新员工月度评价"/></el-form-item>
         <el-form-item label="适用说明"><el-input v-model="editor.description" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="说明适用人群、评价目标和使用注意事项"/></el-form-item>
-        <el-divider content-position="left">月度评分项</el-divider>
+        <el-divider content-position="left">{{editor.periodType==='QUARTER'?'季度评分项':'月度评分项'}}</el-divider>
         <div class="template-component-row" style="font-size:12px;color:#8a96a8"><span>启用</span><span>评分项</span><span>本项满分</span><span>综合权重</span></div>
-        <div v-for="item in monthlyComponentDefinitions" :key="item.code" class="template-component-row"><el-switch v-model="editor[item.enabled]" @change="toggle(item)"/><div><strong>{{item.label}}</strong></div><el-input-number v-model="editor[item.maxScore]" :min="1" :max="999.99" :precision="2" controls-position="right"/><el-input-number :key="`${item.code}-${editor[item.enabled]}`" v-model="editor[item.weight]" :disabled="!editor[item.enabled]" :min="0" :max="100" :precision="2" controls-position="right"/></div>
+        <div v-for="item in activeDefinitions" :key="item.code" class="template-component-row"><el-switch v-model="editor[item.enabled]" @change="toggle(item)"/><div><strong>{{item.label}}</strong><small class="evaluation-muted">{{item.description}}</small></div><el-input-number v-model="editor[item.maxScore]" :min="1" :max="999.99" :precision="2" controls-position="right"/><el-input-number :key="`${item.code}-${editor[item.enabled]}`" v-model="editor[item.weight]" :disabled="!editor[item.enabled]" :min="0" :max="100" :precision="2" controls-position="right"/></div>
         <el-alert v-if="weightTotal!==100" :title="'请手动调整权重，距离100%差额：'+(100-weightTotal).toFixed(2)+'%'" type="warning" :closable="false"/><div class="template-total"><span>启用项权重合计</span><strong :class="{bad:weightTotal!==100}">{{weightTotal.toFixed(2)}}%</strong></div>
-        <el-form-item v-if="editor.stationEnabled" label="跨站月份的站点评价汇总方式" style="margin-top:18px">
+        <el-form-item v-if="editor.stationEnabled&&visibleFields.includes('stationAggregationMode')" label="跨站月份的站点评价汇总方式" style="margin-top:18px">
           <el-radio-group v-model="editor.stationAggregationMode"><el-radio-button value="AUTO_BY_DAYS">按实际在站天数加权</el-radio-button><el-radio-button value="PRIMARY_STATION">仅采用在站最久站点</el-radio-button></el-radio-group>
           <div class="evaluation-muted" style="margin-top:8px">月度评分时管理员仍可针对个别员工手动调整站点占比，不会修改模板。</div>
         </el-form-item>
@@ -102,20 +149,52 @@ onMounted(load)
           <div v-for="(row,index) in editor.examSourceWeights" :key="`exam-${index}`" class="source-weight-row"><el-select v-model="row.sourceId" filterable placeholder="选择考试"><el-option v-for="option in sourceOptions.exams" :key="option.id" :value="option.id" :label="`${option.name}（${String(option.score_month).slice(0,7)}）`"/></el-select><el-input-number v-model="row.weight" :min="0.01" :max="100" :precision="2" controls-position="right"/><span>%</span><el-button circle text type="danger" :icon="Delete" @click="removeSourceWeight('examSourceWeights',index)"/></div>
           <div class="template-total"><span>已指定考试权重</span><strong :class="{bad:examWeightTotal>100}">{{examWeightTotal.toFixed(2)}}%</strong></div>
         </section>
-        <el-alert v-if="editor.defenseEnabled" title="答辩计入月度综合评价" description="启用答辩项的月份必须有已发布成绩才能发布月评；无答辩月份请另行发布关闭答辩项的方案。" type="info" :closable="false"/>
-        <div class="evaluation-filters" style="margin-top:15px"><el-form-item label="加分上限"><el-input-number v-model="editor.bonusCap" :min="0" :max="100" :precision="2"/></el-form-item><el-form-item label="扣分上限"><el-input-number v-model="editor.deductionCap" :min="0" :max="100" :precision="2"/></el-form-item></div>
+        <el-alert v-if="editor.defenseEnabled" :title="editor.periodType==='QUARTER'?'答辩计入季度综合评价':'答辩计入月度综合评价'" :description="editor.periodType==='QUARTER'?'季度方案启用答辩后，该季度必须有已发布的季度答辩成绩才能发布；月度答辩场次不受影响。':'启用答辩项的月份必须有已发布成绩才能发布月评；无答辩月份请另行发布关闭答辩项的方案。'" type="info" :closable="false"/>
+        <div v-if="visibleFields.includes('quarterCaps')" class="evaluation-filters" style="margin-top:15px"><el-form-item label="季度加分上限"><el-input-number v-model="editor.quarterBonusCap" :min="0" :max="100" :precision="2"/></el-form-item><el-form-item label="季度扣分上限"><el-input-number v-model="editor.quarterDeductionCap" :min="0" :max="100" :precision="2"/></el-form-item></div>
+        <div v-else-if="visibleFields.includes('monthCaps')" class="evaluation-filters" style="margin-top:15px"><el-form-item label="加分上限"><el-input-number v-model="editor.bonusCap" :min="0" :max="100" :precision="2"/></el-form-item><el-form-item label="扣分上限"><el-input-number v-model="editor.deductionCap" :min="0" :max="100" :precision="2"/></el-form-item></div>
       </el-form>
       <template #footer><el-button @click="editorOpen=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="weightTotal!==100||!editor.name.trim()" @click="save">保存模板</el-button></template>
     </el-drawer>
 
-    <el-dialog v-model="applyOpen" title="应用模板到月份" width="min(560px, 94vw)" :close-on-click-modal="false">
-      <el-alert title="应用后生成独立方案草稿；发布前不会影响当前计算。" type="info" :closable="false" show-icon/>
-      <el-form label-position="top" style="margin-top:18px"><el-form-item label="评价模板" required><el-select v-model="application.templateId" filterable style="width:100%"><el-option v-for="row in activeTemplates" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item label="培养批次" required><el-select v-model="application.batchId" filterable style="width:100%"><el-option v-for="row in batches" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item label="生效月份" required><el-date-picker v-model="application.effectiveMonth" type="month" value-format="YYYY-MM" style="width:100%"/></el-form-item></el-form>
-      <template #footer><el-button @click="applyOpen=false">取消</el-button><el-button type="primary" @click="applyTemplate">生成方案草稿</el-button></template>
+    <el-dialog v-model="applyOpen" :title="`应用${applyPeriod==='QUARTER'?'季度':'月度'}模板`" width="min(560px, 94vw)" :close-on-click-modal="false">
+      <el-alert title="应用后立即发布方案，并自动生成当期评价草稿与评分任务；原“待发布方案”里的发布按钮仅用于历史草稿兜底。" type="info" :closable="false" show-icon/>
+      <el-form label-position="top" style="margin-top:18px"><el-form-item label="评价模板" required><el-select v-model="application.templateId" filterable style="width:100%"><el-option v-for="row in activeTemplates" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item label="培养批次" required><el-select v-model="application.batchId" filterable style="width:100%"><el-option v-for="row in batches" :key="row.id" :value="row.id" :label="row.name"/></el-select></el-form-item><el-form-item v-if="applyPeriod==='QUARTER'" label="生效季度" required><div style="display:flex;gap:8px;align-items:center"><el-input-number v-model="application.quarterYear" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="application.quarterNo" filterable style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">覆盖 {{application.quarterYear}}-Q{{application.quarterNo}} 整季</span></div></el-form-item><el-form-item v-else label="生效月份" required><el-date-picker v-model="application.effectiveMonth" type="month" value-format="YYYY-MM" style="width:100%"/></el-form-item></el-form>
+      <template #footer><el-button @click="applyOpen=false">取消</el-button><el-button type="primary" @click="applyTemplate">应用并发布</el-button></template>
+    </el-dialog>
+
+    <el-dialog v-model="detailOpen" :title="detailKind==='TEMPLATE'?'评价模板详情':'评分方案详情'" width="min(760px, 95vw)">
+      <div class="detail-grid"><div v-for="item in detailRows" :key="item.label" class="detail-item"><small>{{item.label}}</small><strong>{{item.value}}</strong></div></div>
+      <el-divider content-position="left">评分项与权重</el-divider>
+      <el-table :data="detailComponentRows" size="small" empty-text="没有启用的评分项">
+        <el-table-column prop="label" label="评分项" min-width="120"/>
+        <el-table-column label="综合权重" width="100"><template #default="s">{{s.row.weight}}%</template></el-table-column>
+        <el-table-column prop="maxScore" label="本项满分" width="100"/>
+        <el-table-column label="汇总方式" min-width="140"><template #default="s">{{s.row.aggregation||'—'}}</template></el-table-column>
+      </el-table>
+      <el-divider content-position="left">任务与考试重点</el-divider>
+      <div class="evaluation-muted" style="line-height:1.9">任务：{{detailTaskWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}<br/>考试：{{detailExamWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}</div>
+      <el-alert v-if="detailKind==='SCHEME'" title="已发布方案为只读快照，不开放编辑；需要调整请复制模板并应用到新周期。" type="info" :closable="false" show-icon style="margin-top:16px"/>
+      <template #footer><el-button type="primary" @click="detailOpen=false">关闭</el-button></template>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.source-weight-section{margin-top:16px;padding:16px;border:1px solid #ebebeb;border-radius:12px;background:var(--app-primary-soft)}.source-weight-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:12px}.source-weight-head div{display:flex;flex-direction:column;gap:4px}.source-weight-head small{color:#8f8f8f}.source-weight-row{display:grid;grid-template-columns:minmax(220px,1fr) 150px 18px 36px;gap:8px;align-items:center;margin:8px 0}.source-weight-row .el-select{width:100%}
+.template-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ev-space-4)}
+.template-card{display:flex;flex-direction:column;padding:var(--ev-space-5);border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface);box-shadow:var(--ev-shadow-card)}
+.template-card-head{display:flex;flex-direction:column;gap:var(--ev-space-2)}
+.template-card h3{margin:0;color:var(--ev-text-strong);font-size:var(--ev-font-h3);font-weight:600;line-height:22px}
+.template-card p{min-height:38px;margin:var(--ev-space-1) 0 0;color:var(--ev-text-secondary);font-size:var(--ev-font-note);line-height:20px}
+.template-tags{display:flex;flex-wrap:wrap;gap:var(--ev-space-1)}
+.template-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ev-space-3);margin-top:var(--ev-space-3);padding:var(--ev-space-3) 0;border-top:1px solid var(--ev-border);border-bottom:1px solid var(--ev-border)}
+.template-metrics span{color:var(--ev-text-muted);font-size:var(--ev-font-hint);line-height:18px}
+.template-metrics b{display:block;margin-top:2px;color:var(--ev-text-strong);font-size:var(--ev-font-body);font-weight:600}
+.template-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--ev-space-1);margin-top:auto;padding-top:var(--ev-space-3)}
+@media(max-width:1100px){.template-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.template-list{grid-template-columns:1fr}}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;padding:14px 16px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
+.detail-item{display:flex;flex-direction:column;gap:4px}
+.detail-item small{color:#8a96a8;font-size:12px}
+.detail-item strong{color:var(--ev-text-strong);font-size:14px;font-weight:600;word-break:break-all}
+.source-weight-section{margin-top:16px;padding:16px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--app-primary-soft)}.source-weight-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:12px}.source-weight-head div{display:flex;flex-direction:column;gap:4px}.source-weight-head small{color:var(--ev-text-muted)}.source-weight-row{display:grid;grid-template-columns:minmax(220px,1fr) 150px 18px 36px;gap:8px;align-items:center;margin:8px 0}.source-weight-row .el-select{width:100%}
 </style>

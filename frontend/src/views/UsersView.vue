@@ -15,6 +15,7 @@ import {
   MoreFilled,
   Plus,
   Refresh,
+  School,
   Search,
   UserFilled,
   User as UserIcon
@@ -25,6 +26,7 @@ import {avatarUrl,nameInitial} from '@/utils/avatar'
 import {ROLE_LABELS as roleLabels,roleLabel,type Role} from '@/utils/role'
 
 import {filterAccounts,accountFilterOptions,type AccountFilters,type AccountPersonnel} from './userFilters'
+import {loadDictionaryValues,type DictionaryOption} from '@/utils/masterData'
 
 type UserRow=AccountPersonnel&{
   id:number
@@ -42,6 +44,9 @@ type UserRow=AccountPersonnel&{
   area_manager_station_ids?:string
   station_manager_station_names?:string
   area_manager_station_names?:string
+  class_scope_ids?:string
+  class_scope_names?:string
+  class_scope_count?:number
   station_names?:string
   avatar_token?:string
 }
@@ -58,6 +63,11 @@ const saving=ref(false)
 const deletingId=ref<number|null>(null)
 const dialog=ref(false)
 const scopeDialog=ref(false)
+const classScopeDialog=ref(false)
+const classScopeUser=ref<UserRow|null>(null)
+const classScopeIds=ref<number[]>([])
+const classScopeSaving=ref(false)
+const classDictionary=ref<DictionaryOption[]>([])
 const passwordDialog=ref(false)
 const scopeUser=ref<UserRow|null>(null)
 const rolesDialog=ref(false),rolesUser=ref<UserRow|null>(null)
@@ -421,10 +431,34 @@ async function saveScope(){
   }
 }
 
+async function openClassScope(row:UserRow){
+  classScopeUser.value=row
+  classScopeIds.value=String(row.class_scope_ids||'').split(',').filter(Boolean).map(value=>Number(value))
+  classScopeDialog.value=true
+  if(!classDictionary.value.length){
+    try{classDictionary.value=(await loadDictionaryValues('CLASS')).filter(item=>item.enabled!==false)}catch{classDictionary.value=[]}
+  }
+}
+
+async function saveClassScope(clear=false){
+  if(!classScopeUser.value)return
+  const ids=clear?[]:classScopeIds.value
+  classScopeSaving.value=true
+  try{
+    await api.put(`/users/${classScopeUser.value.id}/class-scope`,{classIds:ids})
+    ElMessage.success(ids.length?'带班班级已更新':'带班班级已清空')
+    classScopeDialog.value=false
+    await load()
+  }finally{
+    classScopeSaving.value=false
+  }
+}
+
 async function handleMore(command:string,row:UserRow){
   if(command==='displayName')await changeDisplayName(row)
   if(command==='username')await changeUsername(row)
   if(command==='scope')openScope(row)
+  if(command==='classScope')await openClassScope(row)
   if(command==='toggle')await toggle(row)
   if(command==='delete')await deleteAccount(row)
 }
@@ -451,6 +485,7 @@ function canOperate(row:UserRow){
   return rowRoles(row).every(role=>role==='EMPLOYEE'?auth.can('user:employee:manage'):['ADMIN','SUPER_ADMIN'].includes(role)?superAdmin.value:canOps.value)
 }
 function canSetScope(row:UserRow){return canOperate(row)&&rowRoles(row).some(role=>['STATION_MANAGER','AREA_MANAGER'].includes(role))}
+function canSetClassScope(row:UserRow){return canOperate(row)&&rowRoles(row).includes('TRAINING_ADMIN')}
 function canChangeRole(row:UserRow){
   return superAdmin.value&&row.id!==auth.user?.id
 }
@@ -463,6 +498,7 @@ function needsEmployeeRoleRepair(row:UserRow){
 function hasMoreActions(row:UserRow){
   return superAdmin.value
     || canSetScope(row)
+    || canSetClassScope(row)
     || (canOperate(row)&&row.id!==auth.user?.id)
 }
 function initials(name:string){
@@ -608,6 +644,14 @@ onMounted(load)
           </template>
         </el-table-column>
 
+        <el-table-column label="带班班级" min-width="160">
+          <template #default="{row}">
+            <span v-if="row.class_scope_names">{{row.class_scope_names}}</span>
+            <span v-else-if="rowRoles(row).includes('TRAINING_ADMIN')" class="empty-value">未绑定</span>
+            <span v-else class="empty-value">—</span>
+          </template>
+        </el-table-column>
+
         <el-table-column label="安全状态" min-width="145">
           <template #default="{row}">
             <div class="security-cell">
@@ -640,6 +684,11 @@ onMounted(load)
                       command="scope"
                       :icon="Location"
                     >服务站范围</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canSetClassScope(row)"
+                      command="classScope"
+                      :icon="School"
+                    >带班班级</el-dropdown-item>
                     <el-dropdown-item
                       v-if="canOperate(row)&&row.id!==auth.user?.id"
                       command="toggle"
@@ -805,6 +854,30 @@ onMounted(load)
       <template #footer>
         <el-button @click="scopeDialog=false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveScope">保存设置</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="classScopeDialog" class="account-dialog" title="设置带班班级" width="520px">
+      <div class="scope-user">
+        <el-avatar :size="36">{{initials(classScopeUser?.display_name||'')}}</el-avatar>
+        <div><strong>{{classScopeUser?.display_name}}</strong><span>@{{classScopeUser?.username}} · 培训管理员</span></div>
+      </div>
+      <label class="dialog-field-label">带班班级</label>
+      <el-select
+        v-model="classScopeIds"
+        class="full-width"
+        multiple
+        filterable
+        clearable
+        placeholder="选择该培训管理员负责的班级，可多选"
+      >
+        <el-option v-for="item in classDictionary" :key="item.id" :label="item.label" :value="item.id"/>
+      </el-select>
+      <p class="evaluation-muted" style="margin-top:8px">班主任评价按员工所在班级自动指派给这里的培训管理员，同一班级多位老师提交后取平均分。</p>
+      <template #footer>
+        <el-button @click="classScopeDialog=false">取消</el-button>
+        <el-button :disabled="classScopeSaving||!classScopeIds.length" @click="saveClassScope(true)">清空绑定</el-button>
+        <el-button type="primary" :loading="classScopeSaving" @click="saveClassScope(false)">保存设置</el-button>
       </template>
     </el-dialog>
 

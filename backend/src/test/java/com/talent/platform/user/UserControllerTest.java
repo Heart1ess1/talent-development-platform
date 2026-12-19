@@ -6,7 +6,7 @@ import java.util.*;import static org.assertj.core.api.Assertions.*;import static
 
 class UserControllerTest {
   private JdbcTemplate db;private PasswordEncoder encoder;private UserController controller;private final PermissionService permissionService=new PermissionService(mock(JdbcTemplate.class));
-  @BeforeEach void setUp(){db=mock(JdbcTemplate.class);encoder=mock(PasswordEncoder.class);when(encoder.encode(anyString())).thenReturn("hash");when(db.queryForObject(eq("select last_insert_id()"),eq(Long.class))).thenReturn(10L);controller=new UserController(db,encoder,permissionService,mock(AuditService.class));}
+  @BeforeEach void setUp(){db=mock(JdbcTemplate.class);encoder=mock(PasswordEncoder.class);when(encoder.encode(anyString())).thenReturn("hash");when(db.queryForObject(eq("select last_insert_id()"),eq(Long.class))).thenReturn(10L);controller=new UserController(db,encoder,permissionService,mock(AuditService.class),mock(com.talent.platform.evaluation.EvaluationAssignmentService.class));}
   @AfterEach void clear(){SecurityContextHolder.clearContext();}
 
   @Test void accountListJoinsPersonnelByUserIdAndPreservesRoleScope(){

@@ -110,16 +110,24 @@ public class AccountDeletionService {
   private void checkResponsibilities(long id) {
     block("select count(*) from station_manager_scope where user_id=?",id,"该账号仍负责服务站，请先解除管理范围");
     block("select count(*) from area_manager_scope where user_id=?",id,"该账号仍负责区域，请先解除管理范围");
+    block("select count(*) from training_admin_class_scope where user_id=?",id,"该账号仍担任班主任（带班班级），请先解除班级绑定");
     block("select count(*) from employee where mentor_user_id=? or skill_mentor_user_id=?",new Object[]{id,id},"该账号仍担任导师，请先转交学员");
     block("select count(*) from leave_request_version v join leave_request r on r.id=v.request_id where v.approver_user_id=? and v.approver_level<>'FINAL_REVIEW' and (v.status='PENDING' or (v.version_no=r.current_version and r.status='APPROVED'))",id,"该账号仍有请假审批或未销假责任，请先转交");
     block("select count(*) from task_reviewer_scope_member m join task_reviewer_scope s on s.id=m.scope_id where m.reviewer_user_id=? and s.status='ACTIVE'",id,"该账号仍有任务评分职责，请先转交");
     block("select count(*) from task_reviewer where reviewer_user_id=?",id,"该账号仍有任务评分职责，请先转交");
     block("select count(*) from task_submission_review where reviewer_user_id=? and status='PENDING'",id,"该账号仍有待办任务评分，请先处理");
     block("select count(*) from evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id where r.reviewer_user_id=? and r.status='ACTIVE' and t.status='ACTIVE'",id,"该账号仍有评价评分职责，请先转交");
+    block("select count(*) from quarter_evaluation q where q.evaluator_user_id=? and q.employee_id not in (select id from employee where user_id=?)",new Object[]{id,id},"该账号已为他人员工提交季度评分，请先由管理员转交或保留该评分记录后再删除");
+    block("select count(*) from evaluation_quarter_rating_task where (created_by=? or updated_by=?) and employee_id not in (select id from employee where user_id=?)",new Object[]{id,id,id},"该账号生成或更新过他人员工的季度评分任务，请先转交评分人并处理后再删除");
+    block("select count(*) from evaluation_quarter_rating_reviewer r join evaluation_quarter_rating_task t on t.id=r.task_id where (r.reviewer_user_id=? or r.assigned_by=?) and t.employee_id not in (select id from employee where user_id=?)",new Object[]{id,id,id},"该账号仍是他人季度评分任务的评分人或指派人，请先在评价分配中更换评分人");
+    block("select count(*) from quarterly_performance_group where created_by=?",new Object[]{id},"该账号创建过季度绩效分组，请先删除或转交季度绩效后再删除账号");
+    block("select count(*) from evaluation_adjustment_category where created_by=? or updated_by=?",new Object[]{id,id},"该账号创建或更新过加减分类别，请先删除这些类别或改用停用账号");
+    block("select count(*) from adjustment_claim where submitted_by=? and employee_id not in (select id from employee where user_id=?)",new Object[]{id,id},"该账号为他人员工提交过加减分申报，请先处理相关申报或保留记录后再删除");
+    block("select count(*) from score_scheme where published_by=?",new Object[]{id},"该账号发布过评分方案，请保留发布记录并改用停用账号");
     block("select count(*) from evaluation_reviewer_scope_member where reviewer_user_id=?",id,"该账号仍有评价分组职责，请先解除");
     for(String table:List.of("course","course_session","challenge_task","training_plan","task_template","exam_plan",
         "exam_paper","question_bank","exam_question_bank","score_scheme","defense_import_batch","defense_session",
-        "evaluation_revision_group","training_plan_folder","question_bank_folder"))
+        "evaluation_revision_group","training_plan_folder","question_bank_folder","adjustment_task"))
       block("select count(*) from "+table+" where created_by=?",id,"该账号仍关联其他业务管理记录，请先处理");
     // Some older actor columns have no foreign key. Protect other employees' history explicitly.
     for(var reference:List.of(
@@ -137,6 +145,8 @@ public class AccountDeletionService {
 
   private void clearEmployee(long id,String employeeNo,String employeeName) {
     db.update("delete from score_adjustment where employee_id=?",id);
+    db.update("delete from adjustment_claim where employee_id=?",id);
+    db.update("delete from adjustment_task_participant where employee_id=?",id);
     db.update("delete f from stored_file f join task_submission s on s.id=f.submission_id join task_assignment a on a.id=s.assignment_id where a.employee_id=?",id);
     db.update("delete s from task_submission s join task_assignment a on a.id=s.assignment_id where a.employee_id=?",id);
     db.update("delete from task_assignment where employee_id=?",id);
@@ -148,7 +158,7 @@ public class AccountDeletionService {
     db.update("delete o from submission_opportunity o join evaluation_rating_task t on t.id=o.resource_id where o.resource_type='EVALUATION' and t.employee_id=?",id);
     db.update("delete h from monthly_evaluation_history h join monthly_evaluation e on e.id=h.evaluation_id where e.employee_id=?",id);
     for(String table:List.of("evaluation_revision_permission","evaluation_revision_member","evaluation_rating_task",
-        "monthly_evaluation","monthly_station_weight","score_component_override","score_summary","legacy_exam_result",
+        "evaluation_quarter_rating_task","monthly_evaluation","quarter_evaluation","monthly_station_weight","score_component_override","score_summary","legacy_exam_result",
         "legacy_evaluation","attendance","course_enrollment","course_material_view_session","employee_location_report",
         "station_change_request","leave_draft"))
       db.update("delete from "+table+" where employee_id=?",id);

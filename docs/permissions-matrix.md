@@ -11,7 +11,7 @@
 | `EMPLOYEE` | `SELF` | 只能访问本人对应的员工数据。 |
 | `MENTOR` | `MENTORED` | 只能访问 `employee.mentor_user_id` 指向自己的员工。 |
 | `STATION_MANAGER` | `STATION` | 只能访问自己绑定服务站下的员工，绑定关系来自 `station_manager_scope`。 |
-| `AREA_MANAGER` | `AREA` | 只能访问自己绑定区域服务站下的员工，绑定关系来自 `area_manager_scope`。 |
+| `AREA_MANAGER` | `AREA` | 只能访问自己绑定区域服务站下的员工，绑定关系来自 `area_manager_scope`；同时拥有 `evaluation:view` 与 `evaluation:submit`，仅用于区域经理评价项（见下方说明）。 |
 | `TRAINING_ADMIN` | `ALL` | 可访问全部员工数据。 |
 | `ADMIN` | `ALL` | 可访问全部员工数据。 |
 | `SUPER_ADMIN` | `ALL` | 可访问全部员工数据。 |
@@ -25,7 +25,7 @@
 | 身份 | 人员范围 | 相关操作 |
 | --- | --- | --- |
 | `STATION_MANAGER` | `station_manager_scope` 中的服务站 | 对应范围人员查看、站点评价、被分配的任务评分，以及指定给本人的站长请假审批 |
-| `AREA_MANAGER` | `area_manager_scope` 中的服务站 | 对应范围人员查看，以及指定给本人的区域经理请假审批；没有站点评价或任务评分权限 |
+| `AREA_MANAGER` | `area_manager_scope` 中的服务站 | 对应范围人员查看，指定给本人的区域经理请假审批，以及区域经理评价（`evaluation:submit`，仅限管辖站点覆盖的员工）；不具备站点评价、任务评分与方案管理权限 |
 
 例如同一账号是站长（A）和区域经理（A、B、C）：站长身份只使用 A 和站长权限；区域经理身份使用 A、B、C 和区域经理权限。撤销站长身份清除站长范围 A，保留区域经理范围 A、B、C；撤销区域经理身份则保留站长范围 A。撤销有未结职责的身份之前必须完成或转交相关职责，历史审批和评价记录保留。
 
@@ -49,7 +49,7 @@
 | `task:score` | 进入任务评分工作台；实际评分仍要求本人被配置为评分人 | 否 | 是 | 是 | 是 | 是 | 是 |
 | `evaluation:view` | 查看评价、汇总和评价页面 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `evaluation:submit` | 提交角色对应的月度评价项 | 否 | 是 | 是 | 是 | 否 | 否 |
-| `evaluation:manage` | 评分方案、加扣分、汇总生成和发布 | 否 | 否 | 否 | 是 | 是 | 是 |
+| `evaluation:manage` | 月度/季度评分方案、加减分任务、汇总生成和发布 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `exam:manage` | 题库、客观题试卷、考试计划、即时成绩核对和历史主观题阅卷 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `history:import` | 历史考试成绩与综合评价导入、校验和草稿维护 | 否 | 否 | 否 | 是 | 是 | 是 |
 | `user:employee:manage` | 员工账号列表、启停、重置密码 | 否 | 否 | 否 | 否 | 是 | 是 |
@@ -64,17 +64,26 @@
 ## 特殊规则
 
 - 月度 ABC 绩效方案、名单、预览、统一发布和导出使用 `evaluation:manage`，不向普通评分人或员工开放全组排名；重开绩效及缺项核定仅允许 `ADMIN`、`SUPER_ADMIN`。
+- 季度 ABC 绩效划分沿用同一权限口径：列表、默认比例、保存、名单、预览、发布均需 `evaluation:manage`；重开仅允许 `ADMIN`、`SUPER_ADMIN`。季度绩效独立存放在 `quarterly_performance_*`，与月度绩效互不影响。
 - 员工在“我的评价”中仅能查看本人已发布等级；导师、站点负责人按已有人员范围查看正式等级。绩效修订草稿仅管理角色可见，正式等级在整组修订发布前保持有效。
 - 已启用 ABC 的参评人员，其逐人汇总发布/重开、历史评价导入发布及关联修订直接发布会由后端返回 409，统一转到月度评价“绩效划分”处理。
 
 - 所有已登录角色都拥有 `employee:read` 和 `evaluation:view`，但实际可见员工仍受数据范围限制。
 - 培养画像要求 `employee:portrait:view`，并对每个员工执行 `requireEmployee`；`EMPLOYEE` 只在个人中心的「我的培养画像」查看本人（`SELF` 范围），接口不接受也不提供切换其他员工的入口；考试未发布成绩和评价草稿仍按原模块管理权限返回。概览里的考试名次与参考人数是同场全部已发布成绩的聚合值（库内按百分制排名，同分并列占位），只返回本人名次和参与人数，不返回其他员工的分数。
-- `MENTOR`、`STATION_MANAGER`、`TRAINING_ADMIN` 拥有 `evaluation:submit`，但只能提交各自对应评分项：
-  - `MENTOR` 只能提交 `MENTOR` 评分项。
+- `MENTOR`、`STATION_MANAGER`、`TRAINING_ADMIN`、`AREA_MANAGER` 拥有 `evaluation:submit`，但只能提交各自对应评分项（评价统一八维，旧 `MENTOR`/`TRAINING` 评分项已下线）：
+  - `MENTOR` 可提交 `SKILL_MENTOR`（需为员工 `skill_mentor_user_id`）与 `TECH_MANAGER`（需为员工 `mentor_user_id`）。
   - `STATION_MANAGER` 只能提交 `STATION` 评分项。
-- `TRAINING_ADMIN` 只能提交 `TRAINING` 评分项。
-- 当某月已生成显式评分任务时，人工评分还必须校验当前账号是否为该任务的有效评分人；显式分配优先于旧的导师/站点数据范围推导。没有显式任务的历史月份继续按原数据范围兼容。
+  - `AREA_MANAGER` 只能提交 `AREA_MANAGER` 评分项，且员工当期在站站点必须在其 `area_manager_scope` 范围内。
+  - `TRAINING_ADMIN` 只能提交 `CLASS_TEACHER` 评分项，且员工所在班级必须在其带班班级（`training_admin_class_scope`）中。
+- 当某月或某季度已生成显式评分任务时，人工评分还必须校验当前账号是否为该任务的有效评分人；显式分配优先于按档案/范围推导的默认评分人。
+- 评分人默认自动指派：`STATION` 取当期实际在站站点的启用站点负责人；`SKILL_MENTOR` 取 `employee.skill_mentor_user_id`；`TECH_MANAGER` 取 `employee.mentor_user_id`；`AREA_MANAGER` 取管辖范围覆盖员工在站站点的区域经理；`CLASS_TEACHER` 取员工 `class_id` 对应班级绑定的培训管理员。账号必须启用且具备对应角色。`EXAM`、`TASK`、`DEFENSE` 自动汇总，不产生评分任务。
+- 培训管理员带班班级维护（账号管理页“带班班级”）要求 `user:ops:role:manage` 且对目标账号具备管理权限，仅允许具备 `TRAINING_ADMIN` 角色的账号绑定；撤销该角色时自动清除绑定。关系表 `training_admin_class_scope(user_id,class_id)` 支持一人多班、一班多人，班主任评价多人全部提交后取平均。
+- “调整评分人”页与 `/evaluation/assignments/exceptions` 只返回例外：`UNASSIGNED`（按默认关系匹配不到评分人）与 `CONFLICT`（评分人停用或角色变更）。自动指派成功的任务默认不展示，`includeAll=true` 时可查看全部任务用于核对。
+- 例外任务就地补人/换人需要 `evaluation:manage`：月度使用 `PUT /evaluation/assignments/reviewers`，季度使用 `PUT /evaluation/assignments/quarter/reviewers`。调整后按新的指派名单重算未发布草稿，已发布周期保持锁定。
 - 评分人范围配置需要 `evaluation:manage`；全员、批次、板块规则只会选择与评分项角色匹配的启用账号，匹配优先级为板块、批次、全员，已发布月份保持锁定。
+- 季度评价与月度评价权限一致：季度评分项提交沿用 `evaluation:submit` 与 `MENTOR`/`STATION_MANAGER`/`TRAINING_ADMIN`/`AREA_MANAGER` 角色限制（管理员可代录），季度汇总的生成与发布使用 `evaluation:manage`，重开仅 `ADMIN`、`SUPER_ADMIN`。季度方案只匹配 `period_type='QUARTER'` 的方案，不回退月度方案；`dimension_version<2` 的旧方案不参与匹配。
+- 季度答辩场次、成绩、导入和导出恢复使用 `evaluation:manage`，与月度答辩任务互不影响；季度评价已发布时修改答辩成绩会生成季度关联修订草稿，由关联修订审核流程处理。
+- 加分减分任务管理端（类别、任务、评定、直接登记、撤销）使用 `evaluation:manage`，撤销已计分仅 `ADMIN`、`SUPER_ADMIN`；员工端“我的加分申报”要求 `evaluation:view`、角色 `EMPLOYEE` 且只能提交和撤回本人申报。已发布周期的加减分写入会被 409 拒绝，需先重开对应月度或季度评价。
 - `EMPLOYEE` 的课程签到接口要求角色必须是 `EMPLOYEE`。
 - `EMPLOYEE` 的任务提交接口要求角色必须是 `EMPLOYEE`，且只能提交本人任务。
 - 任务评分范围可按批次、板块、班级任意组合，范围内条件按交集匹配；评分人只能选择启用的非员工账号。`TRAINING_ADMIN`、`ADMIN`、`SUPER_ADMIN` 可以查看全部任务和范围并配置评分人，但不能评分未分配给自己的员工成果；`MENTOR`、`STATION_MANAGER` 只可查看本人范围及对应员工。
@@ -83,7 +92,7 @@
 - 考试答卷查看允许 `exam:manage` 用户查看；否则只允许考生本人查看。
 - 月度评价明细 `/evaluation/monthly/detail` 不允许 `EMPLOYEE` 直接查看，员工只能查看已发布结果。
 - 评分项覆盖、删除覆盖和重开已发布月度汇总要求当前角色是 `ADMIN` 或 `SUPER_ADMIN`。
-- `MENTOR` 可查看并评价技术导师或技能导师字段中关联的员工；两位导师分别提交，系统在全部应评导师完成后取平均分。
+- `MENTOR` 可查看并评价技术导师或技能导师字段中关联的员工：`SKILL_MENTOR` 只取 `skill_mentor_user_id`、`TECH_MANAGER` 只取 `mentor_user_id`，两个维度分别计分，不再合并平均。
 - `STATION_MANAGER` 可查看员工当月实际在站记录中本人负责的站点，并且只能提交该站点评价；员工跨站后的历史月份不会因当前归属变化而失去评价权限。
 - 员工当月站点权重的人工设置和恢复自动计算仅允许 `ADMIN` 或 `SUPER_ADMIN`，且必须覆盖当月全部实际站点并合计为 100%。
 - `EMPLOYEE` 不进入统一人员台账管理页，应在个人资料页查看本人工作信息。
@@ -122,12 +131,15 @@
 | 培养计划 / 任务跟踪 | `/training-plans/tracking` | 已登录，按员工数据范围查询任务执行情况；评分人、评分进度和最终分数均为只读信息。 |
 | 培养计划 / 任务评分 | `/task-scoring` | `task:score`；全局评分管理角色查看全部任务，导师和服务站负责人只查看本人评分任务，评分操作还必须校验本人被分配。 |
 | 综合评价 / 评价工作台 | `/evaluation/workbench` | `evaluation:view`；员工自动转到“我的评价”。 |
-| 综合评价 / 评分任务 | `/evaluation/assignments` | `evaluation:manage`；选择导师/站点/培训任务，按全员、批次或板块统一配置多名评分人并查询覆盖进度。 |
+| 综合评价 / 调整评分人 | `/evaluation/assignments` | `evaluation:manage`；菜单已收进评价页的“调整评分人”按钮。仅用于系统匹配不到评分人时：默认只列例外（未分配/评分人失效），自动指派成功的任务不展示，可打开“查看全部任务”核对；支持月度与季度切换，并可就地补人或换人。 |
 | 综合评价 / 评分任务详情 | `/evaluation/assignments/:id` | `evaluation:manage`；只读查看员工任务的匹配依据、每位评分人的提交和个人分数。 |
 | 综合评价 / 我的评分任务 | `/evaluation/my-tasks` | `evaluation:submit`；仅显示明确分配给当前账号的任务。 |
-| 综合评价 / 月度评分 | `/evaluation/monthly` | `evaluation:view`；人工录分还需 `evaluation:submit`，员工不可进入。 |
-| 综合评价 / 评价模板 | `/evaluation/templates` | `evaluation:manage`。 |
-| 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；非管理角色只返回已发布结果，员工仅查看本人。旧地址 `/evaluation` 按角色自动跳转。 |
+| 综合评价 / 评价 | `/evaluation` | `evaluation:view`；页面顶部切换月度（`?period=month`，默认）与季度（`?period=quarter`），两种周期使用同一套打分面板、提交与校验，差异只在周期选择与周期字段；人工录分还需 `evaluation:submit`，员工自动转到“我的评价”。旧地址 `/evaluation/monthly`、`/evaluation/quarter` 重定向到对应周期。 |
+| 综合评价 / 加减分 | `/evaluation/adjustments` | `evaluation:manage`；类别维护、任务发布、评定、直接登记与撤销，任务里选择月度或季度。 |
+| 综合评价 / 我的加分申报 | `/evaluation/my-adjustments` | `evaluation:view` + 角色 `EMPLOYEE`，只显示本人参与的任务和申报。 |
+| 综合评价 / 答辩 | `/evaluation/defenses` | `evaluation:manage`；页面顶部切换月度答辩任务（默认）与季度答辩场次（`?period=quarter`），旧地址 `/evaluation/defenses/quarter` 重定向。 |
+| 综合评价 / 模板与方案 | `/evaluation/templates` | 内部角色（`evaluation:view`，排除 `EMPLOYEE`）只读查看模板与方案详情；`evaluation:manage` 才能新建、应用、编辑、发布、删除。员工访问列表/详情接口返回 403。 |
+| 综合评价 / 结果中心 | `/evaluation/results` | `evaluation:view`；按周期筛选结果，`history:import` 时页内提供“历史评价导入”页签（旧地址 `/evaluation/results/history-imports` 重定向到该页签）。非管理角色只返回已发布结果，员工仅查看本人。 |
 | 考试中心 | `/exams` | 已登录，页面内功能按权限和角色区分。 |
 | 文件中心 / 可用文件 | `/files` | `file:view`；按当前生效身份展示可见文件，可在线预览和申请下载。 |
 | 文件中心 / 文件管理 | `/files/manage` | `file:manage`；维护上传、可见范围、上架与归档。 |

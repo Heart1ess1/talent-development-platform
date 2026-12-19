@@ -17,7 +17,7 @@ describe('浏览器页面标题',()=>{
   })
 
   it('为详情页和未知页面提供稳定标题',()=>{
-    expect(pageTitle('/evaluation/assignments/42','ADMIN','评分任务详情')).toBe('评分任务详情｜人才培养平台')
+    expect(pageTitle('/evaluation/run/assignments/42','ADMIN','评分任务详情')).toBe('评分任务详情｜人才培养平台')
     expect(pageTitle('/unknown','ADMIN')).toBe('页面｜人才培养平台')
     expect(pageTitle('/unknown','ADMIN')).not.toMatch(/https?:\/\//)
   })
