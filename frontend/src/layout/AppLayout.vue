@@ -13,6 +13,8 @@ import {activeMenuPath,evaluationMenuItems,menuPaths,openedMenuGroups,showsGroup
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
 import HolidayThemeDialog from '@/components/HolidayThemeDialog.vue'
 import HolidayGarland from '@/components/holiday/HolidayGarland.vue'
+import HolidayReindeer from '@/components/holiday/HolidayReindeer.vue'
+import HolidaySnow from '@/components/holiday/HolidaySnow.vue'
 import HolidayTree from '@/components/holiday/HolidayTree.vue'
 import SantaHat from '@/components/holiday/SantaHat.vue'
 
@@ -211,6 +213,7 @@ function handleUserCommand(command:string){
 
 <template>
   <el-container class="shell">
+    <div v-if="isChristmas" class="shell-snow" aria-hidden="true"><HolidaySnow :count="12"/></div>
     <el-aside width="220px" class="sidebar desktop-only">
       <div class="brand">人才培养平台<span v-if="isChristmas" class="brand-holiday" aria-hidden="true"><HolidayTree :size="22"/><SantaHat class="brand-holiday-hat" :size="14" :tilt="-16"/></span></div>
       <el-menu ref="menuRef" :default-active="menuActivePath" :default-openeds="activeMenuGroups" router>
@@ -235,6 +238,7 @@ function handleUserCommand(command:string){
     <el-container>
       <el-header>
         <div class="mobile-brand">一人一画像人才培养平台</div>
+        <HolidayReindeer v-if="isChristmas" class="header-reindeer"/>
         <HolidayGarland v-if="isChristmas" class="header-garland"/>
         <el-dropdown trigger="click" placement="bottom-end" @visible-change="onUserMenuVisible" @command="handleUserCommand">
           <button class="profile-trigger" type="button" aria-label="打开个人账号菜单">
@@ -307,8 +311,9 @@ header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;displ
 .brand{position:relative}
 .brand-holiday{position:absolute;right:14px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:flex-end;pointer-events:none}
 .brand-holiday-hat{position:absolute;top:-8px;right:-7px;z-index:1}
-.header-garland{margin-left:auto;margin-right:8px;flex:0 0 auto}
-@media(max-width:900px){.header-garland{display:none}}
+.header-reindeer{margin-left:auto;margin-right:10px;flex:0 0 auto}
+.header-garland{margin-left:0;margin-right:8px;flex:0 0 auto}
+@media(max-width:900px){.header-reindeer,.header-garland{display:none}}
 .mobile-brand{padding:0;color:#fff}
 
 .sidebar :deep(.el-menu){

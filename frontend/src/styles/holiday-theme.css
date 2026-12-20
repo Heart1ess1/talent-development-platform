@@ -16,6 +16,27 @@ html[data-holiday-theme="christmas"] {
   --app-holiday-hairline: #eccfd4;
 }
 
+/* 主框架飘雪：极淡、内容之下、不拦截鼠标；减少动效时整层隐藏，窄屏关闭 */
+html[data-holiday-theme="christmas"] .shell-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  opacity: .55;
+  pointer-events: none;
+}
+
+html[data-holiday-theme="christmas"] .shell > .el-aside,
+html[data-holiday-theme="christmas"] .shell > .el-container {
+  position: relative;
+  z-index: 1;
+}
+
+@media(max-width: 800px) {
+  html[data-holiday-theme="christmas"] .shell-snow {
+    display: none;
+  }
+}
+
 /* 主按钮：仅在圣诞皮肤下换成酒红，悬停/按下/禁用三态同步 */
 html[data-holiday-theme="christmas"] .el-button--primary {
   --el-button-bg-color: var(--app-holiday-accent);
