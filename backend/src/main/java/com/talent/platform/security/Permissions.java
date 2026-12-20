@@ -26,4 +26,6 @@ public final class Permissions {
   public static final String FILE_VIEW="file:view";
   public static final String FILE_MANAGE="file:manage";
   public static final String FILE_APPROVE="file:approve";
+  /** 节日主题（经典/圣诞限时皮肤）全局切换。 */
+  public static final String THEME_MANAGE="theme:manage";
 }

@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import {reactive,ref} from 'vue'
+import {computed,reactive,ref} from 'vue'
 import type {FormInstance,FormRules} from 'element-plus'
 import {Lock,User} from '@element-plus/icons-vue'
 import {useRoute,useRouter} from 'vue-router'
 import {useAuthStore} from '@/stores/auth'
+import {useThemeStore} from '@/stores/theme'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
+import ChristmasScene from '@/components/holiday/ChristmasScene.vue'
+import HolidaySnow from '@/components/holiday/HolidaySnow.vue'
 import talentGrowthImage from '@/assets/login/talent-growth-v2.webp'
+
+/** 节日主题只影响视觉：圣诞皮肤把左侧主视觉换成内联 SVG 场景，经典皮肤保持原图。 */
+const theme=useThemeStore()
+const isChristmas=computed(()=>theme.isChristmas)
 
 /** 令牌失效被拦截器跳回登录页时，用一次性提示说明原因；提示保留到登录成功，避免页面二次跳转把它冲掉。 */
 const authNotice=ref(sessionStorage.getItem('authNotice')||'')
@@ -70,7 +77,9 @@ async function submit(){
     </div>
     <section class="login-shell" aria-label="平台登录">
       <aside class="brand-panel" aria-labelledby="platform-name">
-        <img class="brand-art" :src="talentGrowthImage" alt="" fetchpriority="high" width="1086" height="1448"/>
+        <img v-if="!isChristmas" class="brand-art" :src="talentGrowthImage" alt="" fetchpriority="high" width="1086" height="1448"/>
+        <ChristmasScene v-else class="brand-scene"/>
+        <HolidaySnow v-if="isChristmas" :count="16" class="brand-snow"/>
         <div class="brand-top">
           <div class="brand-mark" aria-hidden="true">
             <span></span><span></span><span></span>
@@ -160,6 +169,8 @@ async function submit(){
   background:var(--app-primary);
 }
 .brand-art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 85%;filter:grayscale(1);mix-blend-mode:luminosity;opacity:.8}
+.brand-scene{position:absolute;inset:0;z-index:0}
+.brand-snow{z-index:1}
 .brand-panel:after{
   position:absolute;
   inset:0;
@@ -167,7 +178,7 @@ async function submit(){
   content:"";
   pointer-events:none;
 }
-.brand-top{position:relative;z-index:1;display:flex;align-items:center;gap:15px}
+.brand-top{position:relative;z-index:2;display:flex;align-items:center;gap:15px}
 .brand-top h1{margin:0;font-size:clamp(24px,2vw,34px);font-weight:600;line-height:1.5;letter-spacing:.02em;text-shadow:0 2px 12px rgba(0,0,0,.16)}
 .brand-mark{
   display:grid;

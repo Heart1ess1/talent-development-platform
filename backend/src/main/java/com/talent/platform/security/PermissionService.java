@@ -78,7 +78,7 @@ public class PermissionService {
     if(List.of("MENTOR","STATION_MANAGER","TRAINING_ADMIN","AREA_MANAGER").contains(role))p.add(Permissions.EVALUATION_SUBMIT);
     if(List.of("TRAINING_ADMIN","ADMIN","SUPER_ADMIN").contains(role))p.addAll(List.of(Permissions.EMPLOYEE_UPDATE,Permissions.EMPLOYEE_EXPORT,Permissions.COURSE_MANAGE,Permissions.ATTENDANCE_MANAGE,Permissions.TASK_MANAGE,Permissions.TASK_REVIEW,Permissions.EVALUATION_MANAGE,Permissions.EXAM_MANAGE,Permissions.HISTORY_IMPORT,Permissions.FILE_MANAGE,Permissions.FILE_APPROVE));
     if(List.of("ADMIN","SUPER_ADMIN").contains(role))p.addAll(List.of(Permissions.EMPLOYEE_WRITE,Permissions.USER_EMPLOYEE_MANAGE,Permissions.USER_OPS_ROLE_MANAGE,Permissions.MASTER_MANAGE,Permissions.AUDIT_READ));
-    if("SUPER_ADMIN".equals(role))p.add(Permissions.USER_ADMIN_MANAGE);
+    if("SUPER_ADMIN".equals(role))p.addAll(List.of(Permissions.USER_ADMIN_MANAGE,Permissions.THEME_MANAGE));
     return Collections.unmodifiableSet(p);
   }
   private String scope(String role){return switch(role){case "EMPLOYEE"->"SELF";case "MENTOR"->"MENTORED";case "STATION_MANAGER"->"STATION";case "AREA_MANAGER"->"AREA";case "TRAINING_DIRECTOR","TRAINING_ADMIN","ADMIN","SUPER_ADMIN"->"ALL";default->"NONE";};}

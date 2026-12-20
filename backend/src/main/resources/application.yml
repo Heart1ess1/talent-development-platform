@@ -30,6 +30,9 @@ app:
     username: ${SUPER_ADMIN_USERNAME:superadmin}
     password: ${SUPER_ADMIN_PASSWORD:ChangeMe123!}
     demo-users-enabled: ${DEMO_USERS_ENABLED:true}
+  holiday-theme:
+    # 圣诞限时皮肤的默认失效时间（Asia/Shanghai），前端失败兜底与文档以此为准
+    default-expires-at: ${HOLIDAY_THEME_DEFAULT_EXPIRES_AT:2026-12-25T23:59:59}
   storage:
     type: ${STORAGE_TYPE:local}
     local-root: ${LOCAL_STORAGE_ROOT:../data/uploads}
