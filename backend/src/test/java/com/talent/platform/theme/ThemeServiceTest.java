@@ -25,13 +25,21 @@ class ThemeServiceTest {
   private final JdbcTemplate db = mock(JdbcTemplate.class);
   private final ThemeService service = new ThemeService(db);
 
-  @Test void defaultsToClassicWhenNothingStored() {
+  @Test void defaultsToChristmasWhenNothingStored() {
     when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
     var state = service.state(LocalDateTime.of(2026, 12, 20, 10, 0));
-    assertThat(state.theme()).isEqualTo(ThemeService.CLASSIC);
-    assertThat(state.requestedTheme()).isEqualTo(ThemeService.CLASSIC);
-    assertThat(state.expiresAt()).isNull();
+    assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
+    assertThat(state.requestedTheme()).isEqualTo(ThemeService.CHRISTMAS);
+    assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
     assertThat(state.expired()).isFalse();
+  }
+
+  @Test void defaultChristmasExpiresForEveryoneWithoutSettings() {
+    when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    var state = service.state(LocalDateTime.of(2026, 12, 26, 0, 0, 0));
+    assertThat(state.theme()).isEqualTo(ThemeService.CLASSIC);
+    assertThat(state.requestedTheme()).isEqualTo(ThemeService.CHRISTMAS);
+    assertThat(state.expired()).isTrue();
   }
 
   @Test void christmasStaysActiveBeforeExpiry() {

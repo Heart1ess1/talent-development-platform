@@ -15,7 +15,8 @@ import java.util.Map;
 
 /**
  * 节日主题的全局设置：只读写 app_setting，不参与任何业务与算分逻辑。
- * 圣诞限时皮肤带失效时间，到期后对所有访问者自动回退经典皮肤；存储值保留，便于超管查看与重新启用。
+ * 圣诞限时皮肤是默认皮肤，带失效时间；到期后对所有访问者自动回退经典皮肤。
+ * 库内保留超管最后一次选择与有效期，便于查看与重新启用。
  */
 @Service
 public class ThemeService {
@@ -44,8 +45,10 @@ public class ThemeService {
   ThemeState state(LocalDateTime now) {
     var settings = settings();
     String requested = normalize(settings.get(KEY_ACTIVE));
-    LocalDateTime expiresAt = parseStored(settings.get(KEY_EXPIRES_AT));
-    boolean expired = CHRISTMAS.equals(requested) && expiresAt != null && !now.isBefore(expiresAt);
+    LocalDateTime storedExpiry = parseStored(settings.get(KEY_EXPIRES_AT));
+    // 未设置过有效期时按默认失效时间判定，避免“圣诞皮肤永不失效”。
+    LocalDateTime expiresAt = storedExpiry == null ? DEFAULT_CHRISTMAS_EXPIRES_AT : storedExpiry;
+    boolean expired = CHRISTMAS.equals(requested) && !now.isBefore(expiresAt);
     String theme = CHRISTMAS.equals(requested) && !expired ? CHRISTMAS : CLASSIC;
     return new ThemeState(theme, requested, iso(expiresAt), expired);
   }
@@ -83,8 +86,9 @@ public class ThemeService {
         + "on duplicate key update setting_value=values(setting_value),updated_by=values(updated_by)", key, value, operator);
   }
 
+  /** 未写入过任何设置时按默认皮肤处理：圣诞限时，默认 2026-12-25 23:59:59 到期。 */
   private static String normalize(String value) {
-    return value == null || value.isBlank() ? CLASSIC : value.trim().toUpperCase(Locale.ROOT);
+    return value == null || value.isBlank() ? CHRISTMAS : value.trim().toUpperCase(Locale.ROOT);
   }
 
   private static String iso(LocalDateTime value) {

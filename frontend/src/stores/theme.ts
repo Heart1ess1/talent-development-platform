@@ -1,8 +1,9 @@
 import {defineStore} from 'pinia'
 import {api,type Envelope} from '@/api'
-import {THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,formatExpiryLabel,parseExpiry,type HolidayTheme} from '@/utils/holidayTheme'
+import {DEFAULT_CHRISTMAS_EXPIRES_AT,THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,formatExpiryLabel,parseExpiry,type HolidayTheme} from '@/utils/holidayTheme'
 
 interface ThemePayload{theme:string;requestedTheme:string;expiresAt:string|null;expired:boolean}
+interface ThemeStoreState{theme:HolidayTheme;requestedTheme:HolidayTheme;expiresAt:string|null;expired:boolean;loaded:boolean}
 
 let expiryTimer:number|undefined
 function clearExpiryTimer(){
@@ -23,8 +24,10 @@ function cached(){
 
 /** 节日主题：全局设置由超管维护，其余角色只读跟随；圣诞皮肤到期后本地也会立即回退经典。 */
 export const useThemeStore=defineStore('theme',{
-  state:()=>{
-    const saved=cached(),requestedTheme=saved?.requestedTheme??THEME_CLASSIC,expiresAt=saved?.expiresAt??null
+  state:():ThemeStoreState=>{
+    /** 没有任何缓存时按后端默认值（圣诞限时 + 默认失效时间）先上色，首屏不闪回经典。 */
+    const saved=cached(),requestedTheme=saved?.requestedTheme??THEME_CHRISTMAS
+    const expiresAt:string|null=saved?.expiresAt??DEFAULT_CHRISTMAS_EXPIRES_AT
     return {
       theme:effectiveTheme(requestedTheme,expiresAt),
       requestedTheme,
@@ -41,7 +44,7 @@ export const useThemeStore=defineStore('theme',{
     }
   },
   actions:{
-    /** 主题读取对未登录开放（登录页也要跟随），失败时保持经典皮肤，不阻断登录与业务。 */
+    /** 主题读取对未登录开放（登录页也要跟随），失败时保持当前主题（默认圣诞），不阻断登录与业务。 */
     async load(){
       try{
         const response=await api.get<any,Envelope<ThemePayload>>('/theme',{skipAuth:true,silentError:true} as any)

@@ -59,7 +59,7 @@ async function save(){
       <el-date-picker v-model="expires" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="选择失效时间" :clearable="false"/>
       <p class="theme-hint">到期后所有人自动回到经典皮肤；可随时重新启用并设定新的失效时间，默认 {{formatExpiryLabel(DEFAULT_CHRISTMAS_EXPIRES_AT)}}。</p>
     </div>
-    <p v-else class="theme-hint">经典皮肤为平台默认样式；圣诞皮肤只在设定的时间窗口内对全站生效。</p>
+    <p v-else class="theme-hint">圣诞皮肤为当前默认皮肤，到期后全站自动回退经典；也可随时手动切回或重新启用。</p>
     <el-alert v-if="error" class="theme-error" :title="error" type="error" show-icon :closable="false"/>
     <template #footer>
       <el-button @click="open=false">取消</el-button>
