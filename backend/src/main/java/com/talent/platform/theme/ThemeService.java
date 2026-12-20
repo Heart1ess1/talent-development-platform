@@ -1,6 +1,8 @@
 package com.talent.platform.theme;
 
 import com.talent.platform.common.BusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,9 @@ public class ThemeService {
   public static final String CLASSIC = "CLASSIC";
   public static final String CHRISTMAS = "CHRISTMAS";
   public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+  private static final Logger log = LoggerFactory.getLogger(ThemeService.class);
+  /** 配置缺失或无法解析时的内置兜底，仅在启动日志里提示，不阻断服务启动。 */
+  private static final LocalDateTime BUILTIN_DEFAULT = LocalDateTime.of(2026, 12, 25, 23, 59, 59);
   private static final DateTimeFormatter STORE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
   private static final String KEY_ACTIVE = "theme.holiday.active";
   private static final String KEY_EXPIRES_AT = "theme.holiday.christmas.expires_at";
@@ -38,8 +43,9 @@ public class ThemeService {
     this.defaultChristmasExpiresAt = parseConfig(defaultExpiresAt);
   }
 
-  /** theme=实际生效主题；requestedTheme=库里保存的主题（可能已到期）；expiresAt 为 +08:00 的 ISO 时间。 */
-  public record ThemeState(String theme, String requestedTheme, String expiresAt, boolean expired) {}
+  /** theme=实际生效主题；requestedTheme=库里保存的主题（可能已到期）；defaultExpiresAt=配置提供的默认失效时间。 */
+  public record ThemeState(String theme, String requestedTheme, String expiresAt, boolean expired,
+      String defaultExpiresAt) {}
 
   public ThemeState current() {
     return state(LocalDateTime.now(ZONE));
@@ -51,7 +57,7 @@ public class ThemeService {
     LocalDateTime expiresAt = effectiveExpiry(parseStored(settings.get(KEY_EXPIRES_AT)));
     boolean expired = CHRISTMAS.equals(requested) && !now.isBefore(expiresAt);
     String theme = CHRISTMAS.equals(requested) && !expired ? CHRISTMAS : CLASSIC;
-    return new ThemeState(theme, requested, iso(expiresAt), expired);
+    return new ThemeState(theme, requested, iso(expiresAt), expired, iso(defaultChristmasExpiresAt));
   }
 
   /** 超管切换主题：启用圣诞皮肤必须带一个晚于当前时间的有效期；不传则沿用上次的有效期或默认值。 */
@@ -66,10 +72,10 @@ public class ThemeService {
     if (!CLASSIC.equals(target) && !CHRISTMAS.equals(target)) throw new BusinessException(400, "未知主题");
     var settings = settings();
     LocalDateTime storedExpiry = parseStored(settings.get(KEY_EXPIRES_AT));
-    LocalDateTime effectiveExpiry = effectiveExpiry(storedExpiry);
+    LocalDateTime fallbackExpiry = effectiveExpiry(storedExpiry);
     if (CLASSIC.equals(target)) {
       save(KEY_ACTIVE, CLASSIC, operator);
-      return new ThemeState(CLASSIC, CLASSIC, iso(effectiveExpiry), false);
+      return new ThemeState(CLASSIC, CLASSIC, iso(fallbackExpiry), false, iso(defaultChristmasExpiresAt));
     }
     LocalDateTime expiry;
     if (expiresAt != null) {
@@ -83,7 +89,7 @@ public class ThemeService {
     if (!expiry.isAfter(now)) throw new BusinessException(400, "圣诞皮肤失效时间必须晚于当前时间，请重新选择");
     save(KEY_ACTIVE, CHRISTMAS, operator);
     save(KEY_EXPIRES_AT, expiry.format(STORE_FORMAT), operator);
-    return new ThemeState(CHRISTMAS, CHRISTMAS, iso(expiry), false);
+    return new ThemeState(CHRISTMAS, CHRISTMAS, iso(expiry), false, iso(defaultChristmasExpiresAt));
   }
 
   private Map<String, String> settings() {
@@ -117,19 +123,25 @@ public class ThemeService {
     return value == null ? null : value.atZone(ZONE).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
   }
 
-  /** 支持配置项写成 ISO 本地时间或 yyyy-MM-dd HH:mm:ss 两种格式。 */
+  /** 配置项支持 ISO 本地时间与 yyyy-MM-dd HH:mm:ss；为空或无法解析时回落到内置默认并记录 WARN，不阻断启动。 */
   private static LocalDateTime parseConfig(String value) {
-    if (value == null || value.isBlank()) {
-      throw new IllegalStateException("app.holiday-theme.default-expires-at 未配置");
-    }
+    LocalDateTime parsed = tryParseConfig(value);
+    if (parsed != null) return parsed;
+    log.warn("app.holiday-theme.default-expires-at 配置无效（{}），回落到内置默认值 {}，请检查 yyyy-MM-ddTHH:mm:ss 格式",
+        value, BUILTIN_DEFAULT);
+    return BUILTIN_DEFAULT;
+  }
+
+  private static LocalDateTime tryParseConfig(String value) {
+    if (value == null || value.isBlank()) return null;
     String text = value.trim();
     try {
       return LocalDateTime.parse(text);
     } catch (DateTimeException ignored) {
       try {
         return LocalDateTime.parse(text, STORE_FORMAT);
-      } catch (DateTimeException e) {
-        throw new IllegalStateException("app.holiday-theme.default-expires-at 格式不正确: " + text, e);
+      } catch (DateTimeException ignoredAgain) {
+        return null;
       }
     }
   }

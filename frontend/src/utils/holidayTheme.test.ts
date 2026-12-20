@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {DEFAULT_CHRISTMAS_EXPIRES_AT,MAX_TIMER_DELAY,effectiveTheme,expiryForPicker,expiryWait,formatExpiryLabel,isExpiryInFuture,parseExpiry} from './holidayTheme'
+import {DEFAULT_CHRISTMAS_EXPIRES_AT,MAX_TIMER_DELAY,effectiveTheme,expiryForPicker,expiryPlan,formatExpiryLabel,isExpiryInFuture,parseExpiry} from './holidayTheme'
 
 describe('holiday theme helpers',()=>{
   it('ignores expiry without a christmas request',()=>{
@@ -35,17 +35,20 @@ describe('holiday theme helpers',()=>{
   it('waits in segments beyond the setTimeout limit instead of expiring early',()=>{
     const start=parseExpiry('2026-12-20T00:00:00+08:00')!
     const deadline='2027-02-01T00:00:00+08:00'
-    const wait=expiryWait(deadline,start)!
-    expect(wait).toBe(parseExpiry(deadline)!-start)
-    expect(wait).toBeGreaterThan(MAX_TIMER_DELAY)
-    // 被 setTimeout 上限提前唤醒时剩余时间仍大于 0，调用方应继续等待而不是切回经典
-    expect(expiryWait(deadline,start+MAX_TIMER_DELAY)).toBeGreaterThan(0)
+    const first=expiryPlan(deadline,start)!
+    expect(first.due).toBe(false)
+    expect(first.delay).toBe(MAX_TIMER_DELAY)
+    // 被 setTimeout 上限提前唤醒后，重新计算仍不到点，应继续等待而不是切回经典
+    const resumed=expiryPlan(deadline,start+MAX_TIMER_DELAY)!
+    expect(resumed.due).toBe(false)
+    expect(resumed.delay).toBe(parseExpiry(deadline)!-start-MAX_TIMER_DELAY)
   })
 
-  it('reports the remaining wait and reaches zero only at the deadline',()=>{
+  it('reports due only when the deadline is reached',()=>{
     const deadline=parseExpiry('2026-12-25T23:59:59+08:00')!
-    expect(expiryWait('2026-12-25T23:59:59+08:00',deadline)).toBe(0)
-    expect(expiryWait('2026-12-25T23:59:59+08:00',deadline+1)).toBeLessThan(0)
-    expect(expiryWait(null,deadline)).toBeNull()
+    expect(expiryPlan('2026-12-25T23:59:59+08:00',deadline-1000)).toEqual({delay:1000,due:false})
+    expect(expiryPlan('2026-12-25T23:59:59+08:00',deadline)).toEqual({delay:0,due:true})
+    expect(expiryPlan('2026-12-25T23:59:59+08:00',deadline+1)!.due).toBe(true)
+    expect(expiryPlan(null,deadline)).toBeNull()
   })
 })

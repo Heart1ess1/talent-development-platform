@@ -2,7 +2,8 @@ export type HolidayTheme='CLASSIC'|'CHRISTMAS'
 
 export const THEME_CLASSIC:HolidayTheme='CLASSIC'
 export const THEME_CHRISTMAS:HolidayTheme='CHRISTMAS'
-/** 默认失效时间：与后端配置 app.holiday-theme.default-expires-at 对齐；仅用于接口返回前的首屏与弹窗兜底。 */
+/** 默认失效时间：后端配置 app.holiday-theme.default-expires-at 在浏览器侧的兜底镜像。
+ * 改后端配置时请同步此常量；接口返回 defaultExpiresAt 后，页面以接口值为准。 */
 export const DEFAULT_CHRISTMAS_EXPIRES_AT='2026-12-25T23:59:59+08:00'
 /** setTimeout 的最大安全延时（约 24.86 天），超过需要分段等待。 */
 export const MAX_TIMER_DELAY=2_147_483_647
@@ -15,6 +16,7 @@ export interface ThemeState{
   requestedTheme:HolidayTheme
   expiresAt:string|null
   expired:boolean
+  defaultExpiresAt?:string|null
 }
 
 const SHANGHAI_OFFSET_MS=8*60*60*1000
@@ -25,10 +27,12 @@ export function parseExpiry(value?:string|null):number|null{
   return Number.isFinite(time)?time:null
 }
 
-/** 距离失效时间还剩多少毫秒：null 表示没有可用的失效时间，≤0 表示已到点。 */
-export function expiryWait(expiresAt?:string|null,now=Date.now()):number|null{
+/** 下次定时检查的计划：delay 已按 setTimeout 上限截断，due 表示已到点；null 表示没有可用的失效时间。 */
+export function expiryPlan(expiresAt?:string|null,now=Date.now()):{delay:number;due:boolean}|null{
   const time=parseExpiry(expiresAt)
-  return time===null?null:time-now
+  if(time===null)return null
+  const remaining=time-now
+  return {delay:Math.min(Math.max(remaining,0),MAX_TIMER_DELAY),due:remaining<=0}
 }
 
 /** 本地兜底：圣诞皮肤一旦到期，即使后端状态尚未刷新，页面也立刻回到经典皮肤。 */

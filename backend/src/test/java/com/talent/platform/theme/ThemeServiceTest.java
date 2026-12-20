@@ -33,6 +33,7 @@ class ThemeServiceTest {
     assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.requestedTheme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
+    assertThat(state.defaultExpiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
     assertThat(state.expired()).isFalse();
   }
 
@@ -50,6 +51,18 @@ class ThemeServiceTest {
     var state = configured.state(NOW);
     assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.expiresAt()).isEqualTo("2027-01-01T00:00:00+08:00");
+  }
+
+  @Test void invalidConfiguredDefaultFallsBackToBuiltinWithoutFailingStartup() {
+    when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    var blank = new ThemeService(db, " ");
+    var dateOnly = new ThemeService(db, "2026-12-25");
+    var broken = new ThemeService(db, "not-a-date");
+    for (var candidate : List.of(blank, dateOnly, broken)) {
+      var state = candidate.state(NOW);
+      assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
+      assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
+    }
   }
 
   @Test void christmasStaysActiveBeforeExpiry() {

@@ -36,14 +36,15 @@ class ThemeControllerTest {
   }
 
   @Test void holidayThemeCanBeReadWithoutLogin() {
-    var state = new ThemeService.ThemeState("CLASSIC", "CLASSIC", null, false);
+    var state = new ThemeService.ThemeState("CLASSIC", "CLASSIC", null, false, "2026-12-25T23:59:59+08:00");
     when(themeService.current()).thenReturn(state);
     assertThat(controller.get().data()).isEqualTo(state);
   }
 
   @Test void superAdminCanSwitchHolidayTheme() {
     authenticate("SUPER_ADMIN");
-    var state = new ThemeService.ThemeState("CHRISTMAS", "CHRISTMAS", "2026-12-25T23:59:59+08:00", false);
+    var state = new ThemeService.ThemeState("CHRISTMAS", "CHRISTMAS", "2026-12-25T23:59:59+08:00", false,
+        "2026-12-25T23:59:59+08:00");
     when(themeService.current()).thenReturn(state);
     when(themeService.update("CHRISTMAS", LocalDateTime.of(2026, 12, 25, 23, 59, 59), 7L)).thenReturn(state);
     var result = controller.update(new ThemeController.ThemeRequest("CHRISTMAS", "2026-12-25T23:59:59"));

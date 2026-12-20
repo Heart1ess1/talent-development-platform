@@ -195,6 +195,7 @@ http://localhost:5173
 | `OSS_BUCKET` | 空 | 旧版单 Bucket 兼容配置；生产环境应改用私有/公共两个 Bucket |
 | `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` | 空 | OSS 凭证，禁止提交到 Git |
 | `OSS_RAM_ROLE` | 空 | ECS 上推荐填写实例 RAM 角色名，以临时凭证访问 OSS；设置后无需长期 AccessKey |
+| `HOLIDAY_THEME_DEFAULT_EXPIRES_AT` | `2026-12-25T23:59:59` | 圣诞限时皮肤的默认失效时间（Asia/Shanghai），格式 `yyyy-MM-ddTHH:mm:ss`；这是默认值唯一来源，改动后需重启后端 |
 
 数据库结构由 Flyway 自动创建和升级。人员 Excel 导入采用整批校验：任一行错误时整批不写入。
 
@@ -243,6 +244,7 @@ backend/src/main/resources/db/migration/
 规则：
 
 - 已经合并到 `main` 的迁移脚本不要修改历史内容，应新增 `Vx__description.sql`。
+- 若某个环境执行过在未合并分支内被改写过的迁移（例如节日主题分支早期的 V75），升级后会报 `Migration checksum mismatch for version 75`，可先执行 `flyway repair`，或删除 `flyway_schema_history` 中 `version = 75` 的记录后重启，再让 Flyway 重新执行该版本。
 - 生产环境升级前必须备份数据库，并在同版本 MySQL 上演练迁移。
 - 涉及字段删除、数据清洗或不可逆操作时，必须在 Pull Request 中说明风险和回滚方案。
 

@@ -2,7 +2,7 @@
 import {computed,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {useThemeStore} from '@/stores/theme'
-import {DEFAULT_CHRISTMAS_EXPIRES_AT,THEME_CHRISTMAS,THEME_CLASSIC,expiryForPicker,formatExpiryLabel,isExpiryInFuture,type HolidayTheme} from '@/utils/holidayTheme'
+import {THEME_CHRISTMAS,THEME_CLASSIC,expiryForPicker,formatExpiryLabel,isExpiryInFuture,type HolidayTheme} from '@/utils/holidayTheme'
 
 /** 仅超级管理员可见：选择经典/圣诞皮肤，并给圣诞皮肤设定失效时间（全站生效）。 */
 const open=defineModel<boolean>({required:true})
@@ -16,7 +16,7 @@ const error=ref('')
 function initialExpiry(){
   const stored=expiryForPicker(theme.expiresAt)
   if(stored&&isExpiryInFuture(stored))return stored
-  const fallback=expiryForPicker(DEFAULT_CHRISTMAS_EXPIRES_AT)
+  const fallback=expiryForPicker(theme.defaultExpiresAt)
   if(isExpiryInFuture(fallback))return fallback
   return new Date(Date.now()+7*24*60*60*1000+8*60*60*1000).toISOString().slice(0,19)
 }
@@ -57,7 +57,7 @@ async function save(){
     <div v-if="isChristmas" class="theme-expiry">
       <span class="theme-label">失效时间（北京时间）</span>
       <el-date-picker v-model="expires" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="选择失效时间" :clearable="false"/>
-      <p class="theme-hint">到期后所有人自动回到经典皮肤；可随时重新启用并设定新的失效时间，默认 {{formatExpiryLabel(DEFAULT_CHRISTMAS_EXPIRES_AT)}}。</p>
+      <p class="theme-hint">到期后所有人自动回到经典皮肤；可随时重新启用并设定新的失效时间，默认 {{formatExpiryLabel(theme.defaultExpiresAt)}}。</p>
     </div>
     <p v-else class="theme-hint">圣诞皮肤为当前默认皮肤，到期后全站自动回退经典；也可随时手动切回或重新启用。</p>
     <el-alert v-if="error" class="theme-error" :title="error" type="error" show-icon :closable="false"/>

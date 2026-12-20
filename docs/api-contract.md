@@ -106,10 +106,10 @@ Authorization: Bearer <token>
 
 | 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/v1/theme` | 公开 | 读取全站生效的节日主题，登录页与主框架共用 | 无 | `theme`、`requestedTheme`、`expiresAt`、`expired` |
+| `GET` | `/api/v1/theme` | 公开 | 读取全站生效的节日主题，登录页与主框架共用 | 无 | `theme`、`requestedTheme`、`expiresAt`、`expired`、`defaultExpiresAt` |
 | `PUT` | `/api/v1/theme` | `theme:manage`（当前仅 `SUPER_ADMIN`） | 切换经典 / 圣诞限时皮肤，并维护圣诞皮肤失效时间 | `theme`：`CLASSIC` 或 `CHRISTMAS`；`expiresAt`：`yyyy-MM-ddTHH:mm:ss`（Asia/Shanghai，启用圣诞皮肤时必填未来时间） | 同上 |
 
-`theme` 是实际生效主题，圣诞皮肤到期后固定返回 `CLASSIC`；`requestedTheme` 保留库内保存值，便于超管确认已过期并重新启用；`expiresAt` 为按 `Asia/Shanghai` 输出的 ISO 时间。**圣诞限时皮肤为默认生效皮肤**：无任何设置（或库内未写入）时 `theme=CHRISTMAS`。默认失效时间由后端配置 `app.holiday-theme.default-expires-at` 统一提供（默认 `2026-12-25T23:59:59`），V74 建表写入默认值、V75 只翻转默认生效皮肤、不覆盖超管已自定义的有效期；到期后对所有人返回 `CLASSIC`。主题只影响前端展示，不改动任何业务数据与算分口径。
+`theme` 是实际生效主题，圣诞皮肤到期后固定返回 `CLASSIC`；`requestedTheme` 保留库内保存值，便于超管确认已过期并重新启用；`expiresAt` 为按 `Asia/Shanghai` 输出的 ISO 时间；`defaultExpiresAt` 是配置提供的默认失效时间（前端弹窗与首屏兜底以此为优先来源，接口未返回时前端用本地常量）。**圣诞限时皮肤为默认生效皮肤**：无任何设置（或库内未写入）时 `theme=CHRISTMAS`。默认失效时间的唯一来源是后端配置 `app.holiday-theme.default-expires-at`（默认 `2026-12-25T23:59:59`，可用环境变量 `HOLIDAY_THEME_DEFAULT_EXPIRES_AT` 覆盖，改动后需重启）；V74 建表时写入过同一个硬编码默认值，V76 只删除“值恰好等于该默认值”的记录，库内只保留超管自定义过的有效期；V75 只翻转默认生效皮肤。到期后对所有人返回 `CLASSIC`。主题只影响前端展示，不改动任何业务数据与算分口径。
 
 ## 仪表盘
 

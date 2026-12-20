@@ -1,9 +1,9 @@
 import {defineStore} from 'pinia'
 import {api,type Envelope} from '@/api'
-import {DEFAULT_CHRISTMAS_EXPIRES_AT,MAX_TIMER_DELAY,THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,expiryWait,formatExpiryLabel,type HolidayTheme} from '@/utils/holidayTheme'
+import {DEFAULT_CHRISTMAS_EXPIRES_AT,THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,expiryPlan,formatExpiryLabel,type HolidayTheme} from '@/utils/holidayTheme'
 
-interface ThemePayload{theme:string;requestedTheme:string;expiresAt:string|null;expired:boolean}
-interface ThemeStoreState{theme:HolidayTheme;requestedTheme:HolidayTheme;expiresAt:string|null;expired:boolean;loaded:boolean}
+interface ThemePayload{theme:string;requestedTheme:string;expiresAt:string|null;expired:boolean;defaultExpiresAt?:string|null}
+interface ThemeStoreState{theme:HolidayTheme;requestedTheme:HolidayTheme;expiresAt:string|null;expired:boolean;defaultExpiresAt:string;loaded:boolean}
 
 let expiryTimer:number|undefined
 function clearExpiryTimer(){
@@ -18,7 +18,7 @@ function cached(){
     if(!raw)return null
     const parsed=JSON.parse(raw) as Partial<ThemePayload>|null
     if(!parsed)return null
-    return {theme:asTheme(parsed.theme),requestedTheme:asTheme(parsed.requestedTheme??parsed.theme),expiresAt:typeof parsed.expiresAt==='string'?parsed.expiresAt:null,expired:Boolean(parsed.expired)}
+    return {theme:asTheme(parsed.theme),requestedTheme:asTheme(parsed.requestedTheme??parsed.theme),expiresAt:typeof parsed.expiresAt==='string'?parsed.expiresAt:null,expired:Boolean(parsed.expired),defaultExpiresAt:typeof parsed.defaultExpiresAt==='string'?parsed.defaultExpiresAt:null}
   }catch{return null}
 }
 
@@ -32,6 +32,8 @@ export const useThemeStore=defineStore('theme',{
       theme:effectiveTheme(requestedTheme,expiresAt),
       requestedTheme,
       expiresAt,
+      /** 默认失效时间以接口返回为准；接口未返回时用本地常量兜底（需与后端配置同步）。 */
+      defaultExpiresAt:saved?.defaultExpiresAt??DEFAULT_CHRISTMAS_EXPIRES_AT,
       expired:Boolean(saved?.expired),
       loaded:false
     }
@@ -61,6 +63,7 @@ export const useThemeStore=defineStore('theme',{
     apply(payload:ThemePayload){
       this.requestedTheme=asTheme(payload.requestedTheme??payload.theme)
       this.expiresAt=payload.expiresAt||null
+      if(payload.defaultExpiresAt)this.defaultExpiresAt=payload.defaultExpiresAt
       this.theme=effectiveTheme(payload.theme??this.requestedTheme,this.expiresAt)
       this.expired=Boolean(payload.expired)
       this.loaded=true
@@ -69,23 +72,23 @@ export const useThemeStore=defineStore('theme',{
     applyDocument(){
       document.documentElement.setAttribute(THEME_ATTRIBUTE,this.isChristmas?'christmas':'classic')
       this.scheduleExpiry()
-      try{localStorage.setItem(THEME_STORAGE_KEY,JSON.stringify({theme:this.theme,requestedTheme:this.requestedTheme,expiresAt:this.expiresAt,expired:this.expired}))}catch{}
+      try{localStorage.setItem(THEME_STORAGE_KEY,JSON.stringify({theme:this.theme,requestedTheme:this.requestedTheme,expiresAt:this.expiresAt,expired:this.expired,defaultExpiresAt:this.defaultExpiresAt}))}catch{}
     },
     /** 到点自动回退，无需用户刷新或后端推送；超过 setTimeout 上限时分段等待并重排。 */
     scheduleExpiry(){
       clearExpiryTimer()
       if(!this.isChristmas)return
-      const wait=expiryWait(this.expiresAt)
-      if(wait===null)return
-      if(wait<=0){this.expireNow();return}
-      expiryTimer=window.setTimeout(()=>this.expireNow(),Math.min(wait,MAX_TIMER_DELAY))
+      const plan=expiryPlan(this.expiresAt)
+      if(!plan)return
+      if(plan.due){this.expireNow();return}
+      expiryTimer=window.setTimeout(()=>this.expireNow(),plan.delay)
     },
     expireNow(){
       clearExpiryTimer()
       if(this.theme!==THEME_CHRISTMAS)return
-      const wait=expiryWait(this.expiresAt)
+      const plan=expiryPlan(this.expiresAt)
       /** 被 setTimeout 上限提前唤醒时，重新核对真实剩余时间并继续等待，避免提前切回经典。 */
-      if(wait!==null&&wait>0){this.scheduleExpiry();return}
+      if(plan&&!plan.due){this.scheduleExpiry();return}
       this.theme=THEME_CLASSIC
       this.expired=this.requestedTheme===THEME_CHRISTMAS
       this.applyDocument()
