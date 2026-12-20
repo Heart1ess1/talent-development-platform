@@ -123,11 +123,11 @@ public class ThemeService {
     return value == null ? null : value.atZone(ZONE).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
   }
 
-  /** 配置项支持 ISO 本地时间与 yyyy-MM-dd HH:mm:ss；为空或无法解析时回落到内置默认并记录 WARN，不阻断启动。 */
+  /** 配置项支持 ISO 本地时间与 yyyy-MM-dd HH:mm:ss；为空或无法解析时记录 ERROR 日志并回落到内置默认，不阻断启动。 */
   private static LocalDateTime parseConfig(String value) {
     LocalDateTime parsed = tryParseConfig(value);
     if (parsed != null) return parsed;
-    log.warn("app.holiday-theme.default-expires-at 配置无效（{}），回落到内置默认值 {}，请检查 yyyy-MM-ddTHH:mm:ss 格式",
+    log.error("app.holiday-theme.default-expires-at 无法解析（原始值：{}），期望格式 yyyy-MM-ddTHH:mm:ss 或 yyyy-MM-dd HH:mm:ss；已回落到内置默认值 {}",
         value, BUILTIN_DEFAULT);
     return BUILTIN_DEFAULT;
   }

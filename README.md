@@ -244,7 +244,23 @@ backend/src/main/resources/db/migration/
 规则：
 
 - 已经合并到 `main` 的迁移脚本不要修改历史内容，应新增 `Vx__description.sql`。
-- 若某个环境执行过在未合并分支内被改写过的迁移（例如节日主题分支早期的 V75），升级后会报 `Migration checksum mismatch for version 75`，可先执行 `flyway repair`，或删除 `flyway_schema_history` 中 `version = 75` 的记录后重启，再让 Flyway 重新执行该版本。
+- 若某个环境执行过在未合并分支内被改写过的迁移（例如节日主题分支早期的 V75），升级后会报 `Migration checksum mismatch for version 75`。本项目未引入 flyway-maven-plugin，也没有 CLI 包装，首选直接删除该版本的校验记录后重启，让 Flyway 重新执行并写入新的校验值（执行前先备份数据库）：
+
+```sql
+DELETE FROM flyway_schema_history WHERE version = '75';
+```
+
+Docker 部署的 MySQL 可直接执行（替换容器名、密码与库名）：
+
+```powershell
+docker exec -i <mysql容器名> mysql -uroot -p<密码> <库名> -e "DELETE FROM flyway_schema_history WHERE version = '75';"
+```
+
+如需保留 `repair` 方式，可临时调用插件（首次执行会从 Maven 仓库下载插件，需要联网）：
+
+```powershell
+mvn -f backend/pom.xml org.flywaydb:flyway-maven-plugin:9.22.3:repair -Dflyway.url=jdbc:mysql://localhost:3306/talent_platform -Dflyway.user=talent -Dflyway.password=talent_dev
+```
 - 生产环境升级前必须备份数据库，并在同版本 MySQL 上演练迁移。
 - 涉及字段删除、数据清洗或不可逆操作时，必须在 Pull Request 中说明风险和回滚方案。
 
