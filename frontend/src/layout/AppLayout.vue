@@ -2,7 +2,7 @@
 import {computed,ref,watch,type Directive} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
-import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
+import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,Sunny,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
 import {useAuthStore} from '@/stores/auth'
 import {resolveAccessRedirect} from '@/router'
 import {avatarUrl,nameInitial} from '@/utils/avatar'
@@ -10,6 +10,7 @@ import {roleLabel as formatRoleLabel,type Role} from '@/utils/role'
 import {clearRoleTodos,loadRoleTodos} from '@/utils/roleTodo'
 import {activeMenuPath,evaluationMenuItems,menuPaths,openedMenuGroups,showsGroupTitle,type MenuItem} from './menuSupport'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
+import HolidayThemeDialog from '@/components/HolidayThemeDialog.vue'
 
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
 /** 让 Element Plus 菜单项与子菜单标题进入 Tab 顺序，并支持回车/空格激活。 */
@@ -156,6 +157,9 @@ const mobileMenus=computed(()=>{
 })
 const ROLE_COMMAND='role:'
 const switching=ref(false)
+const themeDialogVisible=ref(false)
+/** 节日主题为全局设置，仅超级管理员有切换入口，其他角色只跟随。 */
+const canManageTheme=computed(()=>auth.can('theme:manage'))
 const todos=ref<Record<string,number|null>>({})
 const todosLoading=ref(false)
 const multiRole=computed(()=>auth.availableRoles.length>1)
@@ -192,6 +196,7 @@ async function switchTo(role:Role){
 function logout(){const userId=auth.user?.id;clearRoleTodos(userId);auth.logout();router.push('/login')}
 function handleUserCommand(command:string){
   if(command.startsWith(ROLE_COMMAND)){void switchTo(command.slice(ROLE_COMMAND.length) as Role);return}
+  if(command==='theme'){themeDialogVisible.value=true;return}
   if(command==='settings')router.push('/profile')
   if(command==='logout')logout()
 }
@@ -260,6 +265,12 @@ function handleUserCommand(command:string){
                 </div>
                 <div class="account-menu-divider"></div>
               </template>
+              <el-dropdown-item v-if="canManageTheme" command="theme" :icon="Sunny">
+                <div class="account-menu-item">
+                  <strong>节日主题</strong>
+                  <span>切换经典 / 圣诞限时皮肤（全站生效）</span>
+                </div>
+              </el-dropdown-item>
               <el-dropdown-item command="settings" :icon="Lock">
                 <div class="account-menu-item">
                   <strong>{{accountEntryTitle}}</strong>
@@ -275,6 +286,7 @@ function handleUserCommand(command:string){
       <ComplianceFooter class="app-compliance"/>
       <el-footer class="mobile-nav"><router-link v-for="m in mobileMenus" :key="m.to" :to="m.to!">{{m.label}}</router-link></el-footer>
     </el-container>
+    <HolidayThemeDialog v-model="themeDialogVisible"/>
   </el-container>
 </template>
 

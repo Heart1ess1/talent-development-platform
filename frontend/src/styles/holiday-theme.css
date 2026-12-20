@@ -1,0 +1,254 @@
+/*
+ * 节日主题：圣诞限时皮肤。
+ * 只在 <html data-holiday-theme="christmas"> 下覆盖既有设计令牌（theme.css / evaluation-tokens.css）
+ * 并补充少量静态装饰；经典皮肤不命中任何选择器，切回后与启用前完全一致。
+ * 不使用外部图片与字体，装饰全部由 CSS 渐变绘制。
+ */
+html[data-holiday-theme="christmas"] {
+  /* 主色改为松柏绿，点缀色为暖金与浆果红 */
+  --app-primary: #12694a;
+  --app-primary-soft: #e9f4ee;
+  --app-primary-border: #b6d8c6;
+  --app-page-bg: #f4f7f4;
+  --app-surface: #ffffff;
+  --app-border: #e0e8e2;
+  --app-text: #2b332d;
+  --app-text-muted: #7d877f;
+
+  --app-sidebar-bg: #f4f8f4;
+  --app-sidebar-text: #4f5d54;
+  --app-sidebar-text-strong: #2a3a30;
+  --app-sidebar-hover-bg: #e9f2ec;
+  --app-sidebar-active-bg: #e4f1e9;
+  --app-sidebar-guide: #dbe6de;
+
+  --el-color-primary: #12694a;
+  --el-color-primary-rgb: 18, 105, 74;
+  --el-color-primary-light-3: #4f8f75;
+  --el-color-primary-light-5: #88b3a1;
+  --el-color-primary-light-7: #bcd8cc;
+  --el-color-primary-light-8: #d3e7dd;
+  --el-color-primary-light-9: var(--app-primary-soft);
+  --el-color-primary-dark-2: #0d5439;
+
+  --el-color-success: #2f7d52;
+  --el-color-success-rgb: 47, 125, 82;
+  --el-color-success-light-3: #5f9f7b;
+  --el-color-success-light-5: #97c1a9;
+  --el-color-success-light-7: #c5dccd;
+  --el-color-success-light-8: #d9e8df;
+  --el-color-success-light-9: #ecf5f0;
+  --el-color-success-dark-2: #26663f;
+
+  --el-color-warning: #b07d22;
+  --el-color-warning-rgb: 176, 125, 34;
+  --el-color-warning-light-3: #c49d59;
+  --el-color-warning-light-5: #d7be87;
+  --el-color-warning-light-7: #e8dcc0;
+  --el-color-warning-light-8: #efe6d0;
+  --el-color-warning-light-9: #faf3e3;
+  --el-color-warning-dark-2: #8d641b;
+
+  --el-color-danger: #b23a3a;
+  --el-color-danger-rgb: 178, 58, 58;
+  --el-color-danger-light-3: #c56a6a;
+  --el-color-danger-light-5: #d89b9b;
+  --el-color-danger-light-7: #eac4c4;
+  --el-color-danger-light-8: #f2d8d8;
+  --el-color-danger-light-9: #f9ebeb;
+  --el-color-danger-dark-2: #8f2e2e;
+
+  --el-color-info: var(--app-text-muted);
+  --el-bg-color-page: var(--app-page-bg);
+  --el-fill-color-blank: var(--app-surface);
+  --el-fill-color: #eef3ef;
+  --el-fill-color-light: #f3f7f4;
+  --el-fill-color-lighter: #f8faf8;
+  --el-fill-color-extra-light: #fbfcfb;
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: #55615a;
+  --el-text-color-secondary: var(--app-text-muted);
+  --el-text-color-placeholder: #9aa59d;
+  --el-border-color: #d8e2db;
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: #e9efeb;
+  --el-border-color-extra-light: #f0f5f1;
+
+  /* 节日专用色：仅在圣诞皮肤下使用 */
+  --app-holiday-gold: #b98a3a;
+  --app-holiday-gold-soft: #faf3e3;
+  --app-holiday-berry: #b23a3a;
+
+  /* 评价模块 token 跟随节日配色，保持全站一致 */
+  --ev-page-bg: var(--app-page-bg);
+  --ev-surface: var(--app-surface);
+  --ev-surface-muted: #eef3ef;
+  --ev-border: #e3eae5;
+  --ev-text-strong: #1f2b24;
+  --ev-text: var(--app-text);
+  --ev-text-secondary: #55615a;
+  --ev-text-muted: #818b84;
+  --ev-success: #2f7d52;
+  --ev-success-soft: #ecf5f0;
+  --ev-warning: #a5741f;
+  --ev-warning-soft: #faf3e3;
+  --ev-danger: #b23a3a;
+  --ev-danger-soft: #f9ebeb;
+}
+
+/* 主框架：松柏绿渐变页头 + 金色饰线 + 极淡雪点纹理 */
+html[data-holiday-theme="christmas"] .shell header {
+  position: relative;
+  background-color: #12694a;
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, .34) 0 1px, transparent 1.4px),
+    linear-gradient(100deg, #0d533a, #12694a 58%, #17724f);
+  background-size: 130px 65px, 100% 100%;
+  box-shadow: inset 0 -2px 0 rgba(185, 138, 58, .5);
+}
+
+html[data-holiday-theme="christmas"] .shell .brand {
+  background: linear-gradient(100deg, #0d533a, #12694a);
+  color: #fff;
+}
+
+/* 品牌区一个小金点，作为克制的节日标识 */
+html[data-holiday-theme="christmas"] .shell .brand::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: 10px;
+  border-radius: 50%;
+  background: var(--app-holiday-gold);
+  box-shadow: 0 0 0 4px rgba(185, 138, 58, .18);
+}
+
+html[data-holiday-theme="christmas"] .shell > .sidebar {
+  background: var(--app-sidebar-bg);
+  border-right-color: var(--app-border);
+}
+
+html[data-holiday-theme="christmas"] .account-menu .account-menu-head {
+  border-bottom-color: var(--el-border-color-lighter);
+}
+
+html[data-holiday-theme="christmas"] .account-menu .account-menu-divider {
+  background: var(--el-border-color-lighter);
+}
+
+html[data-holiday-theme="christmas"] .mobile-nav {
+  background: var(--app-surface);
+  border-top-color: var(--app-border);
+}
+
+/* 卡片：绿调描边 + 顶部微光，避免大面积色块 */
+html[data-holiday-theme="christmas"] .el-card {
+  border-color: var(--app-border);
+  border-radius: 12px;
+  background-image: linear-gradient(180deg, rgba(18, 105, 74, .035), transparent 96px);
+  box-shadow: 0 1px 2px rgba(18, 60, 38, .05);
+}
+
+html[data-holiday-theme="christmas"] .el-card__header {
+  border-bottom-color: var(--el-border-color-lighter);
+}
+
+/* 按钮：主按钮沿用松柏绿 token，仅补一层轻描边阴影 */
+html[data-holiday-theme="christmas"] .el-button--primary {
+  box-shadow: 0 1px 2px rgba(13, 84, 57, .18);
+}
+
+/* 表格：表头绿调底 + 金色细线 */
+html[data-holiday-theme="christmas"] .el-table {
+  --el-table-header-bg-color: #f1f7f3;
+  --el-table-header-text-color: #65756b;
+  --el-table-row-hover-bg-color: #f3f9f5;
+  --el-table-current-row-bg-color: var(--app-primary-soft);
+}
+
+html[data-holiday-theme="christmas"] .el-table__header-wrapper th.el-table__cell {
+  box-shadow: inset 0 -1px 0 rgba(185, 138, 58, .32);
+}
+
+/* 标签：语义色随节日配色（金色=提醒、浆果红=风险、松绿=成功） */
+html[data-holiday-theme="christmas"] .el-tag {
+  border-radius: 6px;
+}
+
+/* 弹窗：金色顶线 + 柔和投影 */
+html[data-holiday-theme="christmas"] .el-dialog {
+  border-top: 3px solid var(--app-holiday-gold);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(16, 48, 32, .16);
+}
+
+html[data-holiday-theme="christmas"] .el-dialog__header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+html[data-holiday-theme="christmas"] .el-dialog__title {
+  color: #1f2b24;
+}
+
+/* 登录页：墨绿品牌区 + 稀疏雪点 + 暖金细饰，其余保持原有版式 */
+html[data-holiday-theme="christmas"] .login-page {
+  color: #29332c;
+  background:
+    radial-gradient(ellipse at 12% 8%, #e7efe7 0, transparent 46%),
+    linear-gradient(125deg, #eef3ee, #fafcfa 52%, #e9f0ea);
+}
+
+html[data-holiday-theme="christmas"] .login-page .brand-panel {
+  background: linear-gradient(150deg, #0d4f37, #12694a 58%, #1a7752);
+}
+
+html[data-holiday-theme="christmas"] .login-page .brand-panel::before {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle at 20% 24%, rgba(255, 255, 255, .55) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 68% 40%, rgba(255, 255, 255, .38) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 38% 72%, rgba(255, 255, 255, .28) 0 1px, transparent 1.6px);
+  background-size: 180px 180px, 260px 260px, 140px 140px;
+  opacity: .5;
+  content: "";
+  pointer-events: none;
+}
+
+html[data-holiday-theme="christmas"] .login-page .page-backdrop:before {
+  background-image:
+    linear-gradient(rgba(18, 60, 38, .06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(18, 60, 38, .06) 1px, transparent 1px);
+}
+
+html[data-holiday-theme="christmas"] .login-page .backdrop-orbit {
+  border-color: rgba(18, 105, 74, .14);
+  box-shadow: 0 0 0 56px rgba(18, 105, 74, .05), 0 0 0 112px rgba(185, 138, 58, .05);
+}
+
+/* 登录标题下的短饰线：松绿过渡到暖金 */
+html[data-holiday-theme="christmas"] .login-page .login-header:after {
+  background: linear-gradient(90deg, var(--app-primary), var(--app-holiday-gold));
+}
+
+html[data-holiday-theme="christmas"] .login-page .login-panel .el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--app-primary) inset;
+}
+
+html[data-holiday-theme="christmas"] .login-page .login-panel .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1.5px var(--app-primary) inset, 0 0 0 4px rgba(18, 105, 74, .12);
+}
+
+html[data-holiday-theme="christmas"] .login-page .login-submit {
+  background: linear-gradient(105deg, #0f5a3f, #17724f);
+  box-shadow: 0 8px 20px rgba(18, 105, 74, .26);
+}
+
+html[data-holiday-theme="christmas"] .login-page .login-submit:hover {
+  box-shadow: 0 10px 24px rgba(18, 105, 74, .34);
+}
+
+html[data-holiday-theme="christmas"] .login-page .login-submit:focus-visible {
+  outline: 3px solid rgba(18, 105, 74, .36);
+}

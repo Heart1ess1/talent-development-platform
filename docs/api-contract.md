@@ -102,6 +102,15 @@ Authorization: Bearer <token>
 
 头像与员工证件照使用 `sys_user` 上的同一份媒体资产：非员工角色在界面中称为“头像”，员工角色称为“证件照”，员工证件照同步作为平台头像和人员档案照片。无照片时前端统一使用姓名末字作为文字头像。公开读取接口仅接受上传时生成的随机 UUID 令牌，不使用连续用户 ID。
 
+## 节日主题（全局设置）
+
+| 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/theme` | 公开 | 读取全站生效的节日主题，登录页与主框架共用 | 无 | `theme`、`requestedTheme`、`expiresAt`、`expired` |
+| `PUT` | `/api/v1/theme` | `theme:manage`（当前仅 `SUPER_ADMIN`） | 切换经典 / 圣诞限时皮肤，并维护圣诞皮肤失效时间 | `theme`：`CLASSIC` 或 `CHRISTMAS`；`expiresAt`：`yyyy-MM-ddTHH:mm:ss`（Asia/Shanghai，启用圣诞皮肤时必填未来时间） | 同上 |
+
+`theme` 是实际生效主题，圣诞皮肤到期后固定返回 `CLASSIC`；`requestedTheme` 保留库内保存值，便于超管确认已过期并重新启用；`expiresAt` 为带 `+08:00` 的 ISO 时间，未设置时为 `null`。默认失效时间为 `2026-12-25 23:59:59`（Asia/Shanghai），设置存放于 `app_setting`，只影响前端展示，不改动任何业务数据与算分口径。
+
 ## 仪表盘
 
 | 方法 | 路径 | 权限 | 用途 | 关键入参 | 关键返回 |
