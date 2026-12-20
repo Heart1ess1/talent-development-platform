@@ -1,290 +1,62 @@
 /*
- * 节日主题：圣诞限时皮肤。
- * 只在 <html data-holiday-theme="christmas"> 下覆盖既有设计令牌（theme.css / evaluation-tokens.css）
- * 并补充少量静态装饰；经典皮肤不命中任何选择器，切回后与启用前完全一致。
- * 主色为偏酒红的圣诞红，金色只做点缀与描边，绿色仅保留在圣诞树插画里。
- * 不使用外部图片与字体，装饰全部由 CSS 渐变绘制。
+ * 节日主题：圣诞限时皮肤（克制版）。
+ * 只保留三类节日感：登录页主视觉、细线与描边、控件主色（主按钮/菜单选中）。
+ * 文字颜色、页面与卡片底色、语义色、页头与侧边栏全部沿用经典皮肤，不做任何覆盖；
+ * 经典皮肤不命中这些选择器，切回后与启用前完全一致。
  */
 html[data-holiday-theme="christmas"] {
-  /* 主色：圣诞酒红（比经典的 #D9001B 更深、更偏浆果），点缀色为暖金 */
-  --app-primary: #a31c2e;
-  --app-primary-soft: #fbecee;
-  --app-primary-border: #e4b9be;
-  --app-page-bg: #faf6f5;
-  --app-surface: #ffffff;
-  --app-border: #eadfdd;
-  --app-text: #2e2626;
-  --app-text-muted: #867577;
+  /* 控件主色：圣诞酒红（比经典 #D9001B 更深、更偏浆果），只用于主按钮与菜单选中 */
+  --app-holiday-accent: #a31c2e;
+  --app-holiday-accent-hover: #b72836;
+  --app-holiday-accent-active: #7f1424;
+  --app-holiday-accent-disabled: #d18d96;
 
-  --app-sidebar-bg: #fbf7f6;
-  --app-sidebar-text: #5c4c4d;
-  --app-sidebar-text-strong: #3a2b2c;
-  --app-sidebar-hover-bg: #f7ecea;
-  --app-sidebar-active-bg: #f9e6e4;
-  --app-sidebar-guide: #ecdcd9;
-
-  --el-color-primary: #a31c2e;
-  --el-color-primary-rgb: 163, 28, 46;
-  --el-color-primary-light-3: #bb5563;
-  --el-color-primary-light-5: #d18d96;
-  --el-color-primary-light-7: #e7c0c4;
-  --el-color-primary-light-8: #f0d5d7;
-  --el-color-primary-light-9: var(--app-primary-soft);
-  --el-color-primary-dark-2: #7f1424;
-
-  /* 语义色仍是语义色：成功保留常青绿，避免破坏状态辨识 */
-  --el-color-success: #2f7d52;
-  --el-color-success-rgb: 47, 125, 82;
-  --el-color-success-light-3: #5f9f7b;
-  --el-color-success-light-5: #97c1a9;
-  --el-color-success-light-7: #c5dccd;
-  --el-color-success-light-8: #d9e8df;
-  --el-color-success-light-9: #ecf5f0;
-  --el-color-success-dark-2: #26663f;
-
-  --el-color-warning: #b07d22;
-  --el-color-warning-rgb: 176, 125, 34;
-  --el-color-warning-light-3: #c49d59;
-  --el-color-warning-light-5: #d7be87;
-  --el-color-warning-light-7: #e8dcc0;
-  --el-color-warning-light-8: #efe6d0;
-  --el-color-warning-light-9: #faf3e3;
-  --el-color-warning-dark-2: #8d641b;
-
-  /* 危险色改为偏朱砂的橘红，与酒红主色拉开色相，避免误读主操作 */
-  --el-color-danger: #c4472f;
-  --el-color-danger-rgb: 196, 71, 47;
-  --el-color-danger-light-3: #d3725f;
-  --el-color-danger-light-5: #e19f92;
-  --el-color-danger-light-7: #efc7bf;
-  --el-color-danger-light-8: #f5dad5;
-  --el-color-danger-light-9: #fbedea;
-  --el-color-danger-dark-2: #9e3925;
-
-  --el-color-info: var(--app-text-muted);
-  --el-bg-color-page: var(--app-page-bg);
-  --el-fill-color-blank: var(--app-surface);
-  --el-fill-color: #f7f1f0;
-  --el-fill-color-light: #fbf6f5;
-  --el-fill-color-lighter: #fdfaf9;
-  --el-fill-color-extra-light: #fefcfc;
-  --el-text-color-primary: var(--app-text);
-  --el-text-color-regular: #5b4c4d;
-  --el-text-color-secondary: var(--app-text-muted);
-  --el-text-color-placeholder: #a59495;
-  --el-border-color: #e7d9d7;
-  --el-border-color-light: var(--app-border);
-  --el-border-color-lighter: #f1e7e5;
-  --el-border-color-extra-light: #f6efed;
-
-  /* 节日专用色：仅在圣诞皮肤下使用 */
+  /* 节日专用描边色，仅用于细线与顶饰 */
   --app-holiday-gold: #be8f3f;
-  --app-holiday-gold-bright: #d9b36c;
-  --app-holiday-gold-soft: #faf3e3;
-  --app-holiday-wine: #7f1424;
-
-  /* 评价模块 token 跟随节日配色，保持全站一致 */
-  --ev-page-bg: var(--app-page-bg);
-  --ev-surface: var(--app-surface);
-  --ev-surface-muted: #f7f1f0;
-  --ev-border: #eee1df;
-  --ev-text-strong: #2a2223;
-  --ev-text: var(--app-text);
-  --ev-text-secondary: #5b4c4d;
-  --ev-text-muted: #8a7b7c;
-  --ev-success: #2f7d52;
-  --ev-success-soft: #ecf5f0;
-  --ev-warning: #a5741f;
-  --ev-warning-soft: #faf3e3;
-  --ev-danger: #c4472f;
-  --ev-danger-soft: #fbedea;
+  --app-holiday-hairline: #eccfd4;
 }
 
-/* 主框架：圣诞红酒渐变页头 + 金色饰线 + 极淡雪点纹理 */
-html[data-holiday-theme="christmas"] .shell header {
-  position: relative;
-  background-color: #8e1a28;
-  background-image:
-    radial-gradient(circle, rgba(255, 255, 255, .28) 0 1px, transparent 1.4px),
-    linear-gradient(100deg, #6d1020, #8e1a28 58%, #a8232f);
-  background-size: 130px 65px, 100% 100%;
-  box-shadow: inset 0 -2px 0 rgba(217, 179, 108, .55);
-}
-
-html[data-holiday-theme="christmas"] .shell .brand {
-  background: linear-gradient(100deg, #6d1020, #8e1a28);
-  color: #fff;
-}
-
-/* 品牌区一个小金点，作为克制的节日标识 */
-html[data-holiday-theme="christmas"] .shell .brand::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  margin-left: 10px;
-  border-radius: 50%;
-  background: var(--app-holiday-gold);
-  box-shadow: 0 0 0 4px rgba(190, 143, 63, .18);
-}
-
-html[data-holiday-theme="christmas"] .shell > .sidebar {
-  background: var(--app-sidebar-bg);
-  border-right-color: var(--app-border);
-}
-
-html[data-holiday-theme="christmas"] .account-menu .account-menu-head {
-  border-bottom-color: var(--el-border-color-lighter);
-}
-
-html[data-holiday-theme="christmas"] .account-menu .account-menu-divider {
-  background: var(--el-border-color-lighter);
-}
-
-html[data-holiday-theme="christmas"] .mobile-nav {
-  background: var(--app-surface);
-  border-top-color: var(--app-border);
-}
-
-/* 卡片：暖红描边 + 顶部微光，避免大面积色块 */
-html[data-holiday-theme="christmas"] .el-card {
-  border-color: var(--app-border);
-  border-radius: 12px;
-  background-image: linear-gradient(180deg, rgba(163, 28, 46, .035), transparent 96px);
-  box-shadow: 0 1px 2px rgba(74, 20, 26, .06);
-}
-
-html[data-holiday-theme="christmas"] .el-card__header {
-  border-bottom-color: var(--el-border-color-lighter);
-}
-
-/* 统计卡右上角的小金星：纯 CSS 绘制，只占角落留白，不压文字与操作按钮 */
-html[data-holiday-theme="christmas"] .metric {
-  position: relative;
-}
-
-html[data-holiday-theme="christmas"] .metric::after {
-  position: absolute;
-  top: 12px;
-  right: 14px;
-  width: 15px;
-  height: 15px;
-  background: linear-gradient(135deg, #e6c987, #c9a35a);
-  clip-path: polygon(50% 0, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0 50%, 42% 42%);
-  opacity: .55;
-  content: "";
-  pointer-events: none;
-}
-
-/* 空态：暖白雪球里的绿色圣诞树（绿色只出现在插画里） */
-html[data-holiday-theme="christmas"] .el-empty__image {
-  position: relative;
-  width: 160px;
-  height: 122px;
-  background: radial-gradient(ellipse 48px 8px at 50% 108px, rgba(198, 160, 155, .3), transparent 72%);
-}
-
-html[data-holiday-theme="christmas"] .el-empty__image > svg {
-  display: none;
-}
-
-html[data-holiday-theme="christmas"] .el-empty__image::before {
-  position: absolute;
-  top: 6px;
-  left: 50%;
-  width: 96px;
-  height: 96px;
-  margin-left: -48px;
-  border: 2px solid #e3cac7;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 32% 24%, #fff 0 2.2px, transparent 2.6px),
-    radial-gradient(circle at 68% 30%, #fff 0 1.8px, transparent 2.2px),
-    radial-gradient(circle at 24% 50%, #fff 0 1.6px, transparent 2px),
-    radial-gradient(circle at 78% 56%, #fff 0 2.2px, transparent 2.6px),
-    radial-gradient(circle at 40% 74%, #fff 0 1.7px, transparent 2.1px),
-    radial-gradient(circle at 62% 82%, #fff 0 1.5px, transparent 1.9px),
-    radial-gradient(circle at 46% 98%, rgba(214, 180, 176, .55), transparent 64%),
-    radial-gradient(circle at 30% 26%, rgba(255, 255, 255, .98), transparent 46%),
-    linear-gradient(158deg, #fffcfa, #f6e9e6);
-  box-shadow: inset 0 -10px 18px rgba(206, 170, 165, .26);
-  content: "";
-}
-
-html[data-holiday-theme="christmas"] .el-empty__image::after {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  width: 68px;
-  height: 82px;
-  margin-left: -34px;
-  background:
-    radial-gradient(circle at 50% 3px, #e3bd63 0 3px, transparent 3.6px),
-    linear-gradient(180deg, #8ecbad, #3f8f6c);
-  clip-path: polygon(50% 0, 64% 22%, 57% 22%, 72% 46%, 63% 46%, 82% 72%, 68% 72%, 92% 96%, 8% 96%, 32% 72%, 18% 72%, 37% 46%, 28% 46%, 43% 22%, 36% 22%);
-  content: "";
-}
-
-/* 加载态：在转圈中心加一枚极淡的金色雪花，不改变原有动画 */
-html[data-holiday-theme="christmas"] .el-loading-spinner::after {
-  position: absolute;
-  top: 15px;
-  left: 50%;
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  background: linear-gradient(135deg, #e6c987, #c9a35a);
-  clip-path: polygon(50% 0, 58% 38%, 100% 50%, 58% 62%, 50% 100%, 42% 62%, 0 50%, 42% 38%);
-  opacity: .45;
-  content: "";
-  pointer-events: none;
-}
-
-/* 按钮：主按钮沿用圣诞红 token，仅补一层轻描边阴影 */
+/* 主按钮：仅在圣诞皮肤下换成酒红，悬停/按下/禁用三态同步 */
 html[data-holiday-theme="christmas"] .el-button--primary {
-  box-shadow: 0 1px 2px rgba(127, 20, 36, .2);
+  --el-button-bg-color: var(--app-holiday-accent);
+  --el-button-border-color: var(--app-holiday-accent);
+  --el-button-hover-bg-color: var(--app-holiday-accent-hover);
+  --el-button-hover-border-color: var(--app-holiday-accent-hover);
+  --el-button-active-bg-color: var(--app-holiday-accent-active);
+  --el-button-active-border-color: var(--app-holiday-accent-active);
+  --el-button-disabled-bg-color: var(--app-holiday-accent-disabled);
+  --el-button-disabled-border-color: var(--app-holiday-accent-disabled);
 }
 
-/* 表格：表头暖红调底 + 金色细线，正文仍用深墨色保证可读 */
+/* 菜单选中态：文字与左侧指示条换成酒红，选中背景仍用经典浅底 */
+html[data-holiday-theme="christmas"] .el-menu {
+  --el-menu-active-color: var(--app-holiday-accent);
+}
+
+html[data-holiday-theme="christmas"] .sidebar {
+  --app-sidebar-indicator: var(--app-holiday-accent);
+}
+
+/* 卡片：只把描边换成酒红细线，底色与阴影保持经典 */
+html[data-holiday-theme="christmas"] .el-card {
+  border-color: var(--app-holiday-hairline);
+}
+
+/* 表格：分隔线与表头底线用酒红/金色细线，表头文字与所有行底色不动 */
 html[data-holiday-theme="christmas"] .el-table {
-  --el-table-header-bg-color: #faf1f0;
-  --el-table-header-text-color: #6b5a5b;
-  --el-table-row-hover-bg-color: #fbf4f3;
-  --el-table-current-row-bg-color: var(--app-primary-soft);
+  --el-table-border-color: #f1dee1;
 }
 
 html[data-holiday-theme="christmas"] .el-table__header-wrapper th.el-table__cell {
-  box-shadow: inset 0 -1px 0 rgba(190, 143, 63, .3);
+  box-shadow: inset 0 -1px 0 rgba(190, 143, 63, .26);
 }
 
-/* 标签：语义色随节日配色（金色=提醒、朱砂=风险、常青绿=成功） */
-html[data-holiday-theme="christmas"] .el-tag {
-  border-radius: 6px;
-}
-
-/* 弹窗：金色顶线 + 柔和投影 */
+/* 弹窗：只加一条金色顶线，底色、标题与阴影保持经典 */
 html[data-holiday-theme="christmas"] .el-dialog {
   border-top: 3px solid var(--app-holiday-gold);
-  border-radius: 14px;
-  box-shadow: 0 18px 48px rgba(74, 20, 26, .16);
 }
 
-html[data-holiday-theme="christmas"] .el-dialog__header {
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-html[data-holiday-theme="christmas"] .el-dialog__title {
-  color: #2e2626;
-}
-
-/* 登录页：圣诞红酒品牌区 + 稀疏雪点 + 暖金细饰，其余保持原有版式 */
-html[data-holiday-theme="christmas"] .login-page {
-  color: #2e2626;
-  background:
-    radial-gradient(ellipse at 12% 8%, #f7e9e6 0, transparent 46%),
-    linear-gradient(125deg, #fbf4f1, #fdfbf9 52%, #f8eeec);
-}
-
+/* 登录页：唯一保留的节日主视觉（品牌区插画、飘雪与背景网格） */
 html[data-holiday-theme="christmas"] .login-page .brand-panel {
   background: linear-gradient(150deg, #5c0f1a, #8e1a28 58%, #a8232f);
 }
@@ -315,27 +87,22 @@ html[data-holiday-theme="christmas"] .login-page .backdrop-orbit {
 
 /* 登录标题下的短饰线：圣诞红过渡到暖金 */
 html[data-holiday-theme="christmas"] .login-page .login-header:after {
-  background: linear-gradient(90deg, var(--app-primary), var(--app-holiday-gold));
+  background: linear-gradient(90deg, var(--app-holiday-accent), var(--app-holiday-gold));
 }
 
+/* 登录输入框：只用酒红细线描边，文字颜色沿用经典 */
 html[data-holiday-theme="christmas"] .login-page .login-panel .el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px var(--app-primary) inset;
+  box-shadow: 0 0 0 1px var(--app-holiday-accent) inset;
 }
 
 html[data-holiday-theme="christmas"] .login-page .login-panel .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1.5px var(--app-primary) inset, 0 0 0 4px rgba(163, 28, 46, .12);
+  box-shadow: 0 0 0 1.5px var(--app-holiday-accent) inset, 0 0 0 4px rgba(163, 28, 46, .12);
 }
 
 html[data-holiday-theme="christmas"] .login-page .login-submit {
   background: linear-gradient(105deg, #8e1a28, #a8232f);
-  box-shadow: 0 8px 20px rgba(140, 20, 32, .26);
 }
 
 html[data-holiday-theme="christmas"] .login-page .login-submit:hover {
   background: linear-gradient(105deg, #9c1e2d, #b72836);
-  box-shadow: 0 10px 24px rgba(140, 20, 32, .34);
-}
-
-html[data-holiday-theme="christmas"] .login-page .login-submit:focus-visible {
-  outline: 3px solid rgba(163, 28, 46, .34);
 }

@@ -4,7 +4,6 @@ import {useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {Aim,ArrowDown,Calendar,CircleCheck,DataAnalysis,EditPen,FolderOpened,Loading,Location,Lock,Notebook,Odometer,Reading,Setting,Sunny,SwitchButton,Tickets,User} from '@element-plus/icons-vue'
 import {useAuthStore} from '@/stores/auth'
-import {useThemeStore} from '@/stores/theme'
 import {resolveAccessRedirect} from '@/router'
 import {avatarUrl,nameInitial} from '@/utils/avatar'
 import {roleLabel as formatRoleLabel,type Role} from '@/utils/role'
@@ -12,14 +11,8 @@ import {clearRoleTodos,loadRoleTodos} from '@/utils/roleTodo'
 import {activeMenuPath,evaluationMenuItems,menuPaths,openedMenuGroups,showsGroupTitle,type MenuItem} from './menuSupport'
 import ComplianceFooter from '@/components/ComplianceFooter.vue'
 import HolidayThemeDialog from '@/components/HolidayThemeDialog.vue'
-import HolidayGarland from '@/components/holiday/HolidayGarland.vue'
-import HolidayTree from '@/components/holiday/HolidayTree.vue'
-import SantaHat from '@/components/holiday/SantaHat.vue'
 
 const auth=useAuthStore(),route=useRoute(),router=useRouter()
-/** 节日装饰只在圣诞皮肤下渲染，经典皮肤的 DOM 与样式保持原样。 */
-const holidayTheme=useThemeStore()
-const isChristmas=computed(()=>holidayTheme.isChristmas)
 /** 让 Element Plus 菜单项与子菜单标题进入 Tab 顺序，并支持回车/空格激活。 */
 const menuKeyboardCleanup=new WeakMap<HTMLElement,()=>void>()
 const menuKeyboardTargets=new WeakMap<HTMLElement,HTMLElement>()
@@ -212,13 +205,7 @@ function handleUserCommand(command:string){
 <template>
   <el-container class="shell">
     <el-aside width="220px" class="sidebar desktop-only">
-      <div class="brand">
-        <span v-if="isChristmas" class="brand-emblem" aria-hidden="true">
-          <HolidayTree :size="26"/>
-          <SantaHat class="brand-hat" :size="17" :tilt="-16"/>
-        </span>
-        人才培养平台
-      </div>
+      <div class="brand">人才培养平台</div>
       <el-menu ref="menuRef" :default-active="menuActivePath" :default-openeds="activeMenuGroups" router>
         <template v-for="m in menus" :key="m.to||m.label">
           <el-sub-menu v-if="m.children?.length" v-menu-keyboard :index="m.label">
@@ -241,7 +228,6 @@ function handleUserCommand(command:string){
     <el-container>
       <el-header>
         <div class="mobile-brand">一人一画像人才培养平台</div>
-        <HolidayGarland v-if="isChristmas" class="header-garland"/>
         <el-dropdown trigger="click" placement="bottom-end" @visible-change="onUserMenuVisible" @command="handleUserCommand">
           <button class="profile-trigger" type="button" aria-label="打开个人账号菜单">
             <el-avatar :size="36" :src="userAvatar" class="header-avatar">{{userInitials}}</el-avatar>
@@ -310,11 +296,8 @@ function handleUserCommand(command:string){
 .brand,.mobile-brand{height:64px;display:flex;align-items:center;font-size:20px;font-weight:700;padding:0 22px;color:var(--app-primary)}
 header{height:64px;padding:0 22px;background:var(--app-primary);color:#fff;display:flex;align-items:center;justify-content:space-between}
 .brand{background:var(--app-primary);color:#fff}
-.brand-emblem{position:relative;display:inline-flex;flex:0 0 auto;align-items:flex-end;margin-right:10px}
-.brand-hat{position:absolute;top:-10px;right:-10px;z-index:1}
-.header-garland{margin-left:auto;margin-right:14px;flex:0 0 auto;opacity:.95}
-@media(max-width:1100px){.header-garland{display:none}}
 .mobile-brand{padding:0;color:#fff}
+
 .sidebar :deep(.el-menu){
   --el-menu-bg-color:transparent;
   --el-menu-text-color:var(--app-sidebar-text);
