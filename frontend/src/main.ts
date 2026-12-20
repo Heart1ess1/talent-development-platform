@@ -8,7 +8,7 @@ window.addEventListener('storage',event=>{
   if(event.key!==null&&!SYNC_KEYS.includes(event.key))return;
   if(event.newValue===event.oldValue)return;
   syncing=true;
-  location.reload();
+  try{location.reload()}finally{window.setTimeout(()=>{syncing=false},0)};
 });
 
 const app=createApp(App),pinia=createPinia();
@@ -20,7 +20,9 @@ async function bootstrap(){
   theme.applyDocument();
   if(!token)auth.logout();
   const authReady=token?auth.refresh().catch(()=>{if(!localStorage.getItem('token'))auth.logout()}):Promise.resolve();
-  await Promise.all([theme.load(),authReady]);
+  /** 主题请求不阻塞挂载：接口慢或不可达时首屏仍按本地缓存/默认皮肤渲染，返回后再校正。 */
+  void theme.load();
+  await authReady;
   /** 回到前台时重新拉取主题：超管切换或皮肤到期后，已打开的页面无需手动刷新。 */
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void theme.load()});
   app.use(router).mount('#app');

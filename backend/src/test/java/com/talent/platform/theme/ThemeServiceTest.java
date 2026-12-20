@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
@@ -22,12 +21,15 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ThemeServiceTest {
+  private static final String DEFAULT_EXPIRES_AT = "2026-12-25T23:59:59";
+  private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 20, 10, 0);
+
   private final JdbcTemplate db = mock(JdbcTemplate.class);
-  private final ThemeService service = new ThemeService(db);
+  private final ThemeService service = new ThemeService(db, DEFAULT_EXPIRES_AT);
 
   @Test void defaultsToChristmasWhenNothingStored() {
     when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
-    var state = service.state(LocalDateTime.of(2026, 12, 20, 10, 0));
+    var state = service.state(NOW);
     assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.requestedTheme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
@@ -40,6 +42,14 @@ class ThemeServiceTest {
     assertThat(state.theme()).isEqualTo(ThemeService.CLASSIC);
     assertThat(state.requestedTheme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.expired()).isTrue();
+  }
+
+  @Test void usesConfiguredDefaultExpiry() {
+    var configured = new ThemeService(db, "2027-01-01T00:00:00");
+    when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    var state = configured.state(NOW);
+    assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
+    assertThat(state.expiresAt()).isEqualTo("2027-01-01T00:00:00+08:00");
   }
 
   @Test void christmasStaysActiveBeforeExpiry() {
@@ -60,29 +70,46 @@ class ThemeServiceTest {
 
   @Test void enablingChristmasStoresChosenExpiry() {
     stored("CHRISTMAS", "2026-12-31 23:59:59");
-    var state = service.update("CHRISTMAS", LocalDateTime.of(2026, 12, 31, 23, 59, 59), 9L);
+    var state = service.update("CHRISTMAS", LocalDateTime.of(2026, 12, 31, 23, 59, 59), 9L, NOW);
     verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.active"), eq("CHRISTMAS"), eq(9L));
     verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.christmas.expires_at"), eq("2026-12-31 23:59:59"), eq(9L));
     assertThat(state.theme()).isEqualTo(ThemeService.CHRISTMAS);
     assertThat(state.expiresAt()).isEqualTo("2026-12-31T23:59:59+08:00");
   }
 
-  @Test void enablingChristmasWithoutExpiryUsesStoredOrDefaultDeadline() {
+  @Test void enablingChristmasWithoutExpiryUsesConfiguredDefaultDeadline() {
     when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
-    service.update("CHRISTMAS", null, 9L);
+    var state = service.update("CHRISTMAS", null, 9L, NOW);
     verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.christmas.expires_at"),
-        eq(ThemeService.DEFAULT_CHRISTMAS_EXPIRES_AT.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))), eq(9L));
+        eq("2026-12-25 23:59:59"), eq(9L));
+    assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
+  }
+
+  @Test void enablingChristmasWithoutExpiryReusesStoredFutureDeadline() {
+    stored("CLASSIC", "2027-01-05 23:59:59");
+    var state = service.update("CHRISTMAS", null, 9L, NOW);
+    verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.christmas.expires_at"),
+        eq("2027-01-05 23:59:59"), eq(9L));
+    assertThat(state.expiresAt()).isEqualTo("2027-01-05T23:59:59+08:00");
+  }
+
+  @Test void enablingChristmasWithoutExpiryReplacesExpiredStoredDeadline() {
+    stored("CLASSIC", "2026-12-19 00:00:00");
+    var state = service.update("CHRISTMAS", null, 9L, NOW);
+    verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.christmas.expires_at"),
+        eq("2026-12-25 23:59:59"), eq(9L));
+    assertThat(state.expiresAt()).isEqualTo("2026-12-25T23:59:59+08:00");
   }
 
   @Test void rejectsExpiryThatIsNotInTheFuture() {
     stored("CLASSIC", "2026-12-25 23:59:59");
-    assertThatThrownBy(() -> service.update("CHRISTMAS", LocalDateTime.of(2020, 1, 1, 0, 0), 9L))
+    assertThatThrownBy(() -> service.update("CHRISTMAS", LocalDateTime.of(2020, 1, 1, 0, 0), 9L, NOW))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("失效时间必须晚于当前时间");
   }
 
   @Test void rejectsUnknownTheme() {
-    assertThatThrownBy(() -> service.update("HALLOWEEN", null, 9L))
+    assertThatThrownBy(() -> service.update("HALLOWEEN", null, 9L, NOW))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("未知主题");
     verifyNoInteractions(db);
@@ -90,7 +117,7 @@ class ThemeServiceTest {
 
   @Test void switchingBackToClassicOnlyUpdatesActiveTheme() {
     stored("CLASSIC", "2026-12-25 23:59:59");
-    var state = service.update("CLASSIC", null, 9L);
+    var state = service.update("CLASSIC", null, 9L, NOW);
     verify(db, times(1)).update(anyString(), any(), any(), any());
     verify(db).update(startsWith("insert into app_setting"), eq("theme.holiday.active"), eq("CLASSIC"), eq(9L));
     assertThat(state.theme()).isEqualTo(ThemeService.CLASSIC);

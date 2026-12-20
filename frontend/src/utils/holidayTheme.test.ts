@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest'
-import {DEFAULT_CHRISTMAS_EXPIRES_AT,effectiveTheme,expiryForPicker,formatExpiryLabel,isExpiryInFuture,parseExpiry} from './holidayTheme'
+import {DEFAULT_CHRISTMAS_EXPIRES_AT,MAX_TIMER_DELAY,effectiveTheme,expiryForPicker,expiryWait,formatExpiryLabel,isExpiryInFuture,parseExpiry} from './holidayTheme'
 
 describe('holiday theme helpers',()=>{
-  it('keeps classic as the default and ignores expiry without christmas request',()=>{
+  it('ignores expiry without a christmas request',()=>{
     expect(effectiveTheme(undefined,null)).toBe('CLASSIC')
     expect(effectiveTheme('CLASSIC',DEFAULT_CHRISTMAS_EXPIRES_AT)).toBe('CLASSIC')
   })
@@ -30,5 +30,22 @@ describe('holiday theme helpers',()=>{
     expect(isExpiryInFuture('2026-12-25T23:59:59',parseExpiry('2026-12-20T00:00:00+08:00')!)).toBe(true)
     expect(isExpiryInFuture('2026-12-19T23:59:59',parseExpiry('2026-12-20T00:00:00+08:00')!)).toBe(false)
     expect(isExpiryInFuture('',Date.now())).toBe(false)
+  })
+
+  it('waits in segments beyond the setTimeout limit instead of expiring early',()=>{
+    const start=parseExpiry('2026-12-20T00:00:00+08:00')!
+    const deadline='2027-02-01T00:00:00+08:00'
+    const wait=expiryWait(deadline,start)!
+    expect(wait).toBe(parseExpiry(deadline)!-start)
+    expect(wait).toBeGreaterThan(MAX_TIMER_DELAY)
+    // 被 setTimeout 上限提前唤醒时剩余时间仍大于 0，调用方应继续等待而不是切回经典
+    expect(expiryWait(deadline,start+MAX_TIMER_DELAY)).toBeGreaterThan(0)
+  })
+
+  it('reports the remaining wait and reaches zero only at the deadline',()=>{
+    const deadline=parseExpiry('2026-12-25T23:59:59+08:00')!
+    expect(expiryWait('2026-12-25T23:59:59+08:00',deadline)).toBe(0)
+    expect(expiryWait('2026-12-25T23:59:59+08:00',deadline+1)).toBeLessThan(0)
+    expect(expiryWait(null,deadline)).toBeNull()
   })
 })

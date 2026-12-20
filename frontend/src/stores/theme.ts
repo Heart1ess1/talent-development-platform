@@ -1,6 +1,6 @@
 import {defineStore} from 'pinia'
 import {api,type Envelope} from '@/api'
-import {DEFAULT_CHRISTMAS_EXPIRES_AT,THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,formatExpiryLabel,parseExpiry,type HolidayTheme} from '@/utils/holidayTheme'
+import {DEFAULT_CHRISTMAS_EXPIRES_AT,MAX_TIMER_DELAY,THEME_ATTRIBUTE,THEME_CHRISTMAS,THEME_CLASSIC,THEME_STORAGE_KEY,effectiveTheme,expiryWait,formatExpiryLabel,type HolidayTheme} from '@/utils/holidayTheme'
 
 interface ThemePayload{theme:string;requestedTheme:string;expiresAt:string|null;expired:boolean}
 interface ThemeStoreState{theme:HolidayTheme;requestedTheme:HolidayTheme;expiresAt:string|null;expired:boolean;loaded:boolean}
@@ -54,7 +54,7 @@ export const useThemeStore=defineStore('theme',{
       }
     },
     async save(theme:HolidayTheme,expiresAt?:string|null){
-      const response=await api.put<any,Envelope<ThemePayload>>('/theme',{theme,expiresAt:expiresAt||null})
+      const response=await api.put<any,Envelope<ThemePayload>>('/theme',{theme,expiresAt:expiresAt||null},{silentError:true} as any)
       this.apply(response.data)
       return response.data
     },
@@ -71,18 +71,21 @@ export const useThemeStore=defineStore('theme',{
       this.scheduleExpiry()
       try{localStorage.setItem(THEME_STORAGE_KEY,JSON.stringify({theme:this.theme,requestedTheme:this.requestedTheme,expiresAt:this.expiresAt,expired:this.expired}))}catch{}
     },
-    /** 到点自动回退，无需用户刷新或后端推送。 */
+    /** 到点自动回退，无需用户刷新或后端推送；超过 setTimeout 上限时分段等待并重排。 */
     scheduleExpiry(){
       clearExpiryTimer()
-      const expiry=parseExpiry(this.expiresAt)
-      if(!this.isChristmas||expiry===null)return
-      const delay=expiry-Date.now()
-      if(delay<=0){this.expireNow();return}
-      expiryTimer=window.setTimeout(()=>this.expireNow(),Math.min(delay,2_147_483_647))
+      if(!this.isChristmas)return
+      const wait=expiryWait(this.expiresAt)
+      if(wait===null)return
+      if(wait<=0){this.expireNow();return}
+      expiryTimer=window.setTimeout(()=>this.expireNow(),Math.min(wait,MAX_TIMER_DELAY))
     },
     expireNow(){
       clearExpiryTimer()
       if(this.theme!==THEME_CHRISTMAS)return
+      const wait=expiryWait(this.expiresAt)
+      /** 被 setTimeout 上限提前唤醒时，重新核对真实剩余时间并继续等待，避免提前切回经典。 */
+      if(wait!==null&&wait>0){this.scheduleExpiry();return}
       this.theme=THEME_CLASSIC
       this.expired=this.requestedTheme===THEME_CHRISTMAS
       this.applyDocument()

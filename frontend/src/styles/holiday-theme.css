@@ -72,9 +72,9 @@ html[data-holiday-theme="christmas"] .el-table__header-wrapper th.el-table__cell
   box-shadow: inset 0 -1px 0 rgba(190, 143, 63, .26);
 }
 
-/* 弹窗：只加一条金色顶线，底色、标题与阴影保持经典 */
+/* 弹窗：用内阴影画金色顶线，不新增 border、不改变盒子尺寸与默认投影 */
 html[data-holiday-theme="christmas"] .el-dialog {
-  border-top: 3px solid var(--app-holiday-gold);
+  box-shadow: inset 0 3px 0 var(--app-holiday-gold), var(--el-dialog-box-shadow);
 }
 
 /* 登录页：唯一保留的节日主视觉（品牌区插画、飘雪与背景网格） */
