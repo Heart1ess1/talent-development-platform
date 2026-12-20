@@ -19,7 +19,7 @@ const uid=useId()
       <g transform="translate(24 15)">
         <circle cx="0" cy="6" r="9" :fill="`url(#${uid}-glow)`"/>
         <path d="M0 0 V7" stroke="#e3bd63" stroke-width="1"/>
-        <circle cx="0" cy="11" r="4.2" fill="#c4554c"/>
+        <circle cx="0" cy="11" r="4.2" fill="#f0a97e"/>
         <circle cx="-1.2" cy="9.8" r="1.3" fill="#ffffff" opacity=".55"/>
       </g>
       <g transform="translate(53 20)">
@@ -31,7 +31,7 @@ const uid=useId()
       <g transform="translate(75 21.5)">
         <circle cx="0" cy="6" r="8.6" :fill="`url(#${uid}-glow)`"/>
         <path d="M0 0 V7" stroke="#e3bd63" stroke-width="1"/>
-        <circle cx="0" cy="11" r="4.4" fill="#f3f8f2"/>
+        <circle cx="0" cy="11" r="4.4" fill="#fdf8f4"/>
         <circle cx="-1.2" cy="9.8" r="1.3" fill="#ffffff" opacity=".7"/>
       </g>
       <g transform="translate(97 20)">
@@ -43,7 +43,7 @@ const uid=useId()
       <g transform="translate(126 15)">
         <circle cx="0" cy="6" r="9" :fill="`url(#${uid}-glow)`"/>
         <path d="M0 0 V7" stroke="#e3bd63" stroke-width="1"/>
-        <circle cx="0" cy="11" r="4.2" fill="#c4554c"/>
+        <circle cx="0" cy="11" r="4.2" fill="#f0a97e"/>
         <circle cx="-1.2" cy="9.8" r="1.3" fill="#ffffff" opacity=".55"/>
       </g>
     </g>

@@ -12,9 +12,9 @@ const uid=useId()
   <svg class="christmas-scene" viewBox="0 0 520 640" preserveAspectRatio="xMidYMax slice" role="img" aria-label="圣诞夜景插画">
     <defs>
       <linearGradient :id="`${uid}-sky`" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#08301f"/>
-        <stop offset=".52" stop-color="#0d4b34"/>
-        <stop offset="1" stop-color="#136c4c"/>
+        <stop offset="0" stop-color="#210710"/>
+        <stop offset=".52" stop-color="#3e0d19"/>
+        <stop offset="1" stop-color="#5c1322"/>
       </linearGradient>
       <radialGradient :id="`${uid}-moon`">
         <stop offset="0" stop-color="#f7edc9" stop-opacity=".5"/>
@@ -25,8 +25,8 @@ const uid=useId()
         <stop offset="1" stop-color="#0f5a3d"/>
       </linearGradient>
       <linearGradient :id="`${uid}-snow`" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#f8fcf8"/>
-        <stop offset="1" stop-color="#d8e8dd"/>
+        <stop offset="0" stop-color="#fdf9f7"/>
+        <stop offset="1" stop-color="#ecd9d5"/>
       </linearGradient>
       <radialGradient :id="`${uid}-star`">
         <stop offset="0" stop-color="#f8dc95" stop-opacity=".85"/>
@@ -36,7 +36,7 @@ const uid=useId()
 
     <rect width="520" height="640" :fill="`url(#${uid}-sky)`"/>
 
-    <g fill="#f3f8f2" class="scene-stars">
+    <g fill="#fbf1e8" class="scene-stars">
       <circle cx="92" cy="72" r="1.5" opacity=".55"/>
       <circle cx="148" cy="128" r="1.1" opacity=".4"/>
       <circle cx="246" cy="62" r="1.8" opacity=".7"/>
@@ -56,8 +56,8 @@ const uid=useId()
       <circle cx="432" cy="170" r="4" fill="#efe4c2" opacity=".55"/>
     </g>
 
-    <path d="M0 468 Q120 422 252 452 Q366 478 520 428 V640 H0Z" fill="#0b412e" opacity=".7"/>
-    <path d="M0 512 Q140 468 282 498 Q402 522 520 484 V640 H0Z" fill="#093a29"/>
+    <path d="M0 468 Q120 422 252 452 Q366 478 520 428 V640 H0Z" fill="#2f0c17" opacity=".7"/>
+    <path d="M0 512 Q140 468 282 498 Q402 522 520 484 V640 H0Z" fill="#260911"/>
     <path d="M0 556 Q130 528 300 550 Q420 566 520 540 L520 640 L0 640Z" :fill="`url(#${uid}-snow)`"/>
     <path d="M0 588 Q160 570 320 586 Q430 596 520 578 L520 640 L0 640Z" fill="#ffffff" opacity=".72"/>
 
@@ -110,8 +110,8 @@ const uid=useId()
 
     <g class="scene-gifts">
       <g transform="translate(96 490)">
-        <ellipse cx="24" cy="66" rx="30" ry="7" fill="#082c1e" opacity=".35"/>
-        <rect x="0" y="24" width="48" height="40" rx="7" fill="#b23a3a"/>
+        <ellipse cx="24" cy="66" rx="30" ry="7" fill="#2a0a12" opacity=".35"/>
+        <rect x="0" y="24" width="48" height="40" rx="7" fill="#c33a32"/>
         <rect x="0" y="24" width="48" height="11" rx="5.5" fill="#c9534b"/>
         <rect x="20" y="24" width="8" height="40" fill="#e3bd63" opacity=".95"/>
         <ellipse cx="16" cy="18" rx="9.5" ry="5" fill="#e3bd63" transform="rotate(-20 16 18)"/>
@@ -119,39 +119,39 @@ const uid=useId()
         <circle cx="24" cy="22" r="3.6" fill="#d3a44a"/>
       </g>
       <g transform="translate(152 518)">
-        <ellipse cx="18" cy="40" rx="24" ry="6" fill="#082c1e" opacity=".3"/>
+        <ellipse cx="18" cy="40" rx="24" ry="6" fill="#2a0a12" opacity=".3"/>
         <rect x="0" y="14" width="36" height="28" rx="6" fill="#efd9a8"/>
-        <rect x="15" y="14" width="6" height="28" fill="#2b8a63"/>
+        <rect x="15" y="14" width="6" height="28" fill="#c9a35a"/>
         <rect x="0" y="14" width="36" height="8" rx="4" fill="#f6e8c4"/>
-        <ellipse cx="11" cy="10" rx="7" ry="3.8" fill="#2b8a63" transform="rotate(-20 11 10)"/>
-        <ellipse cx="25" cy="10" rx="7" ry="3.8" fill="#2b8a63" transform="rotate(20 25 10)"/>
+        <ellipse cx="11" cy="10" rx="7" ry="3.8" fill="#c9a35a" transform="rotate(-20 11 10)"/>
+        <ellipse cx="25" cy="10" rx="7" ry="3.8" fill="#c9a35a" transform="rotate(20 25 10)"/>
       </g>
     </g>
 
     <g transform="translate(344 458) scale(1.22)">
       <g class="scene-santa">
-        <ellipse cx="35" cy="90" rx="36" ry="8" fill="#082c1e" opacity=".38"/>
-        <rect x="19" y="68" width="12" height="20" rx="5" fill="#8f2f2f"/>
-        <rect x="37" y="68" width="12" height="20" rx="5" fill="#8f2f2f"/>
-        <rect x="16" y="82" width="17" height="8" rx="4" fill="#26302a"/>
-        <rect x="35" y="82" width="17" height="8" rx="4" fill="#26302a"/>
-        <path d="M12 34 Q32 24 54 34 L58 68 Q34 78 8 68Z" fill="#b23a3a"/>
-        <path d="M13 35 Q32 26 53 35 L54 45 Q32 36 12 45Z" fill="#c95048" opacity=".7"/>
-        <rect x="7" y="62" width="52" height="10" rx="5" fill="#f7fbf7"/>
-        <rect x="12" y="50" width="44" height="8" rx="2" fill="#2b332d"/>
+        <ellipse cx="35" cy="90" rx="36" ry="8" fill="#2a0a12" opacity=".38"/>
+        <rect x="19" y="68" width="12" height="20" rx="5" fill="#9c2c2a"/>
+        <rect x="37" y="68" width="12" height="20" rx="5" fill="#9c2c2a"/>
+        <rect x="16" y="82" width="17" height="8" rx="4" fill="#2b2222"/>
+        <rect x="35" y="82" width="17" height="8" rx="4" fill="#2b2222"/>
+        <path d="M12 34 Q32 24 54 34 L58 68 Q34 78 8 68Z" fill="#c33a32"/>
+        <path d="M13 35 Q32 26 53 35 L54 45 Q32 36 12 45Z" fill="#d9544a" opacity=".7"/>
+        <rect x="7" y="62" width="52" height="10" rx="5" fill="#fdf8f4"/>
+        <rect x="12" y="50" width="44" height="8" rx="2" fill="#2b2222"/>
         <rect x="29" y="49" width="10" height="10" rx="2" fill="#e3bd63"/>
-        <path d="M10 38 Q2 44 5 55" stroke="#b23a3a" stroke-width="9" stroke-linecap="round" fill="none"/>
-        <path d="M56 38 Q66 42 68 30" stroke="#b23a3a" stroke-width="9" stroke-linecap="round" fill="none"/>
-        <circle cx="68" cy="28" r="5" fill="#f7fbf7"/>
+        <path d="M10 38 Q2 44 5 55" stroke="#c33a32" stroke-width="9" stroke-linecap="round" fill="none"/>
+        <path d="M56 38 Q66 42 68 30" stroke="#c33a32" stroke-width="9" stroke-linecap="round" fill="none"/>
+        <circle cx="68" cy="28" r="5" fill="#fdf8f4"/>
         <circle cx="33" cy="24" r="13" fill="#f2c6a0"/>
-        <path d="M21 24 Q33 47 45 24 Q41 38 33 38 Q25 38 21 24Z" fill="#f7fbf7"/>
-        <path d="M22 25 Q33 31 44 25 Q38 29 33 29 Q28 29 22 25Z" fill="#e6efe8" opacity=".75"/>
+        <path d="M21 24 Q33 47 45 24 Q41 38 33 38 Q25 38 21 24Z" fill="#fdf8f4"/>
+        <path d="M22 25 Q33 31 44 25 Q38 29 33 29 Q28 29 22 25Z" fill="#f0e4df" opacity=".75"/>
         <circle cx="28" cy="21" r="1.4" fill="#3a2a24"/>
         <circle cx="38" cy="21" r="1.4" fill="#3a2a24"/>
         <circle cx="33" cy="25" r="2.2" fill="#e8a58a"/>
-        <path d="M19 14 Q26 -4 44 0 Q52 3 50 8 Q40 6 33 12 Q27 15 26 18Z" fill="#b23a3a"/>
-        <rect x="16" y="12" width="34" height="7" rx="3.5" fill="#f7fbf7"/>
-        <circle cx="49" cy="6" r="5.5" fill="#f7fbf7"/>
+        <path d="M19 14 Q26 -4 44 0 Q52 3 50 8 Q40 6 33 12 Q27 15 26 18Z" fill="#c33a32"/>
+        <rect x="16" y="12" width="34" height="7" rx="3.5" fill="#fdf8f4"/>
+        <circle cx="49" cy="6" r="5.5" fill="#fdf8f4"/>
       </g>
     </g>
 
