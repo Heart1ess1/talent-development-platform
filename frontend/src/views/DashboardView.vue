@@ -7,6 +7,7 @@ import {
 } from '@element-plus/icons-vue'
 import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
+import {actionStatusLabel,actionStatusType} from '@/utils/dashboardActionStatus'
 import '@/styles/dashboard.css'
 
 type AnyRecord=Record<string,any>
@@ -43,8 +44,6 @@ function percent(value:any){return `${Number(value||0).toFixed(Number(value||0)%
 function score(value:any){return value===null||value===undefined||value===''?'—':Number(value).toFixed(2)}
 function dateTime(value:any){if(!value)return '时间待定';return new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value))}
 function shortDate(value:any){if(!value)return '—';return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value))}
-function statusLabel(value:string){return ({PENDING:'待返回／销假',OVERDUE:'已逾期',RETURNED:'需修改',NOT_SUBMITTED:'待提交',PENDING_REVIEW:'待审核',IN_PROGRESS:'进行中',UPCOMING:'即将开始',READY:'可参加'} as AnyRecord)[value]||value}
-function statusType(value:string){return ['OVERDUE','RETURNED'].includes(value)?'danger':['PENDING_REVIEW','UPCOMING'].includes(value)?'warning':'primary'}
 function queueIcon(code:string){return code==='TASK_REVIEW'?List:code==='FILE_APPROVAL'?FolderOpened:code.startsWith('EXAM')?DocumentChecked:code==='ATTENDANCE'?School:EditPen}
 function scheduleIcon(type:string){return type==='COURSE'?School:DocumentChecked}
 function riskType(level:string){return level==='HIGH'?'danger':level==='MEDIUM'?'warning':'info'}
@@ -90,7 +89,7 @@ onMounted(load)
           <div v-if="data.action_items?.length" class="dashboard-action-list">
             <button v-for="item in data.action_items" :key="`${item.type}-${item.title}-${item.due_at}`" type="button" class="dashboard-action-row" @click="open(item.route)">
               <span class="action-marker" :class="item.tone.toLowerCase()"><el-icon><component :is="item.type==='TASK'?List:DocumentChecked"/></el-icon></span>
-              <span class="action-copy"><span><strong>{{item.title}}</strong><el-tag size="small" :type="statusType(item.status)" effect="plain">{{statusLabel(item.status)}}</el-tag></span></span>
+              <span class="action-copy"><span><strong>{{item.title}}</strong><el-tag size="small" :type="actionStatusType(item.type,item.status)" effect="plain">{{actionStatusLabel(item.type,item.status)}}</el-tag></span></span>
               <span class="action-time"><b>{{dateTime(item.due_at)}}</b><small>截止时间</small></span>
               <el-icon><Right/></el-icon>
             </button>
