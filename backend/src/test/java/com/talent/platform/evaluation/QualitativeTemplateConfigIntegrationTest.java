@@ -27,8 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /**
  * M2 落地验证：定性评价配置在真实 MySQL 上走完「新建 → 回读 → 编辑 → 复制 → 应用成方案」。
  * 需要独立 MySQL 库：设置 QUALITATIVE_TEST_DB_URL 后运行；未设置时与其它集成测试一样跳过。
- * <p>状态：本机 Docker 守护进程反复自行退出、本机 MySQL80 服务无启动权限，本轮只完成编译与静态核对
- * （5 条 SQL 的列数/占位符/传参个数均对齐），<b>尚未在真实库上执行，待 Docker 可用后必跑</b>。
+ * <p>已在真实 MySQL 8.0.35 上验证通过（独立库 talent_it_qualitative，V78/V79 迁移成功）。
  */
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.MOCK)
 @EnabledIfEnvironmentVariable(named="QUALITATIVE_TEST_DB_URL",matches=".+")
@@ -69,7 +68,7 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat((List<?>)evaluations.templates().data().stream().filter(x->template==((Number)x.get("id")).longValue()).findFirst().orElseThrow().get("qualitativeDimensions")).hasSize(4);
 
     // 编辑为关闭：权重归零、子表清空（"未勾选必须留空"）。
-    evaluations.updateTemplate(template,request(tag,false,BigDecimal.ZERO,List.of(),List.of()));
+    evaluations.updateTemplate(template,request(tag,false,BigDecimal.ZERO,List.of(),List.of(),false,new BigDecimal("100")));
     assertThat(db.queryForObject("select qualitative_enabled from evaluation_template where id=?",Boolean.class,template)).isFalse();
     assertThat(db.queryForObject("select qualitative_weight from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
     assertThat(db.queryForObject("select qualitative_due_day from evaluation_template where id=?",Integer.class,template)).isNull();
@@ -96,7 +95,7 @@ class QualitativeTemplateConfigIntegrationTest {
   }
 
   @Test void conflictedOrBadWeightTemplatesAreRejectedBeforeAnyWrite(){
-    assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER"},new boolean[]{false}),true))).getMessage())
+    assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER"},new boolean[]{false}),true,new BigDecimal("50")))).getMessage())
       .contains("站长 → 站长评价");
     assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","19"),roles(new String[]{"AREA_MANAGER"},new boolean[]{false})))).getMessage())
       .contains("定性评价四项子权重合计必须为100%");
@@ -105,15 +104,20 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_template where name like ?",Integer.class,tag+"%")).isZero();
   }
 
-  /** 八维里只启用考试（60%），其余留给定性评价，保证所选维度合计 100。 */
+  /** 八维里只启用考试（默认 60%），其余留给定性评价，保证所选维度合计 100。 */
   private EvaluationController.TemplateRequest request(String name,boolean qualitativeEnabled,BigDecimal qualitativeWeight,List<EvaluationController.QualitativeDimensionRequest> dimensions,List<EvaluationController.QualitativeRoleRequest> roles){
     return request(name,qualitativeEnabled,qualitativeWeight,dimensions,roles,false);
   }
 
   private EvaluationController.TemplateRequest request(String name,boolean qualitativeEnabled,BigDecimal qualitativeWeight,List<EvaluationController.QualitativeDimensionRequest> dimensions,List<EvaluationController.QualitativeRoleRequest> roles,boolean stationEnabled){
+    return request(name,qualitativeEnabled,qualitativeWeight,dimensions,roles,stationEnabled,new BigDecimal("60"));
+  }
+
+  /** 考试权重可调：关闭定性评价时考试须为 100；打开站长（10%）时考试须降到 50，才能让所选维度合计 100。 */
+  private EvaluationController.TemplateRequest request(String name,boolean qualitativeEnabled,BigDecimal qualitativeWeight,List<EvaluationController.QualitativeDimensionRequest> dimensions,List<EvaluationController.QualitativeRoleRequest> roles,boolean stationEnabled,BigDecimal examWeight){
     BigDecimal hundred=new BigDecimal("100"),zero=BigDecimal.ZERO;
     return new EvaluationController.TemplateRequest(name,null,
-      true,new BigDecimal("60"),hundred,false,zero,hundred,
+      true,examWeight,hundred,false,zero,hundred,
       stationEnabled,stationEnabled?new BigDecimal("10"):zero,hundred,"AUTO_BY_DAYS",
       false,zero,hundred,
       null,null,null,hundred,hundred,null,null,"MONTH",hundred,hundred,
