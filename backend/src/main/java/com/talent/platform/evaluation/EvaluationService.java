@@ -298,7 +298,7 @@ public class EvaluationService {
   public Map<String,Object> previewMonthly(Long employeeId,YearMonth month,String type,Long resource,LocalDateTime endsAt){
     return calculate(employeeId,month,schemeFor(employeeId,month),new SourceMove(type,resource,endsAt)).detail();
   }
-  private record SourceMove(String type,Long resource,LocalDateTime endsAt){}
+  record SourceMove(String type,Long resource,LocalDateTime endsAt){}
 
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme,SourceMove move) {
     LocalDate start = month.atDay(1), end = month.atEndOfMonth();
@@ -393,11 +393,11 @@ public class EvaluationService {
     return result;
   }
 
-  private SourceAggregate examAggregate(Long employeeId,LocalDate month,Map<String,Object> scheme,SourceMove move){
+  SourceAggregate examAggregate(Long employeeId,LocalDate month,Map<String,Object> scheme,SourceMove move){
     Long moved=move!=null&&"EXAM".equals(move.type())?move.resource():null;
     LocalDate target=moved==null?null:YearMonth.from(move.endsAt()).atDay(1);
-    var rows=db.queryForList("""
-      select p.id source_id,p.name source_name,
+    var rows=new ArrayList<Map<String,Object>>(db.queryForList("""
+      select 'PLAN' source_kind,p.id source_id,p.name source_name,
         coalesce((select max(a.total_score*100/nullif(coalesce(
           (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
           (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
@@ -406,15 +406,29 @@ public class EvaluationService {
       from exam_assignment ea join exam_plan p on p.id=ea.plan_id
       where ea.employee_id=? and p.status='PUBLISHED' and (case when p.id=? then ? else coalesce(ea.score_month,p.score_month) end)=?
       order by p.starts_at,p.id
-      """,moved,moved==null?null:move.endsAt(),employeeId,moved,target,month);
+      """,moved,moved==null?null:move.endsAt(),employeeId,moved,target,month));
+    rows.addAll(legacyExamRows("x.score_month=?",List.of(employeeId,month)));
     return automaticAggregate(rows,scheme,"EXAM");
+  }
+
+  /** 历史导入考试没有参考人安排，成绩直接来自 legacy_exam_result；已撤销批次与撤销版本不参与计分。 */
+  private List<Map<String,Object>> legacyExamRows(String periodCondition,List<Object> args){
+    return db.queryForList("""
+      select 'LEGACY' source_kind,x.id source_id,x.name source_name,
+        max(coalesce(r.score,0)*100/nullif(x.max_score,0)) score_percent
+      from legacy_exam_result r join legacy_exam x on x.id=r.exam_id
+      join history_import_batch b on b.id=r.batch_id
+      where r.employee_id=? and r.active=true and x.active=true and b.status='PUBLISHED' and %s
+      group by x.id,x.name
+      order by x.id
+      """.formatted(periodCondition),args.toArray());
   }
 
   private SourceAggregate taskAggregate(Long employeeId,LocalDate start,LocalDate end,Map<String,Object> scheme,SourceMove move){
     Long moved=move!=null&&"TASK".equals(move.type())?move.resource():null;
     LocalDate target=moved==null?null:YearMonth.from(move.endsAt()).atDay(1);
     var rows=db.queryForList("""
-      select t.id source_id,t.title source_name,
+      select 'TASK' source_kind,t.id source_id,t.title source_name,
         coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' and (? is null or t.id<>?) then 0 else null end) score_percent,
         a.status source_status
       from task_assignment a join challenge_task t on t.id=a.task_id
@@ -425,23 +439,27 @@ public class EvaluationService {
   }
 
   private SourceAggregate automaticAggregate(List<Map<String,Object>> rows,Map<String,Object> scheme,String component){
-    Map<Long,BigDecimal> configured=new LinkedHashMap<>();
-    for(var row:db.queryForList("select source_id,weight from score_scheme_source_weight where scheme_id=? and component_type=?",scheme.get("id"),component))
-      configured.put(number(row.get("source_id")).longValue(),decimal(row,"weight"));
-    var sources=rows.stream().map(row->new EvaluationRules.SourceScore(number(row.get("source_id")).longValue(),decimal(row,"score_percent"))).toList();
+    Map<String,BigDecimal> configured=new LinkedHashMap<>();
+    for(var row:db.queryForList("select source_kind,source_id,weight from score_scheme_source_weight where scheme_id=? and component_type=?",scheme.get("id"),component))
+      configured.put(sourceCode(row),decimal(row,"weight"));
+    var sources=rows.stream().map(row->new EvaluationRules.SourceScore(sourceCode(row),decimal(row,"score_percent"))).toList();
     var weighted=EvaluationRules.allocateSourceWeights(sources,configured);
-    Map<Long,EvaluationRules.WeightedSource> byId=new LinkedHashMap<>();
-    weighted.forEach(item->byId.put(item.sourceId(),item));
+    Map<String,EvaluationRules.WeightedSource> byCode=new LinkedHashMap<>();
+    weighted.forEach(item->byCode.put(item.sourceCode(),item));
     var items=new ArrayList<Map<String,Object>>();
     for(var row:rows){
-      Long id=number(row.get("source_id")).longValue();var value=byId.get(id);var item=new LinkedHashMap<String,Object>();
-      item.put("sourceId",id);item.put("name",row.get("source_name"));item.put("scorePercent",value.scorePercent());item.put("weight",value.weight().setScale(2,RoundingMode.HALF_UP));
+      String code=sourceCode(row);var value=byCode.get(code);var item=new LinkedHashMap<String,Object>();
+      item.put("sourceCode",code);item.put("sourceKind",row.get("source_kind"));item.put("sourceId",number(row.get("source_id")));
+      item.put("name",row.get("source_name"));item.put("scorePercent",value.scorePercent());item.put("weight",value.weight().setScale(2,RoundingMode.HALF_UP));
       item.put("contribution",value.contribution()==null?null:value.contribution().setScale(2,RoundingMode.HALF_UP));
       item.put("status",value.weight().compareTo(BigDecimal.ZERO)==0?"IGNORED":value.scorePercent()==null?"PENDING":"READY");items.add(item);
     }
     BigDecimal percent=EvaluationRules.weightedSourceScore(weighted);
     return new SourceAggregate(scalePercent(percent,maxScore(scheme,component)),items);
   }
+
+  /** 明细来源编码：考试区分 PLAN/LEGACY，任务固定 TASK，保证不同来源的 id 撞号时不会互相覆盖权重。 */
+  private static String sourceCode(Map<String,Object> row){Object kind=row.get("source_kind");Object id=row.get("source_id");return id instanceof Number number?ExamSourceRef.code(kind==null?null:String.valueOf(kind),number):null;}
 
   /** 班主任评价：员工所在班级绑定的培训管理员（training_admin_class_scope），全部提交后取平均。 */
   private ManualAggregate classTeacherAggregate(Long employeeId,YearMonth month,List<Map<String,Object>> rows){
@@ -652,8 +670,8 @@ public class EvaluationService {
   }
   private Map<String,Object> quarterDefenseItem(Map<String,Object> row){var value=new LinkedHashMap<String,Object>();value.put("sourceId",row.get("id"));value.put("sessionId",row.get("session_id"));value.put("stageNo",row.get("stage_no"));value.put("version",row.get("version"));value.put("score",row.get("score"));value.put("fullScore",row.get("full_score"));value.put("status","PUBLISHED");return value;}
   private SourceAggregate examAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
-    var rows=db.queryForList("""
-      select p.id source_id,p.name source_name,
+    var rows=new ArrayList<Map<String,Object>>(db.queryForList("""
+      select 'PLAN' source_kind,p.id source_id,p.name source_name,
         coalesce((select max(a.total_score*100/nullif(coalesce(
           (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
           (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
@@ -662,12 +680,13 @@ public class EvaluationService {
       from exam_assignment ea join exam_plan p on p.id=ea.plan_id
       where ea.employee_id=? and p.status='PUBLISHED' and coalesce(ea.score_month,p.score_month) between ? and ?
       order by p.starts_at,p.id
-      """,employeeId,from,to);
+      """,employeeId,from,to));
+    rows.addAll(legacyExamRows("x.score_month between ? and ?",List.of(employeeId,from,to)));
     return automaticAggregate(rows,scheme,"EXAM");
   }
   private SourceAggregate taskAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
     var rows=db.queryForList("""
-      select t.id source_id,t.title source_name,
+      select 'TASK' source_kind,t.id source_id,t.title source_name,
         coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' then 0 else null end) score_percent,
         a.status source_status
       from task_assignment a join challenge_task t on t.id=a.task_id
@@ -685,7 +704,7 @@ public class EvaluationService {
 
   record StationPeriod(Long stationId,String name,long days) {}
   private record ReviewerPlan(boolean explicit,Map<Long,String> reviewers) {}
-  private record SourceAggregate(BigDecimal score,List<Map<String,Object>> items) {}
+  record SourceAggregate(BigDecimal score,List<Map<String,Object>> items) {}
   private record ManualAggregate(BigDecimal score,BigDecimal partialScore,List<Map<String,Object>> entries,int required,int submitted) {}
   private record StationAggregate(BigDecimal score,List<Map<String,Object>> entries,String mode,int required,int submitted) {}
   private record MonthlyCalculation(Long schemeId, Map<String,Object> detail, Map<String,BigDecimal> scores, BigDecimal bonus, BigDecimal deduction, BigDecimal finalScore, List<String> missing, String snapshot) {}

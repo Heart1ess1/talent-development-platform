@@ -7,6 +7,7 @@ import {useAuthStore} from '@/stores/auth'
 import {componentDefinitions,emptyTemplate,monthText,quarterStartMonth,schemeStatus} from '@/evaluation/model'
 import {detailComponents,schemeDetailRows,templateDetailRows} from '@/evaluation/detail'
 import {periodOfRow,schemesOfPeriod,templatePayload,visibleTemplateFields} from '@/evaluation/template'
+import {EXAM_MONTH_BUCKETS,examMonthBucketLabel,examOptionLabel,examSourceCode,examSourceKind,filterExamOptions} from '@/evaluation/examSource'
 import PageHeader from '@/components/evaluation/PageHeader.vue'
 import ErrorState from '@/components/evaluation/ErrorState.vue'
 import StatCard from '@/components/evaluation/StatCard.vue'
@@ -21,7 +22,16 @@ const templates=ref<any[]>([]),schemes=ref<any[]>([]),batches=ref<any[]>([]),loa
 const detailOpen=ref(false),detailKind=ref<'TEMPLATE'|'SCHEME'>('TEMPLATE'),detailRecord=ref<any>(null),detailRows=ref<any[]>([]),detailComponentRows=ref<any[]>([])
 const detailTaskWeights=computed(()=>detailRecord.value?.taskSourceWeights||[])
 const detailExamWeights=computed(()=>detailRecord.value?.examSourceWeights||[])
-const sourceOptions=reactive<{tasks:any[];exams:any[]}>({tasks:[],exams:[]})
+const sourceOptions=reactive<{tasks:any[];exams:any[];examMonthBuckets:string[]}>({tasks:[],exams:[],examMonthBuckets:[...EXAM_MONTH_BUCKETS]})
+const examMonthFilter=ref<string[]>([])
+const examMonthBuckets=computed(()=>sourceOptions.examMonthBuckets.length?sourceOptions.examMonthBuckets:[...EXAM_MONTH_BUCKETS])
+// 月份分段过滤只缩小可选列表；已选考试即使被过滤掉也继续显示，避免误清空已保存配置。
+const examChoices=computed(()=>{
+  const filtered=filterExamOptions(sourceOptions.exams,examMonthFilter.value)
+  const selected=new Set(editor.examSourceWeights.map((row:any)=>examSourceCode(row)))
+  const kept=sourceOptions.exams.filter((option:any)=>selected.has(option.sourceCode)&&!filtered.includes(option))
+  return [...filtered,...kept]
+})
 const templatePeriod=ref<'MONTH'|'QUARTER'>('QUARTER')
 const activeTab=ref<string>('TEMPLATE')
 const editorOpen=ref(false),editingId=ref<number>(),editor=reactive<any>(emptyTemplate())
@@ -43,7 +53,7 @@ function periodOf(row:any){return periodOfRow(row)}
 function truthy(value:any){return value===true||value===1||value==='1'}
 function resetEditor(value:any=emptyTemplate()){Object.keys(editor).forEach(key=>delete editor[key]);Object.assign(editor,value)}
 function openCreate(){editingId.value=undefined;resetEditor();editor.periodType=templatePeriod.value;editorOpen.value=true}
-function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]||0);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
+function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceCode:examSourceCode(x),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]||0);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
 function openEdit(row:any){editingId.value=row.id;resetEditor({...emptyTemplate(),...fromRow(row)});editorOpen.value=true}
 function toggle(item:any){if(!editor[item.enabled])editor[item.weight]=0;else if(Number(editor[item.weight])<=0)editor[item.weight]=10}
 const loadError=ref('')
@@ -54,15 +64,15 @@ async function load(){
     if(canManage.value)requests.push(api.get<any,Envelope<any>>('/evaluation/source-options'))
     const [templateResponse,schemeResponse,batchResponse,sourceResponse]=await Promise.all(requests)
     templates.value=templateResponse.data;schemes.value=schemeResponse.data;batches.value=batchResponse.data.filter((x:any)=>truthy(x.enabled))
-    if(sourceResponse){sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams}
+    if(sourceResponse){sourceOptions.tasks=sourceResponse.data.tasks;sourceOptions.exams=sourceResponse.data.exams;if(sourceResponse.data.examMonthBuckets?.length)sourceOptions.examMonthBuckets=sourceResponse.data.examMonthBuckets}
   }catch(error:any){loadError.value=error?.response?.data?.message||'模板与方案加载失败，请稍后重试'}
   finally{loading.value=false}
 }
 async function openDetail(kind:'TEMPLATE'|'SCHEME',row:any){detailKind.value=kind;const data=(await api.get<any,Envelope<any>>(kind==='TEMPLATE'?`/evaluation/templates/${row.id}`:`/evaluation/schemes/${row.id}`)).data;detailRecord.value=data;detailRows.value=kind==='TEMPLATE'?templateDetailRows(data):schemeDetailRows(data);detailComponentRows.value=detailComponents(data);detailOpen.value=true}
 function sourceWeightTotal(key:'examSourceWeights'|'taskSourceWeights'){return Number((editor[key]||[]).reduce((sum:number,x:any)=>sum+Number(x.weight||0),0).toFixed(2))}
-function addSourceWeight(key:'examSourceWeights'|'taskSourceWeights'){editor[key].push({sourceId:null,weight:10})}
+function addSourceWeight(key:'examSourceWeights'|'taskSourceWeights'){editor[key].push(key==='examSourceWeights'?{sourceCode:null,weight:10}:{sourceId:null,weight:10})}
 function removeSourceWeight(key:'examSourceWeights'|'taskSourceWeights',index:number){editor[key].splice(index,1)}
-async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if([...editor.examSourceWeights,...editor.taskSourceWeights].some((x:any)=>!x.sourceId))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');for(const rows of [editor.examSourceWeights,editor.taskSourceWeights])if(new Set(rows.map((x:any)=>x.sourceId)).size!==rows.length)return ElMessage.warning('同一个任务或考试不能重复配置权重');const payload=templatePayload(editor.periodType==='QUARTER'?'QUARTER':'MONTH',editor);saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,payload);else await api.post('/evaluation/templates',payload);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
+async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if(editor.taskSourceWeights.some((x:any)=>!x.sourceId)||editor.examSourceWeights.some((x:any)=>!x.sourceCode))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');if(new Set(editor.taskSourceWeights.map((x:any)=>x.sourceId)).size!==editor.taskSourceWeights.length)return ElMessage.warning('同一个任务不能重复配置权重');const examCodes=editor.examSourceWeights.map((x:any)=>examSourceCode(x));if(new Set(examCodes).size!==examCodes.length)return ElMessage.warning('同一场考试不能重复配置权重');const payload=templatePayload(editor.periodType==='QUARTER'?'QUARTER':'MONTH',editor);saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,payload);else await api.post('/evaluation/templates',payload);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
 async function copy(row:any){const id=(await api.post<any,Envelope<number>>(`/evaluation/templates/${row.id}/copy`)).data;await load();const created=templates.value.find(x=>x.id===id);if(created)openEdit(created);ElMessage.success('已复制为独立模板，请修改名称和规则')}
 async function removeTemplate(row:any){await ElMessageBox.confirm(`删除“${row.name}”后不能再用于新月份，已应用方案和历史结果不会改变。`,'删除评价模板',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});await api.delete(`/evaluation/templates/${row.id}`);ElMessage.success('模板已删除');await load()}
 function openApply(row?:any){templatePeriod.value=row?periodOf(row):templatePeriod.value;const candidates=templates.value.filter(x=>x.status==='ACTIVE'&&periodOf(x)===templatePeriod.value);application.templateId=row?.id||candidates[0]?.id||null;application.batchId=null;application.effectiveMonth=new Date().toISOString().slice(0,7);application.quarterYear=Number(new Date().toISOString().slice(0,4));application.quarterNo=Math.floor(new Date().getMonth()/3)+1;applyOpen.value=true}
@@ -146,7 +156,13 @@ onMounted(load)
         </section>
         <section class="source-weight-section">
           <div class="source-weight-head"><div><strong>考试权重</strong><small>适合区分安全考试、技能考试等不同重点</small></div><el-button :icon="Plus" @click="addSourceWeight('examSourceWeights')">添加重点考试</el-button></div>
-          <div v-for="(row,index) in editor.examSourceWeights" :key="`exam-${index}`" class="source-weight-row"><el-select v-model="row.sourceId" filterable placeholder="选择考试"><el-option v-for="option in sourceOptions.exams" :key="option.id" :value="option.id" :label="`${option.name}（${String(option.score_month).slice(0,7)}）`"/></el-select><el-input-number v-model="row.weight" :min="0.01" :max="100" :precision="2" controls-position="right"/><span>%</span><el-button circle text type="danger" :icon="Delete" @click="removeSourceWeight('examSourceWeights',index)"/></div>
+          <div class="evaluation-filters" style="margin-bottom:10px">
+            <span class="evaluation-muted">按考试月份筛选</span>
+            <el-checkbox-group v-model="examMonthFilter" size="small"><el-checkbox-button v-for="bucket in examMonthBuckets" :key="bucket" :value="bucket">{{examMonthBucketLabel(bucket)}}</el-checkbox-button></el-checkbox-group>
+            <span class="evaluation-muted">可选 {{examChoices.length}} 场</span>
+            <el-button v-if="examMonthFilter.length" link size="small" @click="examMonthFilter=[]">清除筛选</el-button>
+          </div>
+          <div v-for="(row,index) in editor.examSourceWeights" :key="`exam-${index}`" class="source-weight-row"><el-select v-model="row.sourceCode" filterable placeholder="选择考试"><el-option v-for="option in examChoices" :key="option.sourceCode" :value="option.sourceCode" :label="examOptionLabel(option)"/></el-select><el-input-number v-model="row.weight" :min="0.01" :max="100" :precision="2" controls-position="right"/><span>%</span><el-button circle text type="danger" :icon="Delete" @click="removeSourceWeight('examSourceWeights',index)"/></div>
           <div class="template-total"><span>已指定考试权重</span><strong :class="{bad:examWeightTotal>100}">{{examWeightTotal.toFixed(2)}}%</strong></div>
         </section>
         <el-alert v-if="editor.defenseEnabled" :title="editor.periodType==='QUARTER'?'答辩计入季度综合评价':'答辩计入月度综合评价'" :description="editor.periodType==='QUARTER'?'季度方案启用答辩后，该季度必须有已发布的季度答辩成绩才能发布；月度答辩场次不受影响。':'启用答辩项的月份必须有已发布成绩才能发布月评；无答辩月份请另行发布关闭答辩项的方案。'" type="info" :closable="false"/>
@@ -172,7 +188,7 @@ onMounted(load)
         <el-table-column label="汇总方式" min-width="140"><template #default="s">{{s.row.aggregation||'—'}}</template></el-table-column>
       </el-table>
       <el-divider content-position="left">任务与考试重点</el-divider>
-      <div class="evaluation-muted" style="line-height:1.9">任务：{{detailTaskWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}<br/>考试：{{detailExamWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}</div>
+      <div class="evaluation-muted" style="line-height:1.9">任务：{{detailTaskWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}<br/>考试：{{detailExamWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)}${examSourceKind(x.sourceCode)==='LEGACY'?'（历史导入）':''} ${x.weight}%`).join('；')||'未单独指定'}}</div>
       <el-alert v-if="detailKind==='SCHEME'" title="已发布方案为只读快照，不开放编辑；需要调整请复制模板并应用到新周期。" type="info" :closable="false" show-icon style="margin-top:16px"/>
       <template #footer><el-button type="primary" @click="detailOpen=false">关闭</el-button></template>
     </el-dialog>

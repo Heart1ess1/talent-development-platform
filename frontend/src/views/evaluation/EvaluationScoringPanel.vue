@@ -215,7 +215,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                 </template>
                 <template v-else-if="component.enabled&&component.sourceType==='AUTO'">
                   <div v-if="component.breakdown?.length" class="source-breakdown">
-                    <div v-for="row in component.breakdown" :key="row.sourceId" class="source-breakdown-row"><span><strong>{{row.name}}</strong><small>{{row.status==='PENDING'?'等待成绩':'内部权重 '+row.weight+'%'}}</small></span><b>{{scoreText(row.scorePercent)}}</b><em>{{row.contribution===null?'—':`贡献 ${scoreText(row.contribution)}`}}</em></div>
+                    <div v-for="row in component.breakdown" :key="row.sourceCode||row.sourceId" class="source-breakdown-row"><span><strong>{{row.name}}</strong><small>{{row.status==='PENDING'?'等待成绩':'内部权重 '+row.weight+'%'}}</small></span><b>{{scoreText(row.scorePercent)}}</b><em>{{row.contribution===null?'—':`贡献 ${scoreText(row.contribution)}`}}</em></div>
                   </div>
                   <p v-else class="evaluation-muted">本{{periodName}}暂无已分配的{{component.code==='EXAM'?'考试成绩':'任务'}}。</p>
                   <el-button link type="primary" @click="jump(component)">前往{{component.code==='EXAM'?'考试成绩':'任务审核'}} <el-icon><Right/></el-icon></el-button>
