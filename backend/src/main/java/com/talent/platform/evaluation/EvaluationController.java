@@ -587,6 +587,7 @@ public class EvaluationController {
     Map<Long,Map<String,String>> tags=qualitative.periodTagText(period,periodKey);
     List<List<String>> headers=new ArrayList<>();
     for(String title:List.of("周期","工号","姓名","批次","板块","班级","评价状态","综合分","绩效等级","缺项"))headers.add(List.of(title));
+    headers.add(List.of("豁免"));
     for(String code:EvaluationService.EVALUATION_COMPONENTS){String label=EXPORT_COMPONENT_LABELS.getOrDefault(code,code);headers.add(List.of(label+"得分"));headers.add(List.of(label+"权重(%)"));}
     for(String title:List.of("定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签"))headers.add(List.of(title));
     var data=new ArrayList<List<Object>>();
@@ -600,9 +601,10 @@ public class EvaluationController {
       Map<String,String> tagText=tags.getOrDefault(row.get("employeeId") instanceof Number id?id.longValue():null,Map.of());
       Collections.addAll(line,periodKey,row.get("employeeNo"),row.get("employeeName"),row.get("batchName"),row.get("businessUnitName"),row.get("className"),
         EXPORT_STATUS_LABELS.getOrDefault(String.valueOf(row.get("status")),String.valueOf(row.get("status"))),row.get("finalScore"),row.get("grade"),row.get("missingItems"));
+      line.add(Boolean.TRUE.equals(row.get("waived"))?"豁免核定 "+row.get("waiverScore")+"（"+row.get("waiverReason")+"）":"");
       for(String code:EvaluationService.EVALUATION_COMPONENTS){
         Map<String,Object> component=components.getOrDefault(code,Map.of());
-        line.add(component.get("effectiveScore"));line.add(component.get("weight"));
+        line.add(component.get("sourceScore"));line.add(component.get("weight"));
       }
       Collections.addAll(line,qualitative.get("rawScore"),qualitative.get("classAverage"),qualitative.get("adjustK"),qualitative.get("balancedScore"),
         tagText.get("POSITIVE"),tagText.get("NEGATIVE"));
@@ -627,7 +629,7 @@ public class EvaluationController {
       ?"select m.grade from quarterly_performance_member m join quarterly_performance_group g on g.id=m.group_id"
       :"select m.grade from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id")
       +" where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1";
-    String sql="select e.id employee_id,e.employee_no,e.name employee_name,b.name batch_name,bu.name business_unit_name,cls.label class_name,s.id summary_id,s.version,s.status,s.final_score,s.missing_items,s.component_snapshot,s.quarter_snapshot,("+grade+") performance_grade from employee e left join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item cls on cls.id=e.class_id and cls.type_code='CLASS' left join score_summary s on s.id=(select s2.id from score_summary s2 where s2.employee_id=e.id and s2.summary_type=? and s2.period_key=? and s2.status<>'REVOKED' order by (s2.status='PUBLISHED') desc,s2.version desc limit 1) where e.status='ACTIVE'";
+    String sql="select e.id employee_id,e.employee_no,e.name employee_name,b.name batch_name,bu.name business_unit_name,cls.label class_name,s.id summary_id,s.version,s.status,s.final_score,s.missing_items,s.waiver_reason,s.waiver_score,s.component_snapshot,s.quarter_snapshot,("+grade+") performance_grade from employee e left join talent_batch b on b.id=e.batch_id left join business_unit bu on bu.id=e.business_unit_id left join dictionary_item cls on cls.id=e.class_id and cls.type_code='CLASS' left join score_summary s on s.id=(select s2.id from score_summary s2 where s2.employee_id=e.id and s2.summary_type=? and s2.period_key=? and s2.status<>'REVOKED' order by (s2.status='PUBLISHED') desc,s2.version desc limit 1) where e.status='ACTIVE'";
     var args=new ArrayList<Object>();args.add(isQuarter?"QUARTER":"MONTH");args.add(isQuarter?quarter:month.toString());
     if(batchId!=null){sql+=" and e.batch_id=?";args.add(batchId);}
     if(businessUnitId!=null){sql+=" and e.business_unit_id=?";args.add(businessUnitId);}
@@ -642,6 +644,11 @@ public class EvaluationController {
       item.put("summaryId",row.get("summary_id"));item.put("version",row.get("version"));
       item.put("status",row.get("summary_id")==null?"NOT_STARTED":row.get("status"));
       item.put("finalScore",row.get("final_score"));item.put("grade",row.get("performance_grade"));item.put("missingItems",row.get("missing_items"));
+      // 缺项豁免：结果页与导出共用同一判定，避免「有缺项但已核定」被误读成脏数据。
+      BigDecimal waiverScore=EvaluationWaiverRules.complete(row.get("missing_items"))?null:EvaluationWaiverRules.waiverScore(decimal(row.get("waiver_score")),null,row.get("status"),decimal(row.get("final_score")));
+      String waiverReason=row.get("waiver_reason")==null?null:Objects.toString(row.get("waiver_reason"));
+      item.put("waiverReason",waiverReason);item.put("waiverScore",waiverScore);
+      item.put("waived",EvaluationWaiverRules.waived(row.get("missing_items"),waiverReason,waiverScore));
       parseJson(row,isQuarter?"quarter_snapshot":"component_snapshot");
       Object snapshot=row.get(isQuarter?"quarter_snapshot":"component_snapshot");
       item.put("components",rosterComponents(snapshot));
@@ -686,6 +693,26 @@ public class EvaluationController {
     return result;
   }
 
+  /**
+   * 缺项豁免：管理员为草稿写明豁免原因与人工核定总分。
+   * 预览与发布共用同一条判定，因此核定后季度/月度绩效的「一键预览」可以直接放行。
+   */
+  @PutMapping("/summaries/{id}/waiver")
+  @Transactional
+  public ApiResponse<Map<String,Object>> waive(@PathVariable Long id,@Valid @RequestBody WaiverRequest q){
+    requireAdmin();
+    Map<String,Object> summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
+    String summaryType=String.valueOf(summary.get("summary_type"));
+    if(!Set.of("MONTH","QUARTER").contains(summaryType))throw new BusinessException(400,"不支持的汇总类型");
+    permissions.requireEmployee(((Number)summary.get("employee_id")).longValue());
+    if("MONTH".equals(summaryType))performance.requireIndividualPublication(((Number)summary.get("employee_id")).longValue(),YearMonth.parse(String.valueOf(summary.get("period_key"))));
+    if(EvaluationWaiverRules.complete(summary.get("missing_items")))throw new BusinessException(400,"无缺项的成绩请通过分项评分调整");
+    if(EvaluationWaiverRules.defenseMissing(summary.get("missing_items")))throw new BusinessException(400,"请先发布答辩成绩，再核定缺项");
+    db.update("update score_summary set waiver_reason=?,waiver_score=?,final_score=? where id=? and status='DRAFT'",q.reason().trim(),q.score(),q.score(),id);
+    audit.log("WAIVE_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q);
+    return ApiResponse.ok(db.queryForMap("select id,status,final_score,missing_items,waiver_reason,waiver_score from score_summary where id=?",id));
+  }
+
   @PostMapping("/summaries/{id}/publish")
   @org.springframework.transaction.annotation.Transactional
   public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody PublishRequest q) {
@@ -703,12 +730,19 @@ public class EvaluationController {
     if("MONTH".equals(summaryType))service.refreshDraft(id);else service.refreshQuarterDraft(id);
     summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
     String missing=Objects.toString(summary.get("missing_items"),"");
-    if(!missing.isBlank()&&(q.waiverReason()==null||q.waiverReason().isBlank()||q.overrideScore()==null)) throw new BusinessException(400,"存在缺失评分，必须填写豁免原因和人工核定总分");
-    if("MONTH".equals(summaryType)&&Arrays.asList(missing.split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布答辩成绩，再发布月度评价");
-    if("QUARTER".equals(summaryType)&&Arrays.asList(missing.split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布季度答辩成绩，再发布季度评价");
-    if(!missing.isBlank()) requireAdmin();
+    // 请求里带了豁免信息就先落库（与单独调用豁免端点等价），再用同一判定决定能不能发布。
+    if(!EvaluationWaiverRules.complete(missing)&&q!=null&&q.waiverReason()!=null&&!q.waiverReason().isBlank()&&q.overrideScore()!=null){
+      db.update("update score_summary set waiver_reason=?,waiver_score=?,final_score=? where id=? and status='DRAFT'",q.waiverReason().trim(),q.overrideScore(),q.overrideScore(),id);
+      summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
+      missing=Objects.toString(summary.get("missing_items"),"");
+    }
+    String waiverReason=summary.get("waiver_reason")==null?null:Objects.toString(summary.get("waiver_reason"));
+    BigDecimal waiverScore=EvaluationWaiverRules.waiverScore(decimal(summary.get("waiver_score")),decimal(summary.get("revision_override_score")),summary.get("status"),decimal(summary.get("final_score")));
+    if(!EvaluationWaiverRules.publishable(missing,waiverReason,waiverScore))throw new BusinessException(400,EvaluationWaiverRules.BLOCKER);
+    if(EvaluationWaiverRules.defenseMissing(missing))throw new BusinessException(400,"QUARTER".equals(summaryType)?"请先发布季度答辩成绩，再发布季度评价":"请先发布答辩成绩，再发布月度评价");
+    if(!EvaluationWaiverRules.complete(missing))requireAdmin();
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
-    db.update("update score_summary set status='PUBLISHED',waiver_reason=?,final_score=coalesce(?,final_score),published_at=now() where id=?",q.waiverReason(),q.overrideScore(),id);
+    db.update("update score_summary set status='PUBLISHED',final_score=coalesce(?,final_score),published_at=now() where id=?",waiverScore,id);
     if("QUARTER".equals(summaryType))quarterPerformance.syncSummaryPublished(((Number)summary.get("employee_id")).longValue(),String.valueOf(summary.get("period_key")));
     audit.log("PUBLISH_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q); return ApiResponse.ok(null);
   }
@@ -765,6 +799,7 @@ public class EvaluationController {
   private int pendingExamReviews(){if(!SecurityUtils.current().can(Permissions.EXAM_MANAGE))return 0;var filter=permissions.employeeFilter("e");Integer value=db.queryForObject("select count(*) from exam_attempt a join employee e on e.id=a.employee_id where a.status='PENDING_REVIEW'"+filter.sql(),Integer.class,filter.args().toArray());return value==null?0:value;}
   private int unpublishedExamResults(){if(!SecurityUtils.current().can(Permissions.EXAM_MANAGE))return 0;var filter=permissions.employeeFilter("e");Integer value=db.queryForObject("select count(*) from exam_attempt a join employee e on e.id=a.employee_id where a.status='GRADED' and a.published=false"+filter.sql(),Integer.class,filter.args().toArray());return value==null?0:value;}
   private static BigDecimal maxScore(BigDecimal value){return value==null?new BigDecimal("100"):value;}
+  private static BigDecimal decimal(Object value){return value==null?null:new BigDecimal(String.valueOf(value));}
   private String stationMode(String value){String mode=value==null||value.isBlank()?"AUTO_BY_DAYS":value;if(!Set.of("AUTO_BY_DAYS","PRIMARY_STATION").contains(mode))throw new BusinessException(400,"不支持的站点评价汇总方式");return mode;}
   private List<Map<String,Object>> sourceWeights(String table,String ownerColumn,Long ownerId,String component){var rows=db.queryForList("select source_kind sourceKind,source_id sourceId,weight from "+table+" where "+ownerColumn+"=? and component_type=? order by weight desc,source_id",ownerId,component);rows.forEach(this::withSourceCode);return rows;}
   private List<Map<String,Object>> sourceWeightDetails(String table,String ownerColumn,Long ownerId,String component){

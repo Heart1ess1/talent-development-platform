@@ -120,8 +120,8 @@ class EvaluationRosterExportIntegrationTest {
       var titles=new ArrayList<String>();
       for(int index=0;index<head.getLastCellNum();index++)titles.add(head.getCell(index).getStringCellValue());
       assertThat(titles).contains("综合分","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
-      // 九维 × 得分/权重 两组列 + 基础 10 列 + 结尾 6 列
-      assertThat(titles).hasSize(10+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
+      // 九维 × 得分/权重 两组列 + 基础 11 列（含「豁免」） + 结尾 6 列
+      assertThat(titles).hasSize(11+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
 
       var row=sheet.getRow(1);
       Map<String,Integer> index=new java.util.HashMap<>();

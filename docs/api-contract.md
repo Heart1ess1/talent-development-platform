@@ -379,8 +379,9 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/summaries/generate-month` | `evaluation:manage` | 生成月度汇总 | `month` | 生成数量 |
 | `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 按已发布季度方案生成季度汇总草稿 | `year`、`quarter` | 生成数量 |
 | `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
-| `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`components[{code,enabled,weight,fullScore,effectiveScore,weightedScore}]` |
-| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总 | `waiverReason`、`overrideScore` | 空 |
+| `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`waived`、`waiverReason`、`waiverScore`、`components[{code,enabled,weight,fullScore,sourceScore,effectiveScore,weightedScore}]` |
+| `PUT` | `/api/v1/evaluation/summaries/{id}/waiver` | `ADMIN` 或 `SUPER_ADMIN`（另需数据范围内员工） | 缺项豁免：为草稿写入豁免原因与人工核定总分（`final_score` 同步为核定分）；核定后结果页、绩效预览与 `/publish` 立即放行。无缺项返回 400「无缺项的成绩请通过分项评分调整」；缺 `DEFENSE` 返回 400 要求先发布答辩成绩 | `reason`（≤1000 字）、`score`（0~100，两位小数） | `id`、`status`、`final_score`、`missing_items`、`waiver_reason`、`waiver_score` |
+| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总。缺项时要求「豁免原因 + 人工核定总分」齐备（可先调豁免端点，也可在请求里带 `waiverReason`+`overrideScore`），否则 400「存在缺失评分，必须填写豁免原因和人工核定总分」；缺 `DEFENSE` 一律拒绝 | 可选 `waiverReason`、`overrideScore`（留空表示沿用已核定的豁免结果） | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
 | `GET` | `/api/v1/evaluation/summaries/roster/export` | `evaluation:manage`（管理员 / 培训管理员），排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」导出 Excel，筛选条件与 `/summaries/roster` 完全一致；只读，不改算分与已发布数据 | 同 `/summaries/roster`：`period`、`month` 或 `quarter`，可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `.xlsx` 文件流，列顺序见下方「评价结果导出列」 |
 
@@ -465,7 +466,7 @@ Authorization: Bearer <token>
 
 `GET /api/v1/evaluation/summaries/roster/export` 与页面筛选同口径，列顺序固定：
 
-1. 基础列：周期、工号、姓名、批次、板块、班级、评价状态、综合分、绩效等级、缺项。
+1. 基础列：周期、工号、姓名、批次、板块、班级、评价状态、综合分、绩效等级、缺项、豁免。「豁免」列只在缺项已按豁免口径核定时输出「豁免核定 {核定分}（{豁免原因}）」，否则留空。
 2. 九维成对列（顺序 `EXAM`、`TASK`、`STATION`、`SKILL_MENTOR`、`TECH_MANAGER`、`AREA_MANAGER`、`CLASS_TEACHER`、`QUALITATIVE`、`DEFENSE`）：每维两张表——「{维度}得分」「{维度}权重(%)」。
 3. 定性评价补充列：定性原始分(raw)、定性板块均值、定性调整系数k、定性平衡后得分、正向标签、反向标签。标签按方向合并去重后用「、」连接，只做展示列，不参与算分。
 

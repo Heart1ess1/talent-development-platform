@@ -21,6 +21,7 @@ public class MonthlyPerformanceService {
   private final ObjectMapper json;
   public MonthlyPerformanceService(JdbcTemplate db,EvaluationService evaluation,ObjectMapper json){this.db=db;this.evaluation=evaluation;this.json=json;}
   private long number(Object x){return ((Number)x).longValue();}
+  private BigDecimal decimal(Object x){return x==null?null:new BigDecimal(String.valueOf(x));}
   private boolean yes(Object x){return Boolean.TRUE.equals(x)||x instanceof Number n&&n.intValue()!=0;}
   private List<BigDecimal> ratios(Map<String,Object> g){return List.of((BigDecimal)g.get("ratio_a"),(BigDecimal)g.get("ratio_b"),(BigDecimal)g.get("ratio_c"));}
   private YearMonth month(Map<String,Object> g){return YearMonth.parse(g.get("period_month").toString().substring(0,7));}
@@ -132,12 +133,15 @@ public class MonthlyPerformanceService {
       var official=db.queryForList("select scheme_id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='PUBLISHED'",employee,month(g).toString());
       var scheme=official.isEmpty()?evaluation.schemeFor(employee,month(g)):evaluation.schemeById(number(official.get(0).get("scheme_id")));
       long summary=evaluation.generateMonth(employee,month(g),scheme,"绩效批次 #"+g.get("id"));
-      var s=db.queryForMap("select id,version,final_score,missing_items,waiver_reason,revision_override_score,revision_group_id,cast(component_snapshot as char) component_snapshot from score_summary where id=?",summary);
+      var s=db.queryForMap("select id,version,status,final_score,missing_items,waiver_reason,waiver_score,revision_override_score,revision_group_id,cast(component_snapshot as char) component_snapshot from score_summary where id=?",summary);
       row.put("summary_id",summary);row.put("summary_version",s.get("version"));row.put("missing_items",s.get("missing_items"));row.put("waiver_reason",s.get("waiver_reason"));row.put("revision_override_score",s.get("revision_override_score"));row.put("revision_group_id",s.get("revision_group_id"));row.put("component_snapshot",s.get("component_snapshot"));
-      row.put("final_score",s.get("revision_override_score")!=null?s.get("revision_override_score"):s.get("final_score"));
-      if(!Objects.toString(s.get("missing_items"),"").isBlank()&&(s.get("revision_override_score")==null||Objects.toString(s.get("waiver_reason"),"").isBlank()))row.put("error","评分缺项，须补齐或由管理员核定");
-      if(Arrays.asList(Objects.toString(s.get("missing_items"),"").split(",")).contains("DEFENSE"))row.put("error","请先发布答辩成绩");
-      if(row.get("final_score")==null)row.put("error","缺少有效综合分");
+      // 缺项与豁免：与季度绩效、逐份发布共用同一判定。
+      String waiverReason=s.get("waiver_reason")==null?null:Objects.toString(s.get("waiver_reason"));
+      BigDecimal waiverScore=EvaluationWaiverRules.waiverScore(decimal(s.get("waiver_score")),decimal(s.get("revision_override_score")),s.get("status"),decimal(s.get("final_score")));
+      row.put("waiver_score",waiverScore);row.put("waived",EvaluationWaiverRules.waived(s.get("missing_items"),waiverReason,waiverScore));
+      row.put("final_score",waiverScore!=null?waiverScore:decimal(s.get("final_score")));
+      if(EvaluationWaiverRules.defenseMissing(s.get("missing_items")))row.put("error","请先发布答辩成绩");
+      else{row.put("error",EvaluationWaiverRules.blocker(s.get("missing_items"),waiverReason,waiverScore));if(row.get("error")==null&&row.get("final_score")==null)row.put("error","缺少有效综合分");}
     }catch(BusinessException ex){row.put("summary_id",null);row.put("final_score",null);row.put("error",ex.getMessage());}
     return row;
   }
@@ -180,7 +184,7 @@ public class MonthlyPerformanceService {
       g.put("targets",target);g.put("actual",complete?distribution.actual():null);g.put("tie_expanded",complete&&!target.equals(distribution.actual()));
       rows.sort(Comparator.<Map<String,Object>,Boolean>comparing(m->!yes(m.get("participating"))).thenComparing(m->(BigDecimal)m.get("final_score"),Comparator.nullsLast(Comparator.reverseOrder())).thenComparingLong(m->number(m.get("employee_id"))));
     }
-    for(var row:extra.values())if(row.get("error")!=null||row.get("final_score")==null||(!Objects.toString(row.get("missing_items"),"").isBlank()&&(row.get("revision_override_score")==null||Objects.toString(row.get("waiver_reason"),"").isBlank())))blockers.add(row.get("employee_name")+"：关联月评缺项");
+    for(var row:extra.values())if(row.get("error")!=null||row.get("final_score")==null||!EvaluationWaiverRules.publishable(row.get("missing_items"),row.get("waiver_reason")==null?null:String.valueOf(row.get("waiver_reason")),decimal(row.get("revision_override_score"))))blockers.add(row.get("employee_name")+"：关联月评缺项");
     var result=new LinkedHashMap<String,Object>();result.put("groups",new ArrayList<>(views.values()));result.put("revisionMembers",new ArrayList<>(extra.values()));result.put("revisionIds",new ArrayList<>(revisionIds));result.put("blockingMessages",blockers);result.put("canPublish",blockers.isEmpty());result.put("reviewToken",token(result));return result;
   }
 
@@ -191,7 +195,7 @@ public class MonthlyPerformanceService {
     var row=refreshMember(g,member);if(row.get("summary_id")==null)throw new BusinessException(400,"请先配置评分方案");
     if(Arrays.asList(Objects.toString(row.get("missing_items"),"").split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布答辩成绩");
     if(Objects.toString(row.get("missing_items"),"").isBlank())throw new BusinessException(400,"无缺项的成绩请通过分项评分调整");
-    db.update("update score_summary set revision_override_score=?,waiver_reason=?,final_score=? where id=? and status='DRAFT'",score,reason.trim(),score,row.get("summary_id"));
+    db.update("update score_summary set revision_override_score=?,waiver_score=?,waiver_reason=?,final_score=? where id=? and status='DRAFT'",score,score,reason.trim(),score,row.get("summary_id"));
     db.update("update monthly_performance_group set generation=generation+1 where id=?",id);
   }
 

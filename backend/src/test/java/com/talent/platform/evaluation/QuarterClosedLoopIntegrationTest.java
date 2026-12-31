@@ -448,8 +448,8 @@ class QuarterClosedLoopIntegrationTest {
       var head=sheet.getRow(0);
       List<String> titles=new ArrayList<>();
       for(int index=0;index<head.getLastCellNum();index++)titles.add(head.getCell(index).getStringCellValue());
-      assertThat(titles).contains("综合分","绩效等级","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
-      assertThat(titles).hasSize(10+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
+      assertThat(titles).contains("综合分","绩效等级","缺项","豁免","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
+      assertThat(titles).hasSize(11+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
       var formatter=new DataFormatter();
       for(int rowIndex=1;rowIndex<=sheet.getLastRowNum();rowIndex++){
         var row=sheet.getRow(rowIndex);
@@ -515,7 +515,7 @@ class QuarterClosedLoopIntegrationTest {
 
   // ---------------------------------------------------------------- 4. 缺项与豁免
 
-  @Test void missingQualitativeBlocksQuarterPublicationUntilWaived(){
+  @Test void missingQualitativeBlocksQuarterPublicationUntilWaived()throws Exception{
     seedExternalSources();
     applyQuarterScheme("-qmiss","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     seedQuarterReviews(false);
@@ -531,30 +531,61 @@ class QuarterClosedLoopIntegrationTest {
     assertThat(((Number)item.get("submittedCount")).intValue()).isZero();
     evidence("%s 无人打分：缺项=%s 综合分空、required=2 submitted=0",employeeNo(missing),detail.get("missingItems"));
 
-    // 季度绩效预览拦截缺项人员。
+    // 季度绩效预览拦截缺项人员，提示文案与逐份发布共用同一口径。
     long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
     var preview=quarterPerformance.preview(group);
     assertThat(preview.get("canPublish")).isEqualTo(false);
-    assertThat((List<?>)preview.get("blockingMessages")).anyMatch(x->String.valueOf(x).contains("评分缺项"));
+    assertThat((List<?>)preview.get("blockingMessages")).anyMatch(x->String.valueOf(x).contains("存在缺失评分，必须填写豁免原因和人工核定总分"));
+    var blockedRow=previewMember(preview,missing);
+    assertThat(blockedRow.get("waived")).isEqualTo(false);
+    assertThat(blockedRow.get("error")).isEqualTo("存在缺失评分，必须填写豁免原因和人工核定总分");
     evidence("缺项人员拦截季度绩效发布：%s",preview.get("blockingMessages"));
 
-    // 无豁免直接发布被拒；填豁免原因 + 人工核定总分后发布成功。
+    // 无豁免直接发布被拒。
     login(admin);
     long summary=draftSummary(missing);
     assertThatThrownBy(()->evaluations.publish(summary,new EvaluationController.PublishRequest(null,null)))
       .isInstanceOf(BusinessException.class).hasMessageContaining("必须填写豁免原因和人工核定总分");
-    evaluations.publish(summary,new EvaluationController.PublishRequest("定性评价无人提交，管理员核定综合分",new BigDecimal("66")));
-    Map<String,Object> published=db.queryForMap("select status,final_score,waiver_reason,missing_items from score_summary where id=?",summary);
+
+    // 管理员通过豁免端点落库原因 + 人工核定总分：预览与发布立刻放行，结果页标注「豁免核定」。
+    var waived=evaluations.waive(summary,new EvaluationController.WaiverRequest("定性评价无人提交，管理员核定综合分",new BigDecimal("66"))).data();
+    assertThat(waived.get("status")).isEqualTo("DRAFT");
+    assertThat(decimal(waived.get("waiver_score"))).isEqualByComparingTo("66");
+    var afterWaiver=quarterPerformance.preview(group);
+    assertThat(afterWaiver.get("canPublish")).isEqualTo(true);
+    var waivedRow=previewMember(afterWaiver,missing);
+    assertThat(waivedRow.get("waived")).isEqualTo(true);
+    assertThat(waivedRow.get("error")).isNull();
+    assertThat(decimal(waivedRow.get("waiver_score"))).isEqualByComparingTo("66");
+    assertThat(decimal(waivedRow.get("final_score"))).isEqualByComparingTo("66");
+    evidence("豁免后预览放行：waived=%s 核定分=%s 综合分=%s",waivedRow.get("waived"),waivedRow.get("waiver_score"),waivedRow.get("final_score"));
+
+    // 一键发布整组：缺项人员按核定分 66 参与 ABC 分级，其余 7 人按实时分数。
+    quarterPerformance.publish(group,String.valueOf(afterWaiver.get("reviewToken")));
+    assertThat(db.queryForObject("select status from quarterly_performance_group where id=?",String.class,group)).isEqualTo("PUBLISHED");
+    Map<String,Object> published=db.queryForMap("select status,final_score,waiver_reason,waiver_score,missing_items from score_summary where id=?",summary);
     assertThat(published.get("status")).isEqualTo("PUBLISHED");
     assertThat(decimal(published.get("final_score"))).isEqualByComparingTo("66");
-    evidence("豁免发布：final_score=%s 豁免原因=%s 缺项仍记录=%s",published.get("final_score"),published.get("waiver_reason"),published.get("missing_items"));
-
-    // 其余 7 人正常发布后，全组才完成 ABC 分级（缺项人员按核定分参与）。
-    for(int index=0;index<7;index++)evaluations.publish(draftSummary(employees.get(index)),new EvaluationController.PublishRequest(null,null));
-    assertThat(db.queryForObject("select status from quarterly_performance_group where id=?",String.class,group)).isEqualTo("PUBLISHED");
+    assertThat(decimal(published.get("waiver_score"))).isEqualByComparingTo("66");
+    assertThat(String.valueOf(published.get("missing_items"))).isEqualTo("QUALITATIVE");
     String missingGrade=db.queryForObject("select grade from quarterly_performance_member where group_id=? and employee_id=?",String.class,group,missing);
     assertThat(missingGrade).isEqualTo("C");
-    evidence("全组发布后：缺项人员按核定分 66 进入分级，等级=%s（预览口径会拦截，逐份发布口径不拦截）",missingGrade);
+    evidence("全组发布：缺项人员 final_score=%s 豁免原因=%s 缺项仍记录=%s 等级=%s",published.get("final_score"),published.get("waiver_reason"),published.get("missing_items"),missingGrade);
+
+    // 结果页与导出都要标注「豁免核定」，不能把已核定的缺项显示成阻断项。
+    var roster=evaluations.summaryRoster("QUARTER",null,quarterKey,batch,null,null,null).data();
+    Map<String,Object> rosterRow=roster.stream().filter(x->((Number)x.get("employeeId")).longValue()==missing).findFirst().orElseThrow();
+    assertThat(rosterRow.get("waived")).isEqualTo(true);
+    assertThat(decimal(rosterRow.get("waiverScore"))).isEqualByComparingTo("66");
+    Map<String,Map<String,String>> export=exportRows();
+    assertThat(export.get(employeeNo(missing)).get("豁免")).contains("豁免核定").contains("66");
+    evidence("结果页 waived=%s / 导出「豁免」列=%s",rosterRow.get("waived"),export.get(employeeNo(missing)).get("豁免"));
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String,Object> previewMember(Map<String,Object> preview,long employeeId){
+    var rows=(List<Map<String,Object>>)((List<Map<String,Object>>)preview.get("groups")).get(0).get("members");
+    return rows.stream().filter(x->((Number)x.get("employee_id")).longValue()==employeeId).findFirst().orElseThrow();
   }
 
   // ---------------------------------------------------------------- 5. 月/季隔离 + k=1
