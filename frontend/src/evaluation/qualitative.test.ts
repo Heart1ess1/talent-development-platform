@@ -1,0 +1,95 @@
+import {describe,expect,it} from 'vitest'
+import {componentBlockedByRole,qualitativeConflicts,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativePushRoles,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
+import {emptyTemplate} from './model'
+
+function editor(patch:any={}){
+  return {
+    ...emptyTemplate(),
+    qualitativeEnabled:true,
+    qualitativeWeight:20,
+    stationEnabled:false,areaManagerEnabled:false,skillMentorEnabled:false,techManagerEnabled:false,classTeacherEnabled:false,
+    qualitativeDimensions:[
+      {dimensionCode:'PROFESSIONAL',label:'专业技术',weight:25},
+      {dimensionCode:'SITE_SERVICE',label:'现场服务',weight:25},
+      {dimensionCode:'INNOVATION',label:'改善创新',weight:25},
+      {dimensionCode:'HSE',label:'健康与安全管理',weight:25}
+    ],
+    qualitativeRoles:[{roleCode:'STATION_MANAGER',tagEnabled:false}],
+    qualitativeDueDay:10,
+    qualitativeAdjustK:1,
+    ...patch
+  }
+}
+
+describe('定性评价模板配置',()=>{
+  it('四维与五角色的口径与后端一致',()=>{
+    expect(qualitativeDimensionDefinitions.map(x=>x.code)).toEqual(['PROFESSIONAL','SITE_SERVICE','INNOVATION','HSE'])
+    expect(qualitativePushRoles.map(x=>x.code)).toEqual(['STATION_MANAGER','AREA_MANAGER','SKILL_MENTOR','TECH_MANAGER','TRAINING_ADMIN'])
+    expect(qualitativePushRoles.find(x=>x.code==='TRAINING_ADMIN')?.componentCode).toBe('CLASS_TEACHER')
+  })
+
+  it('子权重合计按两位小数计算，能区分99/100/101',()=>{
+    expect(qualitativeDimensionTotal([{weight:24},{weight:25},{weight:25},{weight:25}])).toBe(99)
+    expect(qualitativeDimensionTotal([{weight:25},{weight:25},{weight:25},{weight:25}])).toBe(100)
+    expect(qualitativeDimensionTotal([{weight:33.33},{weight:33.33},{weight:33.33},{weight:0.01}])).toBe(100)
+    expect(qualitativeDimensionTotal([{weight:26},{weight:25},{weight:25},{weight:25}])).toBe(101)
+  })
+
+  it('未勾选定性评价时一律不校验，也不置灰',()=>{
+    const disabled=editor({qualitativeEnabled:false,qualitativeDimensions:[],qualitativeRoles:[],stationEnabled:true,qualitativeDueDay:31,qualitativeAdjustK:9})
+    expect(qualitativeValidationError(disabled)).toBeNull()
+    expect(qualitativeConflicts(disabled)).toEqual([])
+    expect(componentBlockedByRole(disabled,'STATION')).toBe(false)
+  })
+
+  it('内层子权重缺失、为0、合计99或101都会被拦下',()=>{
+    expect(qualitativeValidationError(editor({qualitativeDimensions:[]}))).toContain('请完整配置定性评价四项子权重')
+    expect(qualitativeValidationError(editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:0},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:50}]}))).toContain('必须大于0')
+    const ninetyNine=editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:24},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:25}]})
+    expect(qualitativeValidationError(ninetyNine)).toBe('定性评价四项子权重合计必须为100%，当前 99%')
+    const hundredOne=editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:26},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:25}]})
+    expect(qualitativeValidationError(hundredOne)).toBe('定性评价四项子权重合计必须为100%，当前 101%')
+  })
+
+  it('至少需要一个推送角色',()=>{
+    expect(qualitativeValidationError(editor({qualitativeRoles:[]}))).toContain('至少需要勾选一个推送角色')
+  })
+
+  it('角色与同一批评分人的既有维度同时启用时报冲突且一次列全',()=>{
+    const value=editor({stationEnabled:true,classTeacherEnabled:true,qualitativeRoles:[{roleCode:'STATION_MANAGER',tagEnabled:false},{roleCode:'AREA_MANAGER',tagEnabled:true},{roleCode:'TRAINING_ADMIN',tagEnabled:false}]})
+    expect(qualitativeConflicts(value).map(x=>`${x.roleLabel} → ${x.componentLabel}`)).toEqual(['站长 → 站长评价','培训管理员 → 班主任评价'])
+    const message=qualitativeValidationError(value)||''
+    expect(message).toContain('无法保存')
+    expect(message).toContain('站长 → 站长评价')
+    expect(message).toContain('培训管理员 → 班主任评价')
+  })
+
+  it('合法交叉组合不误拦',()=>{
+    // 站长评价启用，但定性只勾区域经理。
+    expect(qualitativeValidationError(editor({stationEnabled:true,qualitativeRoles:[{roleCode:'AREA_MANAGER',tagEnabled:false}]}))).toBeNull()
+    // 定性勾站长，但站长评价关闭。
+    expect(qualitativeValidationError(editor({stationEnabled:false}))).toBeNull()
+    // 定性勾站长，启用的是区域经理维度。
+    expect(qualitativeValidationError(editor({stationEnabled:false,areaManagerEnabled:true}))).toBeNull()
+  })
+
+  it('冲突置灰双向联动',()=>{
+    const conflict=editor({stationEnabled:true})
+    expect(componentBlockedByRole(conflict,'STATION')).toBe(true)
+    expect(componentBlockedByRole(conflict,'AREA_MANAGER')).toBe(false)
+    expect(roleBlockedByComponent(conflict,'STATION_MANAGER')).toBe(true)
+    expect(roleBlockedByComponent(conflict,'TECH_MANAGER')).toBe(false)
+    expect(componentBlockedByRole(editor({stationEnabled:false}),'STATION')).toBe(false)
+  })
+
+  it('截止日与调整系数在范围内才通过',()=>{
+    expect(qualitativeValidationError(editor({qualitativeDueDay:1}))).toBeNull()
+    expect(qualitativeValidationError(editor({qualitativeDueDay:28}))).toBeNull()
+    expect(qualitativeValidationError(editor({qualitativeDueDay:0}))).toContain('1~28')
+    expect(qualitativeValidationError(editor({qualitativeDueDay:29}))).toContain('1~28')
+    expect(qualitativeValidationError(editor({qualitativeAdjustK:0}))).toBeNull()
+    expect(qualitativeValidationError(editor({qualitativeAdjustK:1}))).toBeNull()
+    expect(qualitativeValidationError(editor({qualitativeAdjustK:-0.1}))).toContain('0~1')
+    expect(qualitativeValidationError(editor({qualitativeAdjustK:1.1}))).toContain('0~1')
+  })
+})

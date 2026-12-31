@@ -1,0 +1,82 @@
+import {componentLabels} from './model'
+
+/** 定性评价内部的四个子维度，顺序即页面展示顺序，与后端 dimension_code 一一对应。 */
+export interface QualitativeDimensionDefinition{code:string;label:string;description:string}
+export const qualitativeDimensionDefinitions:QualitativeDimensionDefinition[]=[
+  {code:'PROFESSIONAL',label:'专业技术',description:'专业理论与实操能力'},
+  {code:'SITE_SERVICE',label:'现场服务',description:'现场规范、服务意识与协作'},
+  {code:'INNOVATION',label:'改善创新',description:'改善提案与创新实践'},
+  {code:'HSE',label:'健康与安全管理',description:'安全规范、隐患整改与健康管理'}
+]
+
+/**
+ * 定性评价的五类推送角色。
+ * componentCode 是该角色对应的既有八维：同一批评分人不能既走既有维度又走定性评价，否则会重复打分。
+ */
+export interface QualitativePushRole{code:string;label:string;componentCode:string;enabledKey:string}
+export const qualitativePushRoles:QualitativePushRole[]=[
+  {code:'STATION_MANAGER',label:'站长',componentCode:'STATION',enabledKey:'stationEnabled'},
+  {code:'AREA_MANAGER',label:'区域经理',componentCode:'AREA_MANAGER',enabledKey:'areaManagerEnabled'},
+  {code:'SKILL_MENTOR',label:'技能导师',componentCode:'SKILL_MENTOR',enabledKey:'skillMentorEnabled'},
+  {code:'TECH_MANAGER',label:'技管导师',componentCode:'TECH_MANAGER',enabledKey:'techManagerEnabled'},
+  {code:'TRAINING_ADMIN',label:'培训管理员',componentCode:'CLASS_TEACHER',enabledKey:'classTeacherEnabled'}
+]
+
+export function qualitativePushRole(code:string){return qualitativePushRoles.find(x=>x.code===code)}
+export function qualitativeComponentLabel(code:string){return (componentLabels as Record<string,string>)[code]||code}
+
+/** 四维子权重合计（保留 2 位，避免浮点噪声）。 */
+export function qualitativeDimensionTotal(rows:Array<{weight:number|string}>|undefined|null){
+  return Number((rows||[]).reduce((sum:number,row:{weight:number|string})=>sum+Number(row.weight||0),0).toFixed(2))
+}
+
+/** 新建模板默认打开定性配置时的四维均分，仍要求用户确认后才能保存。 */
+export function defaultQualitativeDimensions(){
+  return qualitativeDimensionDefinitions.map(item=>({dimensionCode:item.code,label:item.label,weight:25}))
+}
+
+export function qualitativeRoleSelected(editor:any,roleCode:string){
+  return (editor?.qualitativeRoles||[]).some((x:any)=>x.roleCode===roleCode)
+}
+
+/** 已勾选角色 ⊆ 模板配置（保存与回显都用这一份口径）。 */
+export function qualitativeRoleLabels(editor:any){
+  return (editor?.qualitativeRoles||[]).map((x:any)=>qualitativePushRole(x.roleCode)?.label||x.roleCode)
+}
+
+/** 冲突矩阵：定性启用且勾了该角色，同时该角色对应的既有维度启用。 */
+export function qualitativeConflicts(editor:any){
+  if(!editor?.qualitativeEnabled)return [] as Array<{roleCode:string;roleLabel:string;componentCode:string;componentLabel:string}>
+  return qualitativePushRoles
+    .filter(role=>qualitativeRoleSelected(editor,role.code)&&Boolean(editor[role.enabledKey]))
+    .map(role=>({roleCode:role.code,roleLabel:role.label,componentCode:role.componentCode,componentLabel:qualitativeComponentLabel(role.componentCode)}))
+}
+
+/** 方向一：勾了定性该角色 → 对应的八维行置灰（保存前提示，后端仍会拦截）。 */
+export function componentBlockedByRole(editor:any,componentCode:string){
+  return qualitativeConflicts(editor).some(x=>x.componentCode===componentCode)
+}
+
+/** 方向二：启用了某个八维维度 → 定性里对应角色勾选框置灰。 */
+export function roleBlockedByComponent(editor:any,roleCode:string){
+  const role=qualitativePushRole(roleCode)
+  return Boolean(role&&editor?.[role.enabledKey])
+}
+
+/** 前端保存前提示；不替代后端校验，文案与后端保持一致。未启用定性评价时一律返回 null。 */
+export function qualitativeValidationError(editor:any){
+  if(!editor?.qualitativeEnabled)return null
+  const rows:Array<{weight:number|string}>=(editor.qualitativeDimensions||[]).filter((x:any)=>x&&x.dimensionCode)
+  if(rows.length!==qualitativeDimensionDefinitions.length)return '请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理'
+  if(rows.some(row=>Number(row.weight||0)<=0))return '定性评价各子项权重必须大于0'
+  const total=qualitativeDimensionTotal(rows)
+  if(total!==100)return `定性评价四项子权重合计必须为100%，当前 ${total}%`
+  if(!(editor.qualitativeRoles||[]).length)return '定性评价至少需要勾选一个推送角色，否则该维度没有评分人'
+  const conflicts=qualitativeConflicts(editor)
+  if(conflicts.length)return `无法保存：定性评价勾选的推送角色与模板中同一批评分人的既有维度同时启用，同一名员工会被重复打分。请二选一：① 关闭对应的既有维度；② 在定性评价中取消勾选对应角色。当前冲突：${conflicts.map(x=>`${x.roleLabel} → ${x.componentLabel}`).join('；')}。`
+  const dueDay=editor.qualitativeDueDay
+  if(dueDay!==null&&dueDay!==undefined&&(Number(dueDay)<1||Number(dueDay)>28))return '定性评价截止日必须为 1~28 之间的整数'
+  const k=editor.qualitativeAdjustK
+  if(k!==null&&k!==undefined&&(Number(k)<0||Number(k)>1))return '定性评价调整系数 k 必须在 0~1 之间'
+  return null
+}

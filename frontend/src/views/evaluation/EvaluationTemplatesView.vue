@@ -7,6 +7,7 @@ import {useAuthStore} from '@/stores/auth'
 import {componentDefinitions,emptyTemplate,monthText,quarterStartMonth,schemeStatus} from '@/evaluation/model'
 import {detailComponents,schemeDetailRows,templateDetailRows} from '@/evaluation/detail'
 import {periodOfRow,schemesOfPeriod,templatePayload,visibleTemplateFields} from '@/evaluation/template'
+import {componentBlockedByRole,qualitativeConflicts,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativePushRoles,qualitativeRoleSelected,qualitativeValidationError,roleBlockedByComponent} from '@/evaluation/qualitative'
 import {EXAM_MONTH_BUCKETS,examMonthBucketLabel,examOptionLabel,examSourceCode,examSourceKind,filterExamOptions} from '@/evaluation/examSource'
 import PageHeader from '@/components/evaluation/PageHeader.vue'
 import ErrorState from '@/components/evaluation/ErrorState.vue'
@@ -47,15 +48,32 @@ const applyTemplateRow=computed(()=>templates.value.find(x=>x.id===application.t
 const applyPeriod=computed(()=>periodOf(applyTemplateRow.value))
 const examWeightTotal=computed(()=>sourceWeightTotal('examSourceWeights'))
 const taskWeightTotal=computed(()=>sourceWeightTotal('taskSourceWeights'))
+const qualitativeTotal=computed(()=>qualitativeDimensionTotal(editor.qualitativeDimensions))
+const qualitativeConflictText=computed(()=>{
+  const conflicts=qualitativeConflicts(editor)
+  return conflicts.length?`同一批评分人不能既走既有维度又走定性评价，否则会重复打分。当前冲突：${conflicts.map(x=>`${x.roleLabel} → ${x.componentLabel}`).join('；')}。请二选一解决后再保存。`:''
+})
 
 function periodOf(row:any){return periodOfRow(row)}
 
 function truthy(value:any){return value===true||value===1||value==='1'}
 function resetEditor(value:any=emptyTemplate()){Object.keys(editor).forEach(key=>delete editor[key]);Object.assign(editor,value)}
 function openCreate(){editingId.value=undefined;resetEditor();editor.periodType=templatePeriod.value;editorOpen.value=true}
-function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceCode:examSourceCode(x),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]||0);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}return value}
+function fromRow(row:any){const value:any={periodType:periodOf(row),name:row.name,description:row.description||'',stationAggregationMode:row.station_aggregation_mode||'AUTO_BY_DAYS',bonusCap:Number(row.bonus_cap),deductionCap:Number(row.deduction_cap),quarterBonusCap:Number(row.quarter_bonus_cap??10),quarterDeductionCap:Number(row.quarter_deduction_cap??10),examSourceWeights:(row.examSourceWeights||[]).map((x:any)=>({sourceCode:examSourceCode(x),weight:Number(x.weight)})),taskSourceWeights:(row.taskSourceWeights||[]).map((x:any)=>({sourceId:Number(x.sourceId),weight:Number(x.weight)}))};for(const item of componentDefinitions){const prefix=item.code.toLowerCase();value[item.enabled]=truthy(row[`${prefix}_enabled`]);value[item.weight]=Number(row[`${prefix}_weight`]||0);value[item.maxScore]=Number(row[`${prefix}_max_score`]||100)}value.qualitativeAdjustK=row.qualitative_adjust_k===null||row.qualitative_adjust_k===undefined?1:Number(row.qualitative_adjust_k);value.qualitativeDueDay=row.qualitative_due_day===null||row.qualitative_due_day===undefined?null:Number(row.qualitative_due_day);value.qualitativeDimensions=(row.qualitativeDimensions||[]).map((x:any)=>({dimensionCode:x.dimensionCode,label:x.label||'',weight:Number(x.weight)}));value.qualitativeRoles=(row.qualitativeRoles||[]).map((x:any)=>({roleCode:x.roleCode,tagEnabled:truthy(x.tagEnabled)}));return value}
 function openEdit(row:any){editingId.value=row.id;resetEditor({...emptyTemplate(),...fromRow(row)});editorOpen.value=true}
-function toggle(item:any){if(!editor[item.enabled])editor[item.weight]=0;else if(Number(editor[item.weight])<=0)editor[item.weight]=10}
+function toggle(item:any){if(!editor[item.enabled])editor[item.weight]=0;else if(Number(editor[item.weight])<=0)editor[item.weight]=10;if(item.code==='QUALITATIVE')syncQualitativeDimensions()}
+/** 四维子权重没有默认值：勾上定性评价只补齐四个空行，必须由用户填写到合计 100%。 */
+function syncQualitativeDimensions(){
+  if(!editor.qualitativeEnabled){editor.qualitativeDimensions=[];editor.qualitativeRoles=[];return}
+  const existing=new Map<string,any>((editor.qualitativeDimensions||[]).map((x:any)=>[x.dimensionCode,x]))
+  editor.qualitativeDimensions=qualitativeDimensionDefinitions.map(item=>({dimensionCode:item.code,label:item.label,weight:existing.get(item.code)?.weight}))
+  editor.qualitativeRoles=editor.qualitativeRoles||[]
+}
+function qualitativeWeightOf(code:string){const row=(editor.qualitativeDimensions||[]).find((x:any)=>x.dimensionCode===code);return row?row.weight:undefined}
+function setQualitativeWeight(code:string,value:number|undefined){const row=(editor.qualitativeDimensions||[]).find((x:any)=>x.dimensionCode===code);if(row)row.weight=value}
+function roleRow(roleCode:string){return (editor.qualitativeRoles||[]).find((x:any)=>x.roleCode===roleCode)}
+function toggleQualitativeRole(roleCode:string,checked:any){const roles:any[]=editor.qualitativeRoles||[];if(checked){if(!roles.some(x=>x.roleCode===roleCode))editor.qualitativeRoles=[...roles,{roleCode,tagEnabled:false}]}else editor.qualitativeRoles=roles.filter(x=>x.roleCode!==roleCode)}
+function setQualitativeRoleTag(roleCode:string,value:any){editor.qualitativeRoles=(editor.qualitativeRoles||[]).map((x:any)=>x.roleCode===roleCode?{...x,tagEnabled:Boolean(value)}:x)}
 const loadError=ref('')
 async function load(){
   loadError.value='';loading.value=true
@@ -72,7 +90,7 @@ async function openDetail(kind:'TEMPLATE'|'SCHEME',row:any){detailKind.value=kin
 function sourceWeightTotal(key:'examSourceWeights'|'taskSourceWeights'){return Number((editor[key]||[]).reduce((sum:number,x:any)=>sum+Number(x.weight||0),0).toFixed(2))}
 function addSourceWeight(key:'examSourceWeights'|'taskSourceWeights'){editor[key].push(key==='examSourceWeights'?{sourceCode:null,weight:10}:{sourceId:null,weight:10})}
 function removeSourceWeight(key:'examSourceWeights'|'taskSourceWeights',index:number){editor[key].splice(index,1)}
-async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if(editor.taskSourceWeights.some((x:any)=>!x.sourceId)||editor.examSourceWeights.some((x:any)=>!x.sourceCode))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');if(new Set(editor.taskSourceWeights.map((x:any)=>x.sourceId)).size!==editor.taskSourceWeights.length)return ElMessage.warning('同一个任务不能重复配置权重');const examCodes=editor.examSourceWeights.map((x:any)=>examSourceCode(x));if(new Set(examCodes).size!==examCodes.length)return ElMessage.warning('同一场考试不能重复配置权重');const payload=templatePayload(editor.periodType==='QUARTER'?'QUARTER':'MONTH',editor);saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,payload);else await api.post('/evaluation/templates',payload);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
+async function save(){if(!editor.name.trim())return ElMessage.warning('请输入模板名称');if(weightTotal.value!==100)return ElMessage.warning('启用项权重合计必须为100%');const qualitativeError=qualitativeValidationError(editor);if(qualitativeError)return ElMessage.warning(qualitativeError);if(examWeightTotal.value>100||taskWeightTotal.value>100)return ElMessage.warning('任务或考试已指定权重不能超过100%');if(editor.taskSourceWeights.some((x:any)=>!x.sourceId)||editor.examSourceWeights.some((x:any)=>!x.sourceCode))return ElMessage.warning('请完整选择需要单独赋权的任务或考试');if(new Set(editor.taskSourceWeights.map((x:any)=>x.sourceId)).size!==editor.taskSourceWeights.length)return ElMessage.warning('同一个任务不能重复配置权重');const examCodes=editor.examSourceWeights.map((x:any)=>examSourceCode(x));if(new Set(examCodes).size!==examCodes.length)return ElMessage.warning('同一场考试不能重复配置权重');const payload=templatePayload(editor.periodType==='QUARTER'?'QUARTER':'MONTH',editor);saving.value=true;try{if(editingId.value)await api.put(`/evaluation/templates/${editingId.value}`,payload);else await api.post('/evaluation/templates',payload);ElMessage.success(editingId.value?'模板已更新，既有月份方案不受影响':'评价模板已创建');editorOpen.value=false;await load()}finally{saving.value=false}}
 async function copy(row:any){const id=(await api.post<any,Envelope<number>>(`/evaluation/templates/${row.id}/copy`)).data;await load();const created=templates.value.find(x=>x.id===id);if(created)openEdit(created);ElMessage.success('已复制为独立模板，请修改名称和规则')}
 async function removeTemplate(row:any){await ElMessageBox.confirm(`删除“${row.name}”后不能再用于新月份，已应用方案和历史结果不会改变。`,'删除评价模板',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});await api.delete(`/evaluation/templates/${row.id}`);ElMessage.success('模板已删除');await load()}
 function openApply(row?:any){templatePeriod.value=row?periodOf(row):templatePeriod.value;const candidates=templates.value.filter(x=>x.status==='ACTIVE'&&periodOf(x)===templatePeriod.value);application.templateId=row?.id||candidates[0]?.id||null;application.batchId=null;application.effectiveMonth=new Date().toISOString().slice(0,7);application.quarterYear=Number(new Date().toISOString().slice(0,4));application.quarterNo=Math.floor(new Date().getMonth()/3)+1;applyOpen.value=true}
@@ -141,8 +159,30 @@ onMounted(load)
         <el-form-item label="适用说明"><el-input v-model="editor.description" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="说明适用人群、评价目标和使用注意事项"/></el-form-item>
         <el-divider content-position="left">{{editor.periodType==='QUARTER'?'季度评分项':'月度评分项'}}</el-divider>
         <div class="template-component-row" style="font-size:12px;color:#8a96a8"><span>启用</span><span>评分项</span><span>本项满分</span><span>综合权重</span></div>
-        <div v-for="item in activeDefinitions" :key="item.code" class="template-component-row"><el-switch v-model="editor[item.enabled]" @change="toggle(item)"/><div><strong>{{item.label}}</strong><small class="evaluation-muted">{{item.description}}</small></div><el-input-number v-model="editor[item.maxScore]" :min="1" :max="999.99" :precision="2" controls-position="right"/><el-input-number :key="`${item.code}-${editor[item.enabled]}`" v-model="editor[item.weight]" :disabled="!editor[item.enabled]" :min="0" :max="100" :precision="2" controls-position="right"/></div>
+        <div v-for="item in activeDefinitions" :key="item.code" class="template-component-row" :class="{blocked:componentBlockedByRole(editor,item.code)}"><el-tooltip :disabled="!componentBlockedByRole(editor,item.code)" content="定性评价已勾选同一批评分人的角色，两者不能同时启用" placement="top"><span><el-switch v-model="editor[item.enabled]" :disabled="componentBlockedByRole(editor,item.code)" @change="toggle(item)"/></span></el-tooltip><div><strong>{{item.label}}</strong><small class="evaluation-muted">{{item.description}}</small></div><el-input-number v-model="editor[item.maxScore]" :min="1" :max="999.99" :precision="2" controls-position="right"/><el-input-number :key="`${item.code}-${editor[item.enabled]}`" v-model="editor[item.weight]" :disabled="!editor[item.enabled]" :min="0" :max="100" :precision="2" controls-position="right"/></div>
         <el-alert v-if="weightTotal!==100" :title="'请手动调整权重，距离100%差额：'+(100-weightTotal).toFixed(2)+'%'" type="warning" :closable="false"/><div class="template-total"><span>启用项权重合计</span><strong :class="{bad:weightTotal!==100}">{{weightTotal.toFixed(2)}}%</strong></div>
+
+        <el-divider content-position="left">定性评价（第九维）</el-divider>
+        <div v-if="!editor.qualitativeEnabled" class="evaluation-muted">未启用：不参与综合权重，也不生成评分任务。打开上方“定性评价”开关后配置四维子权重、推送角色、截止日与板块平衡系数。</div>
+        <template v-else>
+          <div class="evaluation-muted">四维子权重合计必须 100%；推送角色不能与同一批评分人的既有维度同时启用，否则保存会被拦截。</div>
+          <div class="qualitative-grid">
+            <div v-for="item in qualitativeDimensionDefinitions" :key="item.code" class="qualitative-cell"><small>{{item.label}}</small><el-input-number :model-value="qualitativeWeightOf(item.code)" :min="0.01" :max="100" :precision="2" controls-position="right" placeholder="必填" @update:model-value="setQualitativeWeight(item.code,$event)"/></div>
+          </div>
+          <div class="template-total"><span>四维子权重合计</span><strong :class="{bad:qualitativeTotal!==100}">{{qualitativeTotal.toFixed(2)}}%</strong></div>
+          <div class="qualitative-roles">
+            <div v-for="role in qualitativePushRoles" :key="role.code" class="qualitative-role-row">
+              <el-tooltip :disabled="!roleBlockedByComponent(editor,role.code)" content="该角色对应的既有维度已启用，同一批评分人会重复打分" placement="top"><span><el-checkbox :model-value="qualitativeRoleSelected(editor,role.code)" :disabled="roleBlockedByComponent(editor,role.code)" @change="toggleQualitativeRole(role.code,$event)">{{role.label}}</el-checkbox></span></el-tooltip>
+              <el-checkbox v-if="qualitativeRoleSelected(editor,role.code)" :model-value="roleRow(role.code)?.tagEnabled" @change="setQualitativeRoleTag(role.code,$event)">兼打画像标签</el-checkbox>
+            </div>
+          </div>
+          <el-alert v-if="qualitativeConflictText" :title="qualitativeConflictText" type="error" :closable="false" show-icon/>
+          <div class="evaluation-filters" style="margin-top:12px">
+            <el-form-item :label="editor.periodType==='QUARTER'?'截止日（季末月第几日）':'截止日（当月第几日）'"><el-input-number v-model="editor.qualitativeDueDay" :min="1" :max="28" :precision="0" controls-position="right"/></el-form-item>
+            <el-form-item label="板块平衡系数 k"><el-input-number v-model="editor.qualitativeAdjustK" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right"/></el-form-item>
+          </div>
+          <div class="evaluation-muted">k=1 不修正；k 越小个人分越向所属板块均值收缩，属于保序变换，不改变排名与 ABC 分档。</div>
+        </template>
         <el-form-item v-if="editor.stationEnabled&&visibleFields.includes('stationAggregationMode')" label="跨站月份的站点评价汇总方式" style="margin-top:18px">
           <el-radio-group v-model="editor.stationAggregationMode"><el-radio-button value="AUTO_BY_DAYS">按实际在站天数加权</el-radio-button><el-radio-button value="PRIMARY_STATION">仅采用在站最久站点</el-radio-button></el-radio-group>
           <div class="evaluation-muted" style="margin-top:8px">月度评分时管理员仍可针对个别员工手动调整站点占比，不会修改模板。</div>
@@ -213,4 +253,11 @@ onMounted(load)
 .detail-item small{color:#8a96a8;font-size:12px}
 .detail-item strong{color:var(--ev-text-strong);font-size:14px;font-weight:600;word-break:break-all}
 .source-weight-section{margin-top:16px;padding:16px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--app-primary-soft)}.source-weight-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:12px}.source-weight-head div{display:flex;flex-direction:column;gap:4px}.source-weight-head small{color:var(--ev-text-muted)}.source-weight-row{display:grid;grid-template-columns:minmax(220px,1fr) 150px 18px 36px;gap:8px;align-items:center;margin:8px 0}.source-weight-row .el-select{width:100%}
+.template-component-row.blocked{opacity:.55}
+.qualitative-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.qualitative-cell{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
+.qualitative-cell small{color:var(--ev-text-secondary);font-size:var(--ev-font-note)}
+.qualitative-roles{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px;padding:12px 14px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
+.qualitative-role-row{display:flex;align-items:center;gap:10px}
+@media(max-width:760px){.qualitative-grid{grid-template-columns:1fr}}
 </style>
