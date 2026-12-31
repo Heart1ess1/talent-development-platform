@@ -171,10 +171,12 @@ onMounted(load)
           </div>
           <div class="template-total"><span>四维子权重合计</span><strong :class="{bad:qualitativeTotal!==100}">{{qualitativeTotal.toFixed(2)}}%</strong></div>
           <div class="qualitative-roles">
-            <div v-for="role in qualitativePushRoles" :key="role.code" class="qualitative-role-row">
+            <div class="qualitative-roles-head"><span>推送角色</span><span class="qualitative-tag-column">含画像标签</span></div>
+            <div v-for="role in qualitativePushRoles" :key="role.code" class="qualitative-role-row" :class="{inactive:!qualitativeRoleSelected(editor,role.code)}">
               <el-tooltip :disabled="!roleBlockedByComponent(editor,role.code)" content="该角色对应的既有维度已启用，同一批评分人会重复打分" placement="top"><span><el-checkbox :model-value="qualitativeRoleSelected(editor,role.code)" :disabled="roleBlockedByComponent(editor,role.code)" @change="toggleQualitativeRole(role.code,$event)">{{role.label}}</el-checkbox></span></el-tooltip>
-              <el-checkbox v-if="qualitativeRoleSelected(editor,role.code)" :model-value="roleRow(role.code)?.tagEnabled" @change="setQualitativeRoleTag(role.code,$event)">兼打画像标签</el-checkbox>
+              <div class="qualitative-role-tags"><el-checkbox :model-value="roleRow(role.code)?.tagEnabled" :disabled="!qualitativeRoleSelected(editor,role.code)" @change="setQualitativeRoleTag(role.code,$event)">兼打画像标签</el-checkbox></div>
             </div>
+            <div class="evaluation-muted qualitative-roles-note">「含画像标签」是所选角色的附加能力：勾选他不只做四维打分，还能打正/反向画像标签；标签只进画像展示，不计分、不影响综合分与绩效分档。未勾选的角色，其标签开关置灰。</div>
           </div>
           <el-alert v-if="qualitativeConflictText" :title="qualitativeConflictText" type="error" :closable="false" show-icon/>
           <div class="evaluation-filters" style="margin-top:12px">
@@ -257,7 +259,15 @@ onMounted(load)
 .qualitative-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .qualitative-cell{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
 .qualitative-cell small{color:var(--ev-text-secondary);font-size:var(--ev-font-note)}
-.qualitative-roles{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px;padding:12px 14px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
-.qualitative-role-row{display:flex;align-items:center;gap:10px}
+.qualitative-roles{display:flex;flex-direction:column;gap:4px;margin-top:12px;padding:12px 14px;border:1px solid var(--ev-border);border-radius:var(--ev-radius-card);background:var(--ev-surface-muted)}
+.qualitative-roles-head,.qualitative-role-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,220px);align-items:center;gap:12px}
+.qualitative-roles-head{padding-bottom:6px;border-bottom:1px solid var(--ev-border);color:var(--ev-text-secondary);font-size:var(--ev-font-note)}
+.qualitative-role-row{padding:2px 0}
+.qualitative-role-row.inactive{opacity:.7}
+.qualitative-tag-column,.qualitative-role-tags{padding-left:14px;border-left:1px dashed var(--ev-border)}
+.qualitative-role-tags{display:flex;align-items:center;min-height:30px}
+.qualitative-role-tags :deep(.el-checkbox__label){font-size:var(--ev-font-note);color:var(--ev-text-secondary);font-weight:400}
+.qualitative-roles-note{margin-top:6px}
+@media(max-width:760px){.qualitative-roles-head,.qualitative-role-row{grid-template-columns:minmax(0,1fr) minmax(150px,190px)}}
 @media(max-width:760px){.qualitative-grid{grid-template-columns:1fr}}
 </style>
