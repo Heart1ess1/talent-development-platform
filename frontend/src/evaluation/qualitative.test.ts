@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {componentBlockedByRole,qualitativeConflicts,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativePushRoles,qualitativeScoreBody,qualitativeTaskRequest,qualitativeTotal,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
+import {componentBlockedByRole,qualitativeBreakdown,qualitativeBreakdownText,qualitativeConflicts,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativeProgress,qualitativePushRoles,qualitativeScoreBody,qualitativeTaskRequest,qualitativeTotal,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
 import {emptyTemplate} from './model'
 
 function editor(patch:any={}){
@@ -107,5 +107,29 @@ describe('定性评价模板配置',()=>{
     const body=qualitativeScoreBody('QUARTER',9,[{dimensionCode:'PROFESSIONAL',score:88}],'  ')
     expect(body).toEqual({taskId:9,period:'QUARTER',scores:[{dimensionCode:'PROFESSIONAL',score:88}],comment:null})
     expect(qualitativeScoreBody('MONTH',9,[],' 表现稳定 ').comment).toBe('表现稳定')
+  })
+
+  it('算分明细展示 raw / 板块均值 / k / 平衡后得分与样本数',()=>{
+    const item={code:'QUALITATIVE',rawScore:'85.00',classAverage:'87.50',sampleCount:2,adjustK:'0.30',balancedScore:'86.75',businessUnitName:'机动车',submittedCount:2,requiredCount:3}
+    expect(qualitativeBreakdownText(item)).toBe('板块 机动车 · 个人 raw 85.00 · 板块均值 87.50 · k 0.30 · 平衡后 86.75（样本 2 人）')
+    expect(qualitativeBreakdown(item)?.balancedScore).toBe(86.75)
+    expect(qualitativeBreakdown(item)?.pendingCount).toBe(1)
+    // 非定性维度不展示这套口径
+    expect(qualitativeBreakdown({code:'EXAM'})).toBeNull()
+    expect(qualitativeBreakdownText({code:'EXAM'})).toBe('')
+    // 还没有人打分：raw 与板块均值留空，进度仍显示应评人数
+    expect(qualitativeBreakdownText({code:'QUALITATIVE',businessUnitName:null,submittedCount:0,requiredCount:2})).toBe('板块 未分配板块 · 个人 raw — · 板块均值 — · k — · 平衡后 —（样本 0 人）')
+  })
+
+  it('打分进度文案为已打 N / 应评 M 与未打分人数',()=>{
+    expect(qualitativeProgress({code:'QUALITATIVE',submittedCount:2,requiredCount:3})?.text).toBe('已打 2 / 应评 3 · 1 人未打分')
+    expect(qualitativeProgress({code:'QUALITATIVE',submittedCount:3,requiredCount:3})?.text).toBe('已打 3 / 应评 3')
+    expect(qualitativeProgress({code:'QUALITATIVE',submittedCount:0,requiredCount:0})?.text).toBe('已打 0 / 应评 0')
+    expect(qualitativeProgress({code:'EXAM'})).toBeNull()
+  })
+
+  it('明细请求按周期带月或季度',()=>{
+    expect(qualitativeDetailRequest('MONTH',7,{month:'2027-12'})).toEqual({url:'/evaluation/qualitative/detail',params:{employeeId:7,period:'MONTH',month:'2027-12'}})
+    expect(qualitativeDetailRequest('QUARTER',7,{month:'2027-12',quarter:'2027-Q4'}).params).toEqual({employeeId:7,period:'QUARTER',quarter:'2027-Q4'})
   })
 })

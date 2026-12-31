@@ -8,6 +8,7 @@ import {useAuthStore} from '@/stores/auth'
 import {loadDictionaryValues,type DictionaryOption} from '@/utils/masterData'
 import {clearRoleTodos} from '@/utils/roleTodo'
 import {componentLabels,componentStatusLabels,scoreText,type ComponentCode,type ScoreComponent} from '@/evaluation/model'
+import {qualitativeBreakdownText,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeProgress} from '@/evaluation/qualitative'
 import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterFromDate,quarterKey,stationRowState,submitRequest,type QuarterInput} from '@/evaluation/panel'
 import type {EvaluationPeriod} from '@/evaluation/navigation'
 import MonthlyPerformancePanel from '@/components/MonthlyPerformancePanel.vue'
@@ -37,6 +38,8 @@ const classPositionId=ref<number|null>(null),classPositionOptions=ref<Dictionary
 const manualInputs=reactive<Record<string,ManualInput>>({})
 const adjustment=reactive({type:'BONUS',points:1,reason:''})
 const stationWeightOpen=ref(false),stationWeights=ref<any[]>([]),stationEditing=ref<Record<number,boolean>>({})
+const qualitativeDialog=reactive<{open:boolean;loading:boolean;row:any}>({open:false,loading:false,row:null})
+const qualitativeDimensionLabels=Object.fromEntries(qualitativeDimensionDefinitions.map(x=>[x.code,x.label]))
 
 const periodName=computed(()=>props.period==='quarter'?'季度':'月度')
 const keyText=computed(()=>periodKey(props.period,month.value,quarter))
@@ -106,6 +109,15 @@ async function submit(component:ScoreComponent,scopeId?:number){
   await refreshAll()
 }
 function stationState(row:Record<string,any>){return stationRowState(row,auth.user?.id)}
+/** 定性维度明细只给管理端看各评分人四维；其他角色后端只会返回本人那一条。 */
+async function openQualitativeDetail(){
+  if(!selected.value)return
+  qualitativeDialog.open=true;qualitativeDialog.loading=true;qualitativeDialog.row=null
+  const request=qualitativeDetailRequest(props.period==='quarter'?'QUARTER':'MONTH',Number(selected.value),{month:month.value,quarter:quarterKey(quarter)})
+  try{qualitativeDialog.row=(await api.get<any,Envelope<any>>(request.url,{params:request.params})).data}
+  catch(error:any){ElMessage.warning(error?.response?.data?.message||'定性评价明细加载失败')}
+  finally{qualitativeDialog.loading=false}
+}
 async function override(component:ScoreComponent){
   if(props.period==='quarter')return
   const max=Number(component.fullScore||100)
@@ -221,6 +233,13 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                   <el-button link type="primary" @click="jump(component)">前往{{component.code==='EXAM'?'考试成绩':'任务审核'}} <el-icon><Right/></el-icon></el-button>
                 </template>
 
+                <template v-else-if="component.enabled&&component.code==='QUALITATIVE'">
+                  <div class="manual-progress">{{qualitativeProgress(component)?.text||'尚未生成定性评价任务'}}</div>
+                  <p class="evaluation-muted">{{qualitativeBreakdownText(component)}}</p>
+                  <p v-if="!component.rawScore" class="evaluation-warning">{{component.missingReason||'定性评价尚无评分人提交，该维度按缺项处理'}}</p>
+                  <el-button v-else-if="canManage" link type="primary" @click="openQualitativeDetail">查看各评分人四维明细</el-button>
+                </template>
+
                 <template v-else-if="component.enabled&&isPeopleComponent(component.code)">
                   <div class="manual-progress">{{componentLabels[component.code as ComponentCode]}}提交 {{component.submittedCount||0}} / {{component.requiredCount||0}}<span v-if="component.partialScore!==null&&component.partialScore!==undefined">当前平均 {{scoreText(component.partialScore)}}</span></div>
                   <div v-for="(row,index) in component.breakdown||[]" :key="row.evaluatorId||index" class="manual-review-row">
@@ -267,6 +286,18 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
         </template>
       </main>
     </div>
+
+    <el-dialog v-model="qualitativeDialog.open" title="定性评价 · 各评分人四维明细" width="min(760px, 94vw)">
+      <div v-loading="qualitativeDialog.loading">
+        <p v-if="qualitativeDialog.row" class="evaluation-muted">{{qualitativeBreakdownText({...qualitativeDialog.row,code:'QUALITATIVE',balancedScore:qualitativeDialog.row.finalScore})}}</p>
+        <el-table :data="qualitativeDialog.row?.reviewers||[]" empty-text="尚无评分人提交">
+          <el-table-column prop="reviewerName" label="评分人" min-width="120"/>
+          <el-table-column label="四维得分" min-width="260"><template #default="s">{{(s.row.dimensions||[]).map((d:any)=>`${qualitativeDimensionLabels[d.dimensionCode]||d.dimensionCode} ${scoreText(d.score)}`).join(' · ')}}</template></el-table-column>
+          <el-table-column label="加权总分" width="100"><template #default="s"><strong>{{scoreText(s.row.totalScore)}}</strong></template></el-table-column>
+          <el-table-column prop="comment" label="评语" min-width="180"/>
+        </el-table>
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="stationWeightOpen" title="调整本员工本月站点权重" width="min(620px, 94vw)" :close-on-click-modal="false">
       <el-alert title="只影响当前员工当前月份" description="默认按实际在站天数计算。手动调整后会完整记录，恢复自动权重时将重新按模板计算。" type="info" :closable="false" show-icon/>

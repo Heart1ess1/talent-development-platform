@@ -33,6 +33,15 @@ export interface ScoreComponent{
   recordedButDisabled?:boolean
   canEvaluate?:boolean
   aggregationMode?:'AUTO_BY_DAYS'|'PRIMARY_STATION'|'MANUAL'
+  /** 定性评价（第九维）的算分口径：只放聚合值，不放其他评分人的个人打分明细。 */
+  rawScore?:number|null
+  classAverage?:number|null
+  balancedScore?:number|null
+  adjustK?:number|null
+  sampleCount?:number
+  businessUnitId?:number|null
+  businessUnitName?:string
+  pendingCount?:number
 }
 
 /** 评价模块基线为八维；定性评价（QUALITATIVE）是可选第九维，只有模板勾选 qualitative_enabled 时才参与综合权重与分级。 */

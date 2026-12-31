@@ -100,3 +100,61 @@ export function qualitativeScoreBody(period:'MONTH'|'QUARTER',taskId:number,scor
   const text=(comment||'').trim()
   return {taskId,period,scores,comment:text?text:null}
 }
+
+/** 定性维度的算分明细（方案 §6.3）：raw → 板块均值 → k 平衡 → 归一进综合分。非定性维度返回 null。 */
+export interface QualitativeBreakdown{
+  rawScore:number|null
+  classAverage:number|null
+  balancedScore:number|null
+  adjustK:number|null
+  sampleCount:number
+  businessUnitName:string
+  submittedCount:number
+  requiredCount:number
+  pendingCount:number
+}
+
+function qualitativeNumber(value:unknown){
+  if(value===null||value===undefined||value==='')return null
+  const number=Number(value)
+  return Number.isFinite(number)?number:null
+}
+
+export function qualitativeBreakdown(item:any):QualitativeBreakdown|null{
+  if(!item||item.code!=='QUALITATIVE')return null
+  const submittedCount=Number(item.submittedCount||0),requiredCount=Number(item.requiredCount||0)
+  const pending=item.pendingCount===null||item.pendingCount===undefined?Math.max(requiredCount-submittedCount,0):Number(item.pendingCount)
+  return {
+    rawScore:qualitativeNumber(item.rawScore),
+    classAverage:qualitativeNumber(item.classAverage),
+    balancedScore:qualitativeNumber(item.balancedScore??item.effectiveScore??item.sourceScore),
+    adjustK:qualitativeNumber(item.adjustK),
+    sampleCount:Number(item.sampleCount||0),
+    businessUnitName:item.businessUnitName||'未分配板块',
+    submittedCount,requiredCount,pendingCount:Math.max(pending,0)
+  }
+}
+
+/** 一句话解释分数怎么来的：板块分组 + raw + 板块均值 + k + 平衡后得分 + 样本数。 */
+export function qualitativeBreakdownText(item:any){
+  const value=qualitativeBreakdown(item)
+  if(!value)return ''
+  const score=(input:number|null)=>input===null?'—':input.toFixed(2)
+  const k=value.adjustK===null?'—':value.adjustK.toFixed(2)
+  return `板块 ${value.businessUnitName} · 个人 raw ${score(value.rawScore)} · 板块均值 ${score(value.classAverage)} · k ${k} · 平衡后 ${score(value.balancedScore)}（样本 ${value.sampleCount} 人）`
+}
+
+/** 截止前的打分进度：已打 N / 应评 M，以及还没打分的评分人数。 */
+export function qualitativeProgress(item:any){
+  const value=qualitativeBreakdown(item)
+  if(!value)return null
+  return {...value,text:`已打 ${value.submittedCount} / 应评 ${value.requiredCount}`+(value.pendingCount?` · ${value.pendingCount} 人未打分`:'')}
+}
+
+/** 定性明细接口：all 角色只拿到聚合口径，各评分人四维明细由后端按管理端权限裁剪。 */
+export function qualitativeDetailRequest(period:'MONTH'|'QUARTER',employeeId:number,key:{month?:string;quarter?:string}){
+  const params:Record<string,unknown>={employeeId,period}
+  if(period==='QUARTER')params.quarter=key.quarter
+  else params.month=key.month
+  return {url:'/evaluation/qualitative/detail',params}
+}
