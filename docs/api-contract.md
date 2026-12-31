@@ -379,8 +379,8 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/summaries/generate-month` | `evaluation:manage` | 生成月度汇总 | `month` | 生成数量 |
 | `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 按已发布季度方案生成季度汇总草稿 | `year`、`quarter` | 生成数量 |
 | `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
-| `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`waived`、`waiverReason`、`waiverScore`、`components[{code,enabled,weight,fullScore,sourceScore,effectiveScore,weightedScore}]` |
-| `PUT` | `/api/v1/evaluation/summaries/{id}/waiver` | `ADMIN` 或 `SUPER_ADMIN`（另需数据范围内员工） | 缺项豁免：为草稿写入豁免原因与人工核定总分（`final_score` 同步为核定分）；核定后结果页、绩效预览与 `/publish` 立即放行。无缺项返回 400「无缺项的成绩请通过分项评分调整」；缺 `DEFENSE` 返回 400 要求先发布答辩成绩 | `reason`（≤1000 字）、`score`（0~100，两位小数） | `id`、`status`、`final_score`、`missing_items`、`waiver_reason`、`waiver_score` |
+| `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`waived`、`waiverReason`、`waiverScore`、`components[{code,enabled,weight,fullScore,sourceScore,effectiveScore,overrideScore,weightedScore}]` |
+| `PUT` | `/api/v1/evaluation/summaries/{id}/waiver` | `evaluation:manage`（管理员 / 培训管理员，另需数据范围内员工） | 缺项豁免：为草稿写入豁免原因与人工核定总分（`final_score` 同步为核定分）；核定后结果页、绩效预览与 `/publish` 立即放行。无缺项返回 400「无缺项的成绩请通过分项评分调整」；缺 `DEFENSE` 返回 400 要求先发布答辩成绩 | `reason`（≤1000 字）、`score`（0~100，两位小数） | `id`、`status`、`final_score`、`missing_items`、`waiver_reason`、`waiver_score` |
 | `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总。缺项时要求「豁免原因 + 人工核定总分」齐备（可先调豁免端点，也可在请求里带 `waiverReason`+`overrideScore`），否则 400「存在缺失评分，必须填写豁免原因和人工核定总分」；缺 `DEFENSE` 一律拒绝 | 可选 `waiverReason`、`overrideScore`（留空表示沿用已核定的豁免结果） | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
 | `GET` | `/api/v1/evaluation/summaries/roster/export` | `evaluation:manage`（管理员 / 培训管理员），排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」导出 Excel，筛选条件与 `/summaries/roster` 完全一致；只读，不改算分与已发布数据 | 同 `/summaries/roster`：`period`、`month` 或 `quarter`，可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `.xlsx` 文件流，列顺序见下方「评价结果导出列」 |
@@ -397,6 +397,10 @@ Authorization: Bearer <token>
 4. 截止时间只挂在方案上：模板不保存默认截止时间，只在 `templates/apply` 时传 `dueAt`；草稿方案可用 `PUT /schemes/{id}/deadline` 改。
 5. 只影响新任务：`due_at` 变化不追溯更新已生成任务的 `due_at`，也不触发重算；已发布方案要延后只能对具体评分任务「调整时限／个人补评分」。
 6. `score_scheme.due_day` 停止读写（保留列不 DROP，历史值不参与任何计算）；定性评价私有截止日 `evaluation_template.qualitative_due_day` 与 `score_scheme.qualitative_due_day` 同样废弃。
+7. 方案 `due_at` **已过期**（早于当前时刻）时不再静默沿用：
+   - **自动生成**（发布方案联动、每月 1 日定时任务）回落到该周期最后一天 `23:59:59`，并在 `operation_log` 写一条 `action='DUE_AT_EXPIRED_FALLBACK'`、`target_type='SCORE_SCHEME'`、`target_id=<方案 id>` 的告警，`detail` 写明原截止时刻、回落时刻与处理建议；同一份方案同一周期一次生成只写一条。
+   - **手动生成**（`generate` / `generate-quarter` / 汇总生成）直接返回 400「方案截止时间 {原时刻} 已过期，请先重设整场截止时间后再生成」，不产生任何任务。
+   - 接口显式传入截止时刻时不参与过期判定，按操作人指定值生成。
 
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。
 
@@ -466,7 +470,7 @@ Authorization: Bearer <token>
 
 `GET /api/v1/evaluation/summaries/roster/export` 与页面筛选同口径，列顺序固定：
 
-1. 基础列：周期、工号、姓名、批次、板块、班级、评价状态、综合分、绩效等级、缺项、豁免。「豁免」列只在缺项已按豁免口径核定时输出「豁免核定 {核定分}（{豁免原因}）」，否则留空。
+1. 基础列：周期、工号、姓名、批次、板块、班级、评价状态、综合分、绩效等级、缺项、豁免、核定标注。「豁免」列只在缺项已按豁免口径核定时输出「豁免核定 {核定分}（{豁免原因}）」，否则留空。「核定标注」列列出分项人工核定的维度与核定值（如「定性评价核定 66」），多个维度用「、」分隔——九维得分列仍输出来源分，核定结果体现在综合分与这两列上。
 2. 九维成对列（顺序 `EXAM`、`TASK`、`STATION`、`SKILL_MENTOR`、`TECH_MANAGER`、`AREA_MANAGER`、`CLASS_TEACHER`、`QUALITATIVE`、`DEFENSE`）：每维两张表——「{维度}得分」「{维度}权重(%)」。
 3. 定性评价补充列：定性原始分(raw)、定性板块均值、定性调整系数k、定性平衡后得分、正向标签、反向标签。标签按方向合并去重后用「、」连接，只做展示列，不参与算分。
 
@@ -474,10 +478,12 @@ Authorization: Bearer <token>
 
 #### 分项得分字段（sourceScore，V82）
 
-- 明细与快照的分项统一用 `sourceScore` 表达来源分，导出「{维度}得分」列只读该字段，不再回退到别的键。
+- 明细与快照的分项统一用 `sourceScore` 表达来源分，导出「{维度}得分」列只读该字段。
 - `effectiveScore` 保留同值，仅用于兼容旧前端页面；等到全部页面迁移到 `sourceScore` 后再移除该字段。
 - 定性评价分项另有 `rawScore` / `classAverage` / `adjustK` / `balancedScore`，其中 `sourceScore` 等于平衡后得分。
-- 月度人工核定的组件分不体现在分项字段里，请读汇总的 `finalScore` 与分项的 `overrideScore` / `overrideReason`。
+- 月度人工核定的组件分不体现在分项字段里，请读汇总的 `finalScore` 与分项的 `overrideScore` / `overrideReason`；导出把它们写进「核定标注」列。
+- **历史兼容只针对 V4 及更早的快照**：那批行的组件对象没有 `sourceScore` 键，只有 `effectiveScore`（见 `V4__evaluation_components.sql` 回填的 `{'legacy':true,components:[{code,weight,effectiveScore}]}`）。判断方式就是「组件对象是否含 `sourceScore` 键」：键存在就严格用它的值（哪怕为 `null`，导出留空），键缺失才回退读 `effectiveScore`。新数据一律不回退。
+- 季度明细与定性明细对已发布周期始终读 `score_summary.quarter_snapshot`，并返回 `scoreSource='SNAPSHOT'|'LIVE'`；重开期间（存在更新的草稿版本）仍是 `SNAPSHOT`，另返回 `draftExists=true` 与 `notice='当前存在草稿，以下为上次发布口径'`，不会切回实时口径。
 
 ### 月度 / 季度模板分层（V64）
 

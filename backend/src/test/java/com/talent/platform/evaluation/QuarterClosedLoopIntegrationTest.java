@@ -476,8 +476,8 @@ class QuarterClosedLoopIntegrationTest {
       var head=sheet.getRow(0);
       List<String> titles=new ArrayList<>();
       for(int index=0;index<head.getLastCellNum();index++)titles.add(head.getCell(index).getStringCellValue());
-      assertThat(titles).contains("综合分","绩效等级","缺项","豁免","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
-      assertThat(titles).hasSize(11+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
+      assertThat(titles).contains("综合分","绩效等级","缺项","豁免","核定标注","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
+      assertThat(titles).hasSize(12+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
       var formatter=new DataFormatter();
       for(int rowIndex=1;rowIndex<=sheet.getLastRowNum();rowIndex++){
         var row=sheet.getRow(rowIndex);
@@ -688,5 +688,118 @@ class QuarterClosedLoopIntegrationTest {
     }
     assertThat(db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,staleSummary)).isEqualByComparingTo("85.60");
     evidence("预览后草稿 %s 的 final_score 已由 %s 刷新为 85.60",staleSummary,staleScore);
+  }
+
+  // ---------------------------------------------------------------- 7. 过期截止时间
+
+  /**
+   * 反证用例：方案 due_at 已经是过去时刻时，自动生成（方案发布/定时）必须回落到本周期最后一天 23:59:59
+   * 并留一条可检索的告警；手动生成则直接报错要求重设截止时间，不做静默兜底。
+   * 修前两条路径都会原样沿用过期时间，既不回落也不提示。
+   */
+  @Test void expiredDueAtFallsBackForAutomaticGenerationAndBlocksManualGeneration(){
+    YearMonth past=YearMonth.of(2025,11);
+    long employee=employees.get(0);
+    String dueSql="select due_at from evaluation_rating_task where employee_id=? and period_month=? and component_type='QUALITATIVE'";
+    // 发布方案属于自动生成：due_at=2025-11-10 09:00 已过期 → 任务回落到 2025-11-30 23:59:59。
+    long scheme=applyQualitativeOnlyMonthScheme("-mexp","1.00",past,LocalDateTime.of(2025,11,10,9,0,0));
+    try{
+      String due=dueText(dueSql,employee,past.atDay(1));
+      assertThat(due).isEqualTo("2025-11-30 23:59:59");
+      evidence("过期 due_at（2025-11-10 09:00）自动生成 → 任务截止 %s（回落本周期最后一天）",due);
+
+      // 告警：同一份方案 8 名员工只写一条，内容含原时刻、回落时刻与处理建议。
+      var alerts=db.queryForList("select target_id,detail from operation_log where action=? and target_type='SCORE_SCHEME' and target_id=? order by id",EvaluationAssignmentService.DUE_AT_EXPIRED_ACTION,scheme);
+      assertThat(alerts).hasSize(1);
+      String detail=String.valueOf(alerts.get(0).get("detail"));
+      assertThat(detail).contains("2025-11-10 09:00:00").contains("2025-11-30 23:59:59").contains("请尽快重设整场截止时间");
+      evidence("告警已落操作日志：action=%s detail=%s",EvaluationAssignmentService.DUE_AT_EXPIRED_ACTION,detail);
+
+      // 手动生成：直接报错且不产生任何任务（不静默改期）。
+      db.update("delete from evaluation_rating_task where period_month=?",past.atDay(1));
+      login(admin);
+      assertThatThrownBy(()->assignments.generateMonth(past,null,admin))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("已过期，请先重设整场截止时间");
+      assertThat(db.queryForObject("select count(*) from evaluation_rating_task where period_month=?",Integer.class,past.atDay(1))).isZero();
+      evidence("手动生成同一份过期方案：直接拒绝（%s），未生成任何任务","方案截止时间 2025-11-10 09:00:00 已过期，请先重设整场截止时间后再生成");
+    }finally{
+      // 手动生成会遍历全部在职员工：过期方案留在库里会让其它用例的手动生成也报错，这里清掉截止时间。
+      db.update("update score_scheme set due_at=null where id=?",scheme);
+    }
+  }
+
+  // ---------------------------------------------------------------- 8. 重开期间的明细口径
+
+  /**
+   * 反证用例：季度发布后重开（存在更新的草稿）时，明细固定展示上次发布快照并标注
+   * 「当前存在草稿，以下为上次发布口径」，不因存在草稿切回实时口径。
+   * 修前 publishedQuarterSnapshot 在发现草稿版本更新时返回 null → scoreSource 变成 LIVE。
+   */
+  @Test void quarterDetailKeepsPublishedSnapshotAfterReopen(){
+    seedExternalSources();
+    applyQuarterScheme("-qreopen","0.60",LocalDateTime.of(2027,12,20,18,0,0));
+    seedQuarterReviews(true);
+    refreshQuarterDrafts();
+    long employee=employees.get(0);
+    login(admin);
+    evaluations.publish(draftSummary(employee),new EvaluationController.PublishRequest(null,null));
+    long published=db.queryForObject("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED'",Long.class,employee,quarterKey);
+
+    Map<String,Object> publishedView=evaluations.quarterDetail(employee,quarterKey).data();
+    assertThat(publishedView.get("scoreSource")).isEqualTo("SNAPSHOT");
+    assertThat(publishedView.get("draftExists")).isEqualTo(false);
+    assertThat(publishedView.containsKey("notice")).isFalse();
+    BigDecimal publishedRaw=decimal(component(publishedView,"QUALITATIVE").get("rawScore"));
+    BigDecimal publishedFinal=decimal(publishedView.get("finalScore"));
+    evidence("发布后明细：scoreSource=%s draftExists=%s raw=%s 综合分=%s",publishedView.get("scoreSource"),publishedView.get("draftExists"),publishedRaw,publishedFinal);
+
+    // 重开：留下草稿并继续改分，明细仍固定展示上次发布口径。
+    long reopened=evaluations.reopen(published,new EvaluationController.ReopenRequest("重开核对季度明细口径")).data();
+    db.update("update qualitative_review set total_score=100,revision=revision+1 where task_type='QUARTER' and task_id=? and reviewer_user_id=?",quarterTask(employee),tagReviewerOf(employee));
+    evaluation.refreshQuarterIfPresent(employee,quarterKey);
+    Map<String,Object> afterReopen=evaluations.quarterDetail(employee,quarterKey).data();
+    assertThat(afterReopen.get("scoreSource")).isEqualTo("SNAPSHOT");
+    assertThat(afterReopen.get("draftExists")).isEqualTo(true);
+    assertThat(afterReopen.get("notice")).isEqualTo("当前存在草稿，以下为上次发布口径");
+    assertThat(decimal(component(afterReopen,"QUALITATIVE").get("rawScore"))).isEqualByComparingTo(publishedRaw);
+    assertThat(decimal(afterReopen.get("finalScore"))).isEqualByComparingTo(publishedFinal);
+
+    Map<String,Object> periodView=evaluations.periodDetail(employee,"QUARTER",null,quarterKey).data();
+    assertThat(periodView.get("scoreSource")).isEqualTo("SNAPSHOT");
+    assertThat(periodView.get("notice")).isEqualTo("当前存在草稿，以下为上次发布口径");
+
+    BigDecimal draftFinal=db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,reopened);
+    assertThat(draftFinal).isNotEqualByComparingTo(publishedFinal);
+    evidence("重开后明细仍是快照（raw=%s 综合分=%s notice=%s）；同一时刻新草稿综合分=%s",
+      component(afterReopen,"QUALITATIVE").get("rawScore"),afterReopen.get("finalScore"),afterReopen.get("notice"),draftFinal);
+  }
+
+  // ---------------------------------------------------------------- 9. 豁免权限
+
+  /**
+   * 反证用例：豁免核定与 evaluation:manage 同权限——培训管理员可核定、也能发布已核定草稿，
+   * 普通评分人 403 且不改动任何数据。修前该端点只允许 ADMIN/SUPER_ADMIN，培训管理员同样 403。
+   */
+  @Test void waiverPermissionFollowsEvaluationManage(){
+    applyQualitativeOnlyQuarterScheme("-qwv","0.60",LocalDateTime.of(2027,12,20,18,0,0));
+    long firstSummary=draftSummary(employees.get(0)),secondSummary=draftSummary(employees.get(1));
+    long trainingAdmin=user("-ta","TRAINING_ADMIN");
+
+    login(trainingAdmin);
+    var waived=evaluations.waive(firstSummary,new EvaluationController.WaiverRequest("培训管理员核定缺项",new BigDecimal("58"))).data();
+    assertThat(waived.get("status")).isEqualTo("DRAFT");
+    assertThat(decimal(waived.get("waiver_score"))).isEqualByComparingTo("58");
+    evidence("培训管理员豁免核定成功：summary=%s 核定分=58",firstSummary);
+
+    login(tagReviewerOf(employees.get(1)));
+    assertThatThrownBy(()->evaluations.waive(secondSummary,new EvaluationController.WaiverRequest("评分人越权核定",new BigDecimal("60"))))
+      .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    assertThat(db.queryForObject("select waiver_score from score_summary where id=?",BigDecimal.class,secondSummary)).isNull();
+    evidence("普通评分人豁免核定被拒（403），数据未改动");
+
+    login(trainingAdmin);
+    evaluations.publish(firstSummary,new EvaluationController.PublishRequest(null,null));
+    assertThat(db.queryForObject("select status from score_summary where id=?",String.class,firstSummary)).isEqualTo("PUBLISHED");
+    evidence("培训管理员发布已核定草稿成功：summary=%s → PUBLISHED",firstSummary);
   }
 }

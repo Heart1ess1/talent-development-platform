@@ -119,9 +119,9 @@ class EvaluationRosterExportIntegrationTest {
       var head=sheet.getRow(0);
       var titles=new ArrayList<String>();
       for(int index=0;index<head.getLastCellNum();index++)titles.add(head.getCell(index).getStringCellValue());
-      assertThat(titles).contains("综合分","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
-      // 九维 × 得分/权重 两组列 + 基础 11 列（含「豁免」） + 结尾 6 列
-      assertThat(titles).hasSize(11+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
+      assertThat(titles).contains("综合分","豁免","核定标注","定性评价得分","定性评价权重(%)","定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签");
+      // 九维 × 得分/权重 两组列 + 基础 12 列（含「豁免」「核定标注」） + 结尾 6 列
+      assertThat(titles).hasSize(12+EvaluationService.EVALUATION_COMPONENTS.size()*2+6);
 
       var row=sheet.getRow(1);
       Map<String,Integer> index=new java.util.HashMap<>();
@@ -143,5 +143,62 @@ class EvaluationRosterExportIntegrationTest {
     assertThatThrownBy(()->controller.exportRoster("MONTH",month,null,batch,null,null,null,response))
       .isInstanceOf(AccessDeniedException.class);
     assertThat(response.getContentAsByteArray()).isEmpty();
+  }
+
+  /**
+   * 反证用例：定性原始分 80 被人工核定为 66 后，导出九维得分列必须保持来源分 80，
+   * 核定值只出现在新增的「核定标注」列（定性评价核定 66），综合分按核定后的 66 输出。
+   * 修前没有该列，核定信息只能从综合分倒推。
+   */
+  @Test void exportAnnotatesManualOverrideWithoutChangingSourceScore() throws Exception{
+    login(admin);
+    evaluation.generateMonth(employee,month,evaluation.schemeFor(employee,month),null);
+    controller.override("QUALITATIVE",new EvaluationController.OverrideRequest(employee,month,new BigDecimal("66"),"板块口径调整，人工核定"));
+    long draft=db.queryForObject("select id from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT'",Long.class,employee,month.toString());
+    controller.publish(draft,new EvaluationController.PublishRequest(null,null));
+
+    var row=exportRow();
+    assertThat(row.get("定性评价得分")).isEqualTo("80");
+    assertThat(row.get("核定标注")).isEqualTo("定性评价核定 66");
+    assertThat(new BigDecimal(row.get("综合分"))).isEqualByComparingTo("66");
+  }
+
+  /**
+   * 反证用例：只有 V4 及更早的历史快照（组件没有 sourceScore 键）才回退读 effectiveScore；
+   * 新快照只要存在 sourceScore 键就严格用它，哪怕值为空也不回退。
+   */
+  @Test void historicalSnapshotFallsBackToEffectiveScoreOnlyWhenSourceScoreKeyIsMissing() throws Exception{
+    insertPublishedSummary(employee,"{\"legacy\":true,\"components\":[{\"code\":\"QUALITATIVE\",\"enabled\":true,\"weight\":100,\"effectiveScore\":88,\"weightedScore\":88}]}",new BigDecimal("88"));
+    assertThat(exportRow().get("定性评价得分")).isEqualTo("88");
+
+    db.update("update score_summary set component_snapshot=cast(? as json) where employee_id=? and summary_type='MONTH' and period_key=?",
+      "{\"components\":[{\"code\":\"QUALITATIVE\",\"enabled\":true,\"weight\":100,\"sourceScore\":null,\"effectiveScore\":99}]}",employee,month.toString());
+    assertThat(exportRow().get("定性评价得分")).isEmpty();
+  }
+
+  /** 直接落一份已发布汇总（模拟历史导入的旧快照），跳过后台算分链路。 */
+  private void insertPublishedSummary(long target,String snapshot,BigDecimal finalScore){
+    db.update("insert into score_summary(employee_id,summary_type,period_key,version,status,final_score,component_snapshot) values(?,'MONTH',?,1,'PUBLISHED',?,cast(? as json))",target,month.toString(),finalScore,snapshot);
+  }
+
+  /** 导出后按工号取出测试员工那一行。 */
+  private Map<String,String> exportRow() throws Exception{
+    var response=new MockHttpServletResponse();
+    controller.exportRoster("MONTH",month,null,batch,null,null,null,response);
+    try(var book=new XSSFWorkbook(new ByteArrayInputStream(response.getContentAsByteArray()))){
+      var sheet=book.getSheetAt(0);
+      var head=sheet.getRow(0);
+      List<String> titles=new ArrayList<>();
+      for(int index=0;index<head.getLastCellNum();index++)titles.add(head.getCell(index).getStringCellValue());
+      var formatter=new DataFormatter();
+      for(int rowIndex=1;rowIndex<=sheet.getLastRowNum();rowIndex++){
+        var row=sheet.getRow(rowIndex);
+        if(row==null)continue;
+        Map<String,String> item=new java.util.LinkedHashMap<>();
+        for(int index=0;index<titles.size();index++)item.put(titles.get(index),formatter.formatCellValue(row.getCell(index)));
+        if((tag+"-01").equals(item.get("工号")))return item;
+      }
+    }
+    throw new IllegalStateException("导出结果里没有找到测试员工");
   }
 }

@@ -410,6 +410,10 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 20. **整场统一截止时间（V81）**：`score_scheme.due_at`（DATETIME，可空）是「整场」口径——同一方案本期生成的**所有**评分任务（含定性评价）共用一个 `due_at`，取的是**具体年月日时分**，不再有「当月第 N 日 / 季末月第 N 日」的相对语义。优先级：接口显式传参（日历窗口）> 方案 `due_at` > 本周期最后一天 `23:59:59` 兜底。落点是 `EvaluationAssignmentService.dueOf(scheme,month,explicit)`（按员工方案在循环内算，不要退回循环外的一次性 `effectiveDue`）。
 21. **模板不保存默认截止时间**：`evaluation_template` 不再写 `qualitative_due_day`，截止时刻只在 `POST /evaluation/templates/apply` 传 `dueAt` 落到方案上；草稿改截止时刻走 `PUT /evaluation/schemes/{id}/deadline`（仅 `DRAFT`，已发布返回 400 引导去「调整时限／个人补评分」）。`evaluation_template.qualitative_due_day`、`score_scheme.qualitative_due_day` 与 `score_scheme.due_day` 都是**停用列**：停止读写、保留不 DROP，任何新代码不要再引用。
 22. **`due_at` 只影响新任务**：改方案截止时刻不会追溯更新已生成任务的 `due_at`，也不触发重算；`EvaluationAutomationService` 生成任务时传 `null`，让方案 `due_at` 生效，显式窗口仍由调用方传入。
+23. **过期 `due_at` 的两条路径**：`dueOf` 现在区分自动/手动（第 4 个参数 `automatic`）。自动生成（`EvaluationAutomationService` 的两处调用）遇到已过期方案 `due_at` 回落到周期末并写 `operation_log` 告警（`DUE_AT_EXPIRED_FALLBACK`，一次生成一份方案只写一条）；手动生成（`EvaluationAssignmentController`）直接抛 400 要求重设截止时间，不要给它加兜底——否则又回到「静默改期」。
+24. **豁免核定的统一判定**在 `EvaluationWaiverRules`，权限是 `evaluation:manage`（管理员 / 培训管理员），不要退回 `requireAdmin()`；预览（`MonthlyPerformanceService` / `QuarterlyPerformanceService`）、逐份发布、结果页 `waived`、导出「豁免」列全部调用同一套方法。
+25. **季度明细的正式口径固定读快照**：`quarterDetailView` / `qualitativeDetail` 对已发布周期只读 `quarter_snapshot`，重开期间（存在草稿版本）仍是 `SNAPSHOT`，靠 `draftExists` + `notice` 提示「当前存在草稿，以下为上次发布口径」；不要再按「是否存在更新草稿」切回实时口径。
+26. **`sourceScore` 的历史兼容边界**：只有 V4 及更早快照的组件对象缺 `sourceScore` 键时才回退 `effectiveScore`（判断依据是键是否存在，不是值是否为空）；新快照有键就严格用值，导出不做其它兜底。
 
 ## 10. 当前未完成 / 待办
 

@@ -358,7 +358,7 @@ public class EvaluationController {
     if("QUARTER".equals(period)){
       if(quarter==null)throw new BusinessException(400,"请选择季度");
       requireQuarterEmployee(employeeId,quarter);
-      return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
+      return ApiResponse.ok(quarterDetailView(employeeId,quarter));
     }
     if(month==null)throw new BusinessException(400,"请选择月份");
     requireEvaluationEmployee(employeeId,month);
@@ -379,13 +379,15 @@ public class EvaluationController {
       requireEvaluationEmployee(employeeId,month);
       detail=qualitative.detail(period,employeeId,month,null);
     }
-    // 已发布季度的定性口径取快照，避免明细变化影响正式成绩展示；草稿仍实时计算。
+    // 已发布季度的定性口径取快照，避免明细变化影响正式成绩展示；重开期间同样固定展示上次发布口径。
     Map<String,Object> quarterComponent="QUARTER".equals(period)?publishedQuarterComponent(employeeId,quarter,"QUALITATIVE"):null;
     if(quarterComponent!=null){
       detail.put("rawScore",quarterComponent.get("rawScore"));detail.put("classAverage",quarterComponent.get("classAverage"));
       detail.put("adjustK",quarterComponent.get("adjustK"));detail.put("finalScore",quarterComponent.get("balancedScore"));
       detail.put("sampleCount",quarterComponent.get("sampleCount"));detail.put("submittedCount",quarterComponent.get("submittedCount"));
       detail.put("requiredCount",quarterComponent.get("requiredCount"));detail.put("scoreSource","SNAPSHOT");
+      boolean quarterDraft=quarterDraftExists(employeeId,quarter);
+      detail.put("draftExists",quarterDraft);if(quarterDraft)detail.put("notice",QUARTER_DRAFT_NOTICE);
     }else detail.put("scoreSource","LIVE");
     if(!SecurityUtils.current().can(Permissions.EVALUATION_MANAGE)){
       long reviewerId=SecurityUtils.current().id();
@@ -535,32 +537,38 @@ public class EvaluationController {
   }
 
   /**
-   * 季度明细口径：已发布周期读 `score_summary.quarter_snapshot`（正式成绩不再随明细变化）；
-   * 草稿或重开后的新版本仍实时计算。`scoreSource` 明确告诉调用方读到的是快照还是实时值。
+   * 季度明细口径：已发布周期读 `score_summary.quarter_snapshot`（正式成绩不再随明细变化），
+   * 重开期间同样固定展示上次发布的快照，只用 `draftExists`/`notice` 说明「以下是上次发布口径」；
+   * 从未发布过的季度按实时计算。`scoreSource` 明确告诉调用方读到的是快照还是实时值。
    */
   private Map<String,Object> quarterDetailView(long employeeId,String quarter){
     Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
+    boolean draftExists=quarterDraftExists(employeeId,quarter);
     if(snapshot==null){
       Map<String,Object> live=service.quarterDetail(employeeId,quarter);
-      live.put("scoreSource","LIVE");
+      live.put("scoreSource","LIVE");live.put("draftExists",draftExists);
       return live;
     }
     Map<String,Object> detail=new LinkedHashMap<>(snapshot);
     detail.put("employeeId",employeeId);detail.put("locked",true);detail.put("period","QUARTER");detail.put("periodKey",quarter);
-    detail.put("scoreSource","SNAPSHOT");
+    detail.put("scoreSource","SNAPSHOT");detail.put("draftExists",draftExists);
+    if(draftExists)detail.put("notice",QUARTER_DRAFT_NOTICE);
     return detail;
   }
 
-  /**
-   * 已发布季度快照：只在该季度没有更新的草稿版本（即未重开/未重新生成）时返回，
-   * 重开后的新草稿仍按实时口径展示，避免管理员在明细页看到旧快照。
-   */
+  /** 已发布后重开（或重新生成）会留下草稿版本：明细仍展示上次发布快照，提示语固定一句。 */
+  static final String QUARTER_DRAFT_NOTICE="当前存在草稿，以下为上次发布口径";
+
+  private boolean quarterDraftExists(long employeeId,String quarter){
+    Integer count=db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Integer.class,employeeId,quarter);
+    return count!=null&&count>0;
+  }
+
+  /** 已发布季度快照：无论是否重开，正式明细都取最近一次 PUBLISHED 版本的快照。 */
   @SuppressWarnings("unchecked")
   private Map<String,Object> publishedQuarterSnapshot(long employeeId,String quarter){
-    var rows=db.queryForList("select cast(s.quarter_snapshot as char) snapshot,s.version from score_summary s where s.employee_id=? and s.summary_type='QUARTER' and s.period_key=? and s.status='PUBLISHED' order by s.version desc limit 1",employeeId,quarter);
+    var rows=db.queryForList("select cast(s.quarter_snapshot as char) snapshot from score_summary s where s.employee_id=? and s.summary_type='QUARTER' and s.period_key=? and s.status='PUBLISHED' order by s.version desc limit 1",employeeId,quarter);
     if(rows.isEmpty()||rows.get(0).get("snapshot")==null)return null;
-    Integer draftVersion=db.queryForObject("select coalesce(max(version),0) from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Integer.class,employeeId,quarter);
-    if(draftVersion!=null&&draftVersion>number(rows.get(0).get("version")))return null;
     try{return json.readValue(String.valueOf(rows.get(0).get("snapshot")),new TypeReference<LinkedHashMap<String,Object>>(){});}
     catch(Exception ignored){return null;}
   }
@@ -641,6 +649,7 @@ public class EvaluationController {
     List<List<String>> headers=new ArrayList<>();
     for(String title:List.of("周期","工号","姓名","批次","板块","班级","评价状态","综合分","绩效等级","缺项"))headers.add(List.of(title));
     headers.add(List.of("豁免"));
+    headers.add(List.of("核定标注"));
     for(String code:EvaluationService.EVALUATION_COMPONENTS){String label=EXPORT_COMPONENT_LABELS.getOrDefault(code,code);headers.add(List.of(label+"得分"));headers.add(List.of(label+"权重(%)"));}
     for(String title:List.of("定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签"))headers.add(List.of(title));
     var data=new ArrayList<List<Object>>();
@@ -655,6 +664,7 @@ public class EvaluationController {
       Collections.addAll(line,periodKey,row.get("employeeNo"),row.get("employeeName"),row.get("batchName"),row.get("businessUnitName"),row.get("className"),
         EXPORT_STATUS_LABELS.getOrDefault(String.valueOf(row.get("status")),String.valueOf(row.get("status"))),row.get("finalScore"),row.get("grade"),row.get("missingItems"));
       line.add(Boolean.TRUE.equals(row.get("waived"))?"豁免核定 "+row.get("waiverScore")+"（"+row.get("waiverReason")+"）":"");
+      line.add(overrideAnnotation(components));
       for(String code:EvaluationService.EVALUATION_COMPONENTS){
         Map<String,Object> component=components.getOrDefault(code,Map.of());
         line.add(component.get("sourceScore"));line.add(component.get("weight"));
@@ -730,8 +740,9 @@ public class EvaluationController {
   }
 
   /**
-   * 快照分项统一成 `sourceScore`（推荐字段）：`effectiveScore` 保留同值只为兼容旧前端，
-   * 不再回退到 `rawScore` 之类别的键，避免不同周期读到不同字段。
+   * 快照分项统一成 `sourceScore`（推荐字段）：`effectiveScore` 保留同值只为兼容旧前端。
+   * <p>历史兼容只针对 V4 及更早的快照：那批行的组件对象没有 `sourceScore` 键，只有 `effectiveScore`；
+   * 判断方式就是「组件对象是否含 sourceScore 键」——键存在就严格用它的值（哪怕为空），新数据一律不兜底。
    */
   private List<Map<String,Object>> rosterComponents(Object snapshot){
     if(!(snapshot instanceof Map<?,?> map)||!(map.get("components") instanceof List<?> components))return List.of();
@@ -743,22 +754,47 @@ public class EvaluationController {
       item.put("enabled",component.get("enabled"));
       item.put("weight",component.get("weight"));
       item.put("fullScore",component.get("fullScore")!=null?component.get("fullScore"):component.get("maxScore"));
-      Object source=component.get("sourceScore");
+      Object source=snapshotSourceScore(component);
       item.put("sourceScore",source);item.put("effectiveScore",source);
+      item.put("overrideScore",component.get("overrideScore"));
       item.put("weightedScore",component.get("weightedScore"));
       result.add(item);
     }
     return result;
   }
 
+  /** V4 及更早快照没有 sourceScore 键时才回退读 effectiveScore；新数据严格以 sourceScore 为准。 */
+  private Object snapshotSourceScore(Map<?,?> component){
+    if(component.containsKey("sourceScore"))return component.get("sourceScore");
+    return component.get("effectiveScore");
+  }
+
   /**
-   * 缺项豁免：管理员为草稿写明豁免原因与人工核定总分。
+   * 分项人工核定标注：九维得分列仍输出来源分，核定值只在本列写明（例如「定性评价核定 66.00」），
+   * 综合分与「豁免」列继续体现核定结果。
+   */
+  private String overrideAnnotation(Map<String,Map<String,Object>> components){
+    var parts=new ArrayList<String>();
+    for(String code:EvaluationService.EVALUATION_COMPONENTS){
+      Map<String,Object> component=components.get(code);
+      if(component==null)continue;
+      BigDecimal override=decimal(component.get("overrideScore"));
+      if(override==null)continue;
+      BigDecimal source=decimal(component.get("sourceScore"));
+      if(source!=null&&override.compareTo(source)==0)continue;
+      parts.add(EXPORT_COMPONENT_LABELS.getOrDefault(code,code)+"核定 "+override.stripTrailingZeros().toPlainString());
+    }
+    return String.join("；",parts);
+  }
+
+  /**
+   * 缺项豁免：评价管理（管理员 / 培训管理员）为草稿写明豁免原因与人工核定总分。
    * 预览与发布共用同一条判定，因此核定后季度/月度绩效的「一键预览」可以直接放行。
    */
   @PutMapping("/summaries/{id}/waiver")
   @Transactional
   public ApiResponse<Map<String,Object>> waive(@PathVariable Long id,@Valid @RequestBody WaiverRequest q){
-    requireAdmin();
+    permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
     String summaryType=String.valueOf(summary.get("summary_type"));
     if(!Set.of("MONTH","QUARTER").contains(summaryType))throw new BusinessException(400,"不支持的汇总类型");
@@ -798,7 +834,6 @@ public class EvaluationController {
     BigDecimal waiverScore=EvaluationWaiverRules.waiverScore(decimal(summary.get("waiver_score")),decimal(summary.get("revision_override_score")),summary.get("status"),decimal(summary.get("final_score")));
     if(!EvaluationWaiverRules.publishable(missing,waiverReason,waiverScore))throw new BusinessException(400,EvaluationWaiverRules.BLOCKER);
     if(EvaluationWaiverRules.defenseMissing(missing))throw new BusinessException(400,"QUARTER".equals(summaryType)?"请先发布季度答辩成绩，再发布季度评价":"请先发布答辩成绩，再发布月度评价");
-    if(!EvaluationWaiverRules.complete(missing))requireAdmin();
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     db.update("update score_summary set status='PUBLISHED',final_score=coalesce(?,final_score),published_at=now() where id=?",waiverScore,id);
     if("QUARTER".equals(summaryType))quarterPerformance.syncSummaryPublished(((Number)summary.get("employee_id")).longValue(),String.valueOf(summary.get("period_key")));
