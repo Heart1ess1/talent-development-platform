@@ -63,7 +63,7 @@ export function emptyTemplate(){return {
   defenseEnabled:false,defenseWeight:0,defenseMaxScore:100,
   quarterMonth1Weight:33.33,quarterMonth2Weight:33.33,quarterMonth3Weight:33.34,
   bonusCap:10,deductionCap:10,quarterBonusCap:10,quarterDeductionCap:10,
-  examSourceWeights:[] as Array<{sourceId:number|null;weight:number}>,
+  examSourceWeights:[] as Array<{sourceCode:string|null;weight:number}>,
   taskSourceWeights:[] as Array<{sourceId:number|null;weight:number}>
 }}
 

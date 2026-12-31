@@ -251,13 +251,14 @@ public class ExamController {
     var before=rows.get(0);String name=String.valueOf(before.get("name"));String status=String.valueOf(before.get("status"));
     int assignments=examCount("select count(*) from exam_assignment where plan_id=?",id);
     int attempts=examCount("select count(*) from exam_attempt where plan_id=?",id);
-    var templateRefs=db.queryForList("select t.name from evaluation_template_source_weight w join evaluation_template t on t.id=w.template_id where w.component_type='EXAM' and w.source_id=? and t.status<>'DELETED' order by t.name",String.class,id);
-    var schemeRefs=db.queryForList("select concat(coalesce(t.name,concat('评分方案#',s.id)),'（',case when s.period_type='MONTH' then date_format(s.effective_month,'%Y-%m') else s.effective_quarter end,'）') from score_scheme_source_weight w join score_scheme s on s.id=w.scheme_id left join evaluation_template t on t.id=s.template_id where w.component_type='EXAM' and w.source_id=? and s.status<>'DELETED' order by 1",String.class,id);
+    // 权重表按 source_kind 区分在线考试（PLAN）与历史导入考试（LEGACY），两者 id 会撞号，引用判定必须限定 PLAN。
+    var templateRefs=db.queryForList("select t.name from evaluation_template_source_weight w join evaluation_template t on t.id=w.template_id where w.component_type='EXAM' and w.source_kind='PLAN' and w.source_id=? and t.status<>'DELETED' order by t.name",String.class,id);
+    var schemeRefs=db.queryForList("select concat(coalesce(t.name,concat('评分方案#',s.id)),'（',case when s.period_type='MONTH' then date_format(s.effective_month,'%Y-%m') else s.effective_quarter end,'）') from score_scheme_source_weight w join score_scheme s on s.id=w.scheme_id left join evaluation_template t on t.id=s.template_id where w.component_type='EXAM' and w.source_kind='PLAN' and w.source_id=? and s.status<>'DELETED' order by 1",String.class,id);
     String blocked=ExamDeletionPolicy.blockingReason(name,status,assignments,attempts,templateRefs,schemeRefs);
     if(blocked!=null)throw new BusinessException(409,blocked);
-    // 已软删的评价模板／评分方案不再作为计分口径，其残留引用行随考试一并清理，避免留下指向不存在考试的悬空权重。
-    db.update("delete from evaluation_template_source_weight where component_type='EXAM' and source_id=? and template_id in (select id from evaluation_template where status='DELETED')",id);
-    db.update("delete from score_scheme_source_weight where component_type='EXAM' and source_id=? and scheme_id in (select id from score_scheme where status='DELETED')",id);
+    // 已软删的评价模板／评分方案不再作为计分口径，其残留引用行随考试一并清理，避免留下指向不存在考试的悬空权重；清理同样只针对 PLAN，不能误删同号 LEGACY 考试。
+    db.update("delete from evaluation_template_source_weight where component_type='EXAM' and source_kind='PLAN' and source_id=? and template_id in (select id from evaluation_template where status='DELETED')",id);
+    db.update("delete from score_scheme_source_weight where component_type='EXAM' and source_kind='PLAN' and source_id=? and scheme_id in (select id from score_scheme where status='DELETED')",id);
     db.update("delete from exam_assignment where plan_id=?",id);
     db.update("delete from exam_plan_target_batch where plan_id=?",id);
     db.update("delete from exam_plan_target_business_unit where plan_id=?",id);

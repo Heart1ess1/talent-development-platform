@@ -358,6 +358,7 @@ ROLE_TEST_DB_URL              多角色、人员台账
 PORTRAIT_TEST_DB_URL          画像考试名次
 ASSIGNMENT_TEST_DB_URL        课程场次安排
 STATION_IMPORT_TEST_DB_URL    站长/区域经理批量导入
+EXAM_DELETE_TEST_DB_URL       考试删除的跨来源（PLAN/LEGACY）校验
 ```
 
 示例（务必用一次性库，不要指向生产或本地开发库）：

@@ -13,8 +13,9 @@ final class EvaluationRules {
 
   record WeightedItem(boolean enabled, BigDecimal weight) {}
   record WeightedScore(boolean enabled, BigDecimal weight, BigDecimal score) {}
-  record SourceScore(Long sourceId, BigDecimal scorePercent) {}
-  record WeightedSource(Long sourceId, BigDecimal scorePercent, BigDecimal weight, BigDecimal contribution) {}
+  /** 明细来源用来源编码标识（如 PLAN:16、LEGACY:16、TASK:5），避免不同来源 id 撞号后互相覆盖权重。 */
+  record SourceScore(String sourceCode, BigDecimal scorePercent) {}
+  record WeightedSource(String sourceCode, BigDecimal scorePercent, BigDecimal weight, BigDecimal contribution) {}
 
   static void validateComponentWeights(List<WeightedItem> items) {
     if (items.stream().noneMatch(WeightedItem::enabled)) throw new BusinessException(400, "至少启用一个评分项");
@@ -42,10 +43,10 @@ final class EvaluationRules {
       throw new BusinessException(400,"季度答辩启用时权重须大于0且不超过100%，关闭时须为0");
   }
 
-  static void validateSourceWeights(Map<Long,BigDecimal> weights) {
+  static void validateSourceWeights(Map<String,BigDecimal> weights) {
     BigDecimal total=BigDecimal.ZERO;
     for (var entry:weights.entrySet()) {
-      if(entry.getKey()==null||entry.getValue()==null||entry.getValue().compareTo(BigDecimal.ZERO)<=0)
+      if(entry.getKey()==null||entry.getKey().isBlank()||entry.getValue()==null||entry.getValue().compareTo(BigDecimal.ZERO)<=0)
         throw new BusinessException(400,"任务或考试明细权重必须大于0");
       total=total.add(entry.getValue());
     }
@@ -53,24 +54,24 @@ final class EvaluationRules {
       throw new BusinessException(400,"任务或考试已指定权重不能超过100%");
   }
 
-  static List<WeightedSource> allocateSourceWeights(List<SourceScore> sources, Map<Long,BigDecimal> configured) {
+  static List<WeightedSource> allocateSourceWeights(List<SourceScore> sources, Map<String,BigDecimal> configured) {
     if(sources.isEmpty())return List.of();
-    Map<Long,BigDecimal> matched=new LinkedHashMap<>();
-    for(SourceScore source:sources)if(configured.containsKey(source.sourceId()))matched.put(source.sourceId(),configured.get(source.sourceId()));
+    Map<String,BigDecimal> matched=new LinkedHashMap<>();
+    for(SourceScore source:sources)if(configured.containsKey(source.sourceCode()))matched.put(source.sourceCode(),configured.get(source.sourceCode()));
     BigDecimal explicit=matched.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add);
-    long unspecified=sources.stream().filter(x->!matched.containsKey(x.sourceId())).count();
+    long unspecified=sources.stream().filter(x->!matched.containsKey(x.sourceCode())).count();
     BigDecimal fallback=unspecified==0?BigDecimal.ZERO:new BigDecimal("100").subtract(explicit).max(BigDecimal.ZERO)
       .divide(BigDecimal.valueOf(unspecified),8,RoundingMode.HALF_UP);
     var result=new ArrayList<WeightedSource>();
     for(SourceScore source:sources){
-      BigDecimal weight=matched.getOrDefault(source.sourceId(),fallback);
+      BigDecimal weight=matched.getOrDefault(source.sourceCode(),fallback);
       if(unspecified==0&&explicit.compareTo(BigDecimal.ZERO)>0)
         weight=weight.multiply(new BigDecimal("100")).divide(explicit,8,RoundingMode.HALF_UP);
       if(unspecified==0&&explicit.compareTo(BigDecimal.ZERO)==0)
         weight=new BigDecimal("100").divide(BigDecimal.valueOf(sources.size()),8,RoundingMode.HALF_UP);
       BigDecimal contribution=source.scorePercent()==null||weight.compareTo(BigDecimal.ZERO)==0?null:
         source.scorePercent().multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
-      result.add(new WeightedSource(source.sourceId(),source.scorePercent(),weight,contribution));
+      result.add(new WeightedSource(source.sourceCode(),source.scorePercent(),weight,contribution));
     }
     return result;
   }
