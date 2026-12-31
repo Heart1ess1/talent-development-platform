@@ -24,7 +24,7 @@ describe('评价维度基线八维，定性评价为可选第九维',()=>{
     expect(value.qualitativeEnabled).toBe(false)
     expect(value.qualitativeWeight).toBe(0)
     expect(value.qualitativeAdjustK).toBe(1)
-    expect(value.qualitativeDueDay).toBeNull()
+    expect(Object.keys(value)).not.toContain('qualitativeDueDay')
     expect(value.qualitativeDimensions).toEqual([])
     expect(value.qualitativeRoles).toEqual([])
     const total=value.examWeight+value.taskWeight+value.stationWeight+value.skillMentorWeight+value.techManagerWeight+value.areaManagerWeight+value.classTeacherWeight+value.qualitativeWeight+value.defenseWeight

@@ -43,25 +43,26 @@ public class EvaluationAssignmentService {
   /** 系统/方案发布场景可显式指定操作人，避免依赖登录上下文。 */
   @Transactional
   public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator){
-    LocalDateTime effectiveDue=dueAt==null?month.atEndOfMonth().atTime(23,59,59):dueAt;
     int created=0;
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
+      // 整场统一截止时间：显式传参优先，其次方案 due_day，最后月末兜底。
+      LocalDateTime due=dueOf(scheme,month,dueAt);
       if(enabled(scheme,"STATION"))for(var station:evaluation.stationPeriods(employeeId,month)){
-        created+=createTask(employeeId,month,"STATION",station.stationId(),effectiveDue,operator,stationManagerIds(station.stationId()));
+        created+=createTask(employeeId,month,"STATION",station.stationId(),due,operator,stationManagerIds(station.stationId()));
       }
       // 技能导师取档案 skill_mentor_user_id，技管老师取档案 mentor_user_id，区域经理按当期在站站点的管辖范围。
-      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createTask(employeeId,month,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
-      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createTask(employeeId,month,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
-      if(enabled(scheme,"AREA_MANAGER"))created+=createTask(employeeId,month,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(evaluation.stationPeriods(employeeId,month).stream().map(EvaluationService.StationPeriod::stationId).toList()));
+      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createTask(employeeId,month,"SKILL_MENTOR",0,due,operator,defaults);}
+      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createTask(employeeId,month,"TECH_MANAGER",0,due,operator,defaults);}
+      if(enabled(scheme,"AREA_MANAGER"))created+=createTask(employeeId,month,"AREA_MANAGER",0,due,operator,areaManagerIds(evaluation.stationPeriods(employeeId,month).stream().map(EvaluationService.StationPeriod::stationId).toList()));
       // 班主任评价：员工所在班级绑定的培训管理员（training_admin_class_scope）。
-      if(enabled(scheme,"CLASS_TEACHER"))created+=createTask(employeeId,month,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
-      // 定性评价：按方案勾选的角色逐个解析，一人多角色只留一条 reviewer（LinkedHashSet 去重）。
+      if(enabled(scheme,"CLASS_TEACHER"))created+=createTask(employeeId,month,"CLASS_TEACHER",0,due,operator,classTeacherIds(employee.get("class_id")));
+      // 定性评价：按方案勾选的角色逐个解析，一人多角色只留一条 reviewer（LinkedHashSet 去重）；截止时间与其它维度一致。
       if(enabled(scheme,QUALITATIVE)){
         Set<Long> stations=new LinkedHashSet<>();
         for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
-        created+=createTask(employeeId,month,QUALITATIVE,0,qualitativeDue(scheme,month,effectiveDue),operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,stations)));
+        created+=createTask(employeeId,month,QUALITATIVE,0,due,operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,stations)));
       }
     }
     for(String component:COMPONENT_ORDER)reapplyScopeRules(month,component,operator);
@@ -72,31 +73,32 @@ public class EvaluationAssignmentService {
   @Transactional
   public int generateQuarter(String key,LocalDateTime dueAt,long operator){
     YearMonth start=EvaluationService.quarterStart(key),end=EvaluationService.quarterEnd(key);
-    LocalDateTime effectiveDue=dueAt==null?end.atEndOfMonth().atTime(23,59,59):dueAt;
     int created=0;
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.quarterSchemeFor(employeeId,key);}catch(BusinessException ignored){continue;}
+      // 季度方案的 due_day 落在季末月：显式传参优先，其次方案 due_day，最后季末月末兜底。
+      LocalDateTime due=dueOf(scheme,end,dueAt);
       if(enabled(scheme,"STATION")){
         Set<Long> stations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
         for(Long stationId:stations){
-          created+=createQuarterTask(employeeId,key,"STATION",stationId,effectiveDue,operator,stationManagerIds(stationId));
+          created+=createQuarterTask(employeeId,key,"STATION",stationId,due,operator,stationManagerIds(stationId));
         }
       }
-      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createQuarterTask(employeeId,key,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
-      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createQuarterTask(employeeId,key,"TECH_MANAGER",0,effectiveDue,operator,defaults);}
+      if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createQuarterTask(employeeId,key,"SKILL_MENTOR",0,due,operator,defaults);}
+      if(enabled(scheme,"TECH_MANAGER")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("mentor_user_id"));created+=createQuarterTask(employeeId,key,"TECH_MANAGER",0,due,operator,defaults);}
       if(enabled(scheme,"AREA_MANAGER")){
         Set<Long> stations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
-        created+=createQuarterTask(employeeId,key,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(stations));
+        created+=createQuarterTask(employeeId,key,"AREA_MANAGER",0,due,operator,areaManagerIds(stations));
       }
-      if(enabled(scheme,"CLASS_TEACHER"))created+=createQuarterTask(employeeId,key,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
-      // 定性评价：季度独立打分，站点取整季在站站点集合，截止日按季末月第 N 日。
+      if(enabled(scheme,"CLASS_TEACHER"))created+=createQuarterTask(employeeId,key,"CLASS_TEACHER",0,due,operator,classTeacherIds(employee.get("class_id")));
+      // 定性评价：季度独立打分，站点取整季在站站点集合，截止时间与其它维度一致。
       if(enabled(scheme,QUALITATIVE)){
         Set<Long> qualitativeStations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))qualitativeStations.add(period.stationId());
-        created+=createQuarterTask(employeeId,key,QUALITATIVE,0,qualitativeDue(scheme,end,effectiveDue),operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,qualitativeStations)));
+        created+=createQuarterTask(employeeId,key,QUALITATIVE,0,due,operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,qualitativeStations)));
       }
     }
     return created;
@@ -139,10 +141,14 @@ public class EvaluationAssignmentService {
     return ids;
   }
 
-  /** 定性截止日：模板配置了 1~28 就取该月第 N 日 23:59:59（季度取季末月），否则沿用方案统一截止时间。 */
-  private LocalDateTime qualitativeDue(Map<String,Object> scheme,YearMonth month,LocalDateTime fallback){
-    Object configured=scheme.get("qualitative_due_day");
-    if(!(configured instanceof Number value))return fallback;
+  /**
+   * 整场统一截止时间：接口显式传入的截止时间优先；其次方案配置的 due_day（月度=当月第 N 日、季度=季末月第 N 日）；
+   * 都没有时取该周期末 23:59:59 兜底。历史方案 due_day 为空，行为与改造前一致。
+   */
+  static LocalDateTime dueOf(Map<String,Object> scheme,YearMonth month,LocalDateTime explicit){
+    if(explicit!=null)return explicit;
+    Object configured=scheme==null?null:scheme.get("due_day");
+    if(!(configured instanceof Number value))return month.atEndOfMonth().atTime(23,59,59);
     int day=Math.min(Math.max(value.intValue(),1),month.lengthOfMonth());
     return month.atDay(day).atTime(23,59,59);
   }

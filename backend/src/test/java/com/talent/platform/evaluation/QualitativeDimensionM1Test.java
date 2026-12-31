@@ -42,7 +42,7 @@ class QualitativeDimensionM1Test {
     scheme.put("qualitative_weight",new BigDecimal("0.00"));
     scheme.put("qualitative_max_score",new BigDecimal("100.00"));
     scheme.put("qualitative_adjust_k",new BigDecimal("1.00"));
-    scheme.put("qualitative_due_day",null);
+    scheme.put("due_day",null);
     return scheme;
   }
 

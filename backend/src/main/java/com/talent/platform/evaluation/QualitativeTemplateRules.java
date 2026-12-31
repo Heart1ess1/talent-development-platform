@@ -58,17 +58,12 @@ final class QualitativeTemplateRules {
   }
 
   /** 单次完整校验：未勾选定性评价时直接放行（旧模板行为不变）。 */
-  static void validate(boolean qualitativeEnabled,List<DimensionWeight> dimensions,List<String> roles,Map<String,Boolean> componentEnabled,Integer dueDay,BigDecimal adjustK){
+  static void validate(boolean qualitativeEnabled,List<DimensionWeight> dimensions,List<String> roles,Map<String,Boolean> componentEnabled,BigDecimal adjustK){
     if(!qualitativeEnabled)return;
-    validateDueDay(dueDay);
     validateAdjustK(adjustK);
     validateDimensions(dimensions);
     validateRoles(roles);
     validateConflicts(roles,componentEnabled);
-  }
-
-  static void validateDueDay(Integer dueDay){
-    if(dueDay!=null&&(dueDay<1||dueDay>28))throw new BusinessException(400,"定性评价截止日必须为 1~28 之间的整数（月度取当月第 N 日，季度取季末月第 N 日）");
   }
 
   static void validateAdjustK(BigDecimal adjustK){

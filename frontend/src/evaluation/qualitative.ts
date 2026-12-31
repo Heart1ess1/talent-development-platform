@@ -73,8 +73,6 @@ export function qualitativeValidationError(editor:any){  if(!editor?.qualitative
   if(!(editor.qualitativeRoles||[]).length)return '定性评价至少需要勾选一个推送角色，否则该维度没有评分人'
   const conflicts=qualitativeConflicts(editor)
   if(conflicts.length)return `无法保存：定性评价勾选的推送角色与模板中同一批评分人的既有维度同时启用，同一名员工会被重复打分。请二选一：① 关闭对应的既有维度；② 在定性评价中取消勾选对应角色。当前冲突：${conflicts.map(x=>`${x.roleLabel} → ${x.componentLabel}`).join('；')}。`
-  const dueDay=editor.qualitativeDueDay
-  if(dueDay!==null&&dueDay!==undefined&&(Number(dueDay)<1||Number(dueDay)>28))return '定性评价截止日必须为 1~28 之间的整数'
   const k=editor.qualitativeAdjustK
   if(k!==null&&k!==undefined&&(Number(k)<0||Number(k)>1))return '定性评价调整系数 k 必须在 0~1 之间'
   return null

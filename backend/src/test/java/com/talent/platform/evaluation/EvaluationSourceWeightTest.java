@@ -154,6 +154,6 @@ class EvaluationSourceWeightTest {
         false, zero, hundred,
         false, zero, hundred,
         false, zero, hundred,
-        false, zero, hundred, new BigDecimal("1.00"), null, List.of(), List.of());
+        false, zero, hundred, new BigDecimal("1.00"), List.of(), List.of());
   }
 }

@@ -15,7 +15,6 @@ function editor(patch:any={}){
       {dimensionCode:'HSE',label:'健康与安全管理',weight:25}
     ],
     qualitativeRoles:[{roleCode:'STATION_MANAGER',tagEnabled:false}],
-    qualitativeDueDay:10,
     qualitativeAdjustK:1,
     ...patch
   }
@@ -36,7 +35,7 @@ describe('定性评价模板配置',()=>{
   })
 
   it('未勾选定性评价时一律不校验，也不置灰',()=>{
-    const disabled=editor({qualitativeEnabled:false,qualitativeDimensions:[],qualitativeRoles:[],stationEnabled:true,qualitativeDueDay:31,qualitativeAdjustK:9})
+    const disabled=editor({qualitativeEnabled:false,qualitativeDimensions:[],qualitativeRoles:[],stationEnabled:true,qualitativeAdjustK:9})
     expect(qualitativeValidationError(disabled)).toBeNull()
     expect(qualitativeConflicts(disabled)).toEqual([])
     expect(componentBlockedByRole(disabled,'STATION')).toBe(false)
@@ -82,11 +81,7 @@ describe('定性评价模板配置',()=>{
     expect(componentBlockedByRole(editor({stationEnabled:false}),'STATION')).toBe(false)
   })
 
-  it('截止日与调整系数在范围内才通过',()=>{
-    expect(qualitativeValidationError(editor({qualitativeDueDay:1}))).toBeNull()
-    expect(qualitativeValidationError(editor({qualitativeDueDay:28}))).toBeNull()
-    expect(qualitativeValidationError(editor({qualitativeDueDay:0}))).toContain('1~28')
-    expect(qualitativeValidationError(editor({qualitativeDueDay:29}))).toContain('1~28')
+  it('板块平衡系数 k 在 0~1 之间才通过',()=>{
     expect(qualitativeValidationError(editor({qualitativeAdjustK:0}))).toBeNull()
     expect(qualitativeValidationError(editor({qualitativeAdjustK:1}))).toBeNull()
     expect(qualitativeValidationError(editor({qualitativeAdjustK:-0.1}))).toContain('0~1')

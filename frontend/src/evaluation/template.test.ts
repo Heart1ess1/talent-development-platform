@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {emptyTemplate} from './model'
-import {schemesOfPeriod,templatePayload,visibleTemplateFields} from './template'
+import {dueDayText,schemesOfPeriod,templatePayload,visibleTemplateFields} from './template'
 
 describe('模板配置按周期严格分开',()=>{
   it('月度模板提交不包含季度专属字段',()=>{
@@ -41,5 +41,16 @@ describe('模板配置按周期严格分开',()=>{
     const schemes=[{id:1,period_type:'MONTH'},{id:2,period_type:'QUARTER'},{id:3}]
     expect(schemesOfPeriod(schemes,'MONTH').map(x=>x.id)).toEqual([1,3])
     expect(schemesOfPeriod(schemes,'QUARTER').map(x=>x.id)).toEqual([2])
+  })
+
+  it('整场截止日只描述方案，留空按周期末兜底',()=>{
+    expect(dueDayText('MONTH',null)).toBe('月末（默认）')
+    expect(dueDayText('QUARTER',undefined)).toBe('季末月末（默认）')
+    expect(dueDayText('MONTH',10)).toBe('当月第 10 日')
+    expect(dueDayText('QUARTER',28)).toBe('季末月第 28 日')
+    expect(dueDayText('MONTH','')).toBe('月末（默认）')
+    // 模板本身不保存截止日：截止日只在应用模板时作为方案参数提交。
+    expect(Object.keys(emptyTemplate())).not.toContain('qualitativeDueDay')
+    expect(Object.keys(emptyTemplate())).not.toContain('dueDay')
   })
 })

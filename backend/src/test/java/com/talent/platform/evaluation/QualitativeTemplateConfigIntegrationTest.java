@@ -58,7 +58,6 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select qualitative_enabled from evaluation_template where id=?",Boolean.class,template)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("40");
     assertThat(db.queryForObject("select qualitative_adjust_k from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("1.00");
-    assertThat(db.queryForObject("select qualitative_due_day from evaluation_template where id=?",Integer.class,template)).isEqualTo(10);
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,template)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=? and tag_enabled=true",Integer.class,template)).isEqualTo(1);
 
@@ -71,7 +70,6 @@ class QualitativeTemplateConfigIntegrationTest {
     evaluations.updateTemplate(template,request(tag,false,BigDecimal.ZERO,List.of(),List.of(),false,new BigDecimal("100")));
     assertThat(db.queryForObject("select qualitative_enabled from evaluation_template where id=?",Boolean.class,template)).isFalse();
     assertThat(db.queryForObject("select qualitative_weight from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
-    assertThat(db.queryForObject("select qualitative_due_day from evaluation_template where id=?",Integer.class,template)).isNull();
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,template)).isZero();
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,template)).isZero();
 
@@ -82,12 +80,12 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,copy)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,copy)).isEqualTo(2);
 
-    // 应用成方案：方案快照与方案子表都要带上定性配置。
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false));
+    // 应用成方案：方案快照与方案子表都要带上定性配置；整场截止日只在应用时落到方案上。
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,20));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,copy);
     assertThat(db.queryForObject("select qualitative_enabled from score_scheme where id=?",Boolean.class,scheme)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("40");
-    assertThat(db.queryForObject("select qualitative_due_day from score_scheme where id=?",Integer.class,scheme)).isEqualTo(10);
+    assertThat(db.queryForObject("select due_day from score_scheme where id=?",Integer.class,scheme)).isEqualTo(20);
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_dimension where scheme_id=?",Integer.class,scheme)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_role where scheme_id=?",Integer.class,scheme)).isEqualTo(2);
     assertThat((List<?>)evaluations.scheme(scheme).data().get("qualitativeDimensions")).hasSize(4);
@@ -122,7 +120,7 @@ class QualitativeTemplateConfigIntegrationTest {
       false,zero,hundred,
       null,null,null,hundred,hundred,null,null,"MONTH",hundred,hundred,
       false,zero,hundred,false,zero,hundred,false,zero,hundred,false,zero,hundred,
-      qualitativeEnabled,qualitativeWeight,hundred,BigDecimal.ONE,10,dimensions,roles);
+      qualitativeEnabled,qualitativeWeight,hundred,BigDecimal.ONE,dimensions,roles);
   }
 
   private static List<EvaluationController.QualitativeDimensionRequest> dims(String... weights){

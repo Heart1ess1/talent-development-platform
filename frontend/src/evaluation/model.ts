@@ -71,7 +71,7 @@ export function emptyTemplate(){return {
   areaManagerEnabled:true,areaManagerWeight:15,areaManagerMaxScore:100,
   classTeacherEnabled:false,classTeacherWeight:0,classTeacherMaxScore:100,
   defenseEnabled:false,defenseWeight:0,defenseMaxScore:100,
-  qualitativeEnabled:false,qualitativeWeight:0,qualitativeMaxScore:100,qualitativeAdjustK:1 as number|null,qualitativeDueDay:null as number|null,
+  qualitativeEnabled:false,qualitativeWeight:0,qualitativeMaxScore:100,qualitativeAdjustK:1 as number|null,
   qualitativeDimensions:[] as Array<{dimensionCode:string;label:string;weight:number}>,
   qualitativeRoles:[] as Array<{roleCode:string;tagEnabled:boolean}>,
   quarterMonth1Weight:33.33,quarterMonth2Weight:33.33,quarterMonth3Weight:33.34,
