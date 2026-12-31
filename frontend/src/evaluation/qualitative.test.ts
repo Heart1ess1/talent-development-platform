@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {componentBlockedByRole,qualitativeBreakdown,qualitativeBreakdownText,qualitativeConflicts,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativeProgress,qualitativePushRoles,qualitativeScoreBody,qualitativeTaskRequest,qualitativeTotal,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
+import {componentBlockedByRole,qualitativeBreakdown,qualitativeBreakdownText,qualitativeConflicts,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeDimensionText,qualitativeDimensionTotal,qualitativePortraitRequest,qualitativePortraitText,qualitativeProgress,qualitativePushRoles,qualitativeScoreBody,qualitativeTagBody,qualitativeTagCatalogRequest,qualitativeTagLimit,qualitativeTagsOfKind,qualitativeTagSummary,qualitativeTaskRequest,qualitativeTotal,qualitativeValidationError,roleBlockedByComponent,type QualitativeTag} from './qualitative'
 import {emptyTemplate} from './model'
 
 function editor(patch:any={}){
@@ -131,5 +131,37 @@ describe('定性评价模板配置',()=>{
   it('明细请求按周期带月或季度',()=>{
     expect(qualitativeDetailRequest('MONTH',7,{month:'2027-12'})).toEqual({url:'/evaluation/qualitative/detail',params:{employeeId:7,period:'MONTH',month:'2027-12'}})
     expect(qualitativeDetailRequest('QUARTER',7,{month:'2027-12',quarter:'2027-Q4'}).params).toEqual({employeeId:7,period:'QUARTER',quarter:'2027-Q4'})
+  })
+
+  it('标签按方向分开取，正反互不互斥且各上限5',()=>{
+    const tags:QualitativeTag[]=[{tagItemId:1,tagKind:'POSITIVE',label:'主动担当'},{tagItemId:2,tagKind:'NEGATIVE',label:'安全待加强'},{tagItemId:3,tagKind:'POSITIVE',label:'服务意识强'}]
+    expect(qualitativeTagsOfKind(tags,'POSITIVE')).toEqual([1,3])
+    expect(qualitativeTagsOfKind(tags,'NEGATIVE')).toEqual([2])
+    expect(qualitativeTagsOfKind(null,'POSITIVE')).toEqual([])
+    expect(qualitativeTagLimit).toBe(5)
+  })
+
+  it('标签提交体带方向，空数组表示清空，且不带任何分数',()=>{
+    expect(qualitativeTagBody('MONTH',9,[1,3],[2])).toEqual({taskId:9,period:'MONTH',tags:[{tagKind:'POSITIVE',tagItemId:1},{tagKind:'POSITIVE',tagItemId:3},{tagKind:'NEGATIVE',tagItemId:2}]})
+    expect(qualitativeTagBody('QUARTER',9,[],[]).tags).toEqual([])
+    expect(Object.keys(qualitativeTagBody('MONTH',9,[1],[]))).not.toContain('scores')
+  })
+
+  it('标签维护与画像请求走 evaluation 侧接口',()=>{
+    expect(qualitativeTagCatalogRequest()).toEqual({url:'/evaluation/qualitative/tags',params:{includeDisabled:true}})
+    expect(qualitativePortraitRequest(7)).toEqual({url:'/evaluation/qualitative/portrait',params:{employeeId:7,limit:6}})
+  })
+
+  it('画像区块把同一标签的多个来源合并，保留评分人',()=>{
+    const merged=qualitativeTagSummary([{tagItemId:1,label:'主动担当',reviewerName:'张站长'},{tagItemId:1,label:'主动担当',reviewerName:'李导师'},{tagItemId:2,label:'服务意识强',reviewerName:'张站长'}])
+    expect(merged.map(x=>x.text)).toEqual(['主动担当（张站长、李导师）','服务意识强（张站长）'])
+    expect(qualitativeTagSummary(null)).toEqual([])
+  })
+
+  it('画像一行说明与四维均分按固定顺序展示',()=>{
+    expect(qualitativePortraitText({businessUnitName:'机动车',rawScore:'85.00',classAverage:'87.50',adjustK:'0.30',finalScore:'86.75',sampleCount:2}))
+      .toBe('板块 机动车 · 个人 raw 85.00 · 板块均值 87.50 · k 0.30 · 平衡后 86.75（样本 2 人）')
+    const dimensions=[{dimensionCode:'HSE',score:'88.00'},{dimensionCode:'PROFESSIONAL',score:'90'}]
+    expect(qualitativeDimensionText(dimensions)).toEqual(['专业技术 90.00','现场服务 —','改善创新 —','健康与安全管理 88.00'])
   })
 })

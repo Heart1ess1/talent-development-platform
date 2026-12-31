@@ -5,7 +5,7 @@ import {Calendar,Check,Clock,EditPen,Refresh} from '@element-plus/icons-vue'
 import {ElMessage} from 'element-plus'
 import {api,type Envelope} from '@/api'
 import {componentLabels,scoreText,type ComponentCode} from '@/evaluation/model'
-import {qualitativeDimensionDefinitions,qualitativeScoreBody,qualitativeTaskRequest,qualitativeTotal} from '@/evaluation/qualitative'
+import {qualitativeDimensionDefinitions,qualitativeScoreBody,qualitativeTagBody,qualitativeTagLimit,qualitativeTagsOfKind,qualitativeTaskRequest,qualitativeTotal} from '@/evaluation/qualitative'
 import {useAuthStore} from '@/stores/auth'
 import EmptyState from '@/components/evaluation/EmptyState.vue'
 import PageHeader from '@/components/evaluation/PageHeader.vue'
@@ -30,10 +30,15 @@ async function load(){
   finally{loading.value=false}
 }
 
-const qualitative=reactive({open:false,loading:false,submitting:false,row:null as any,view:null as any,scores:{} as Record<string,number|null>,comment:''})
+const qualitative=reactive({open:false,loading:false,submitting:false,row:null as any,view:null as any,scores:{} as Record<string,number|null>,comment:'',positive:[] as number[],negative:[] as number[]})
 const qualitativeTotalScore=computed(()=>qualitative.view?qualitativeTotal((qualitative.view.dimensions||[]).map((x:any)=>({score:qualitative.scores[x.dimensionCode],weight:x.weight}))):null)
 const qualitativeReady=computed(()=>qualitativeTotalScore.value!==null)
 const canSubmitQualitative=computed(()=>Boolean(qualitative.view?.submittable))
+const canTag=computed(()=>Boolean(qualitative.view?.tagEnabled)&&canSubmitQualitative.value)
+const positiveTagOptions=computed(()=>positiveTagCatalog(qualitative.view))
+const negativeTagOptions=computed(()=>negativeTagCatalog(qualitative.view))
+function positiveTagCatalog(view:any){return (view?.availableTags||[]).filter((x:any)=>x.tagKind==='POSITIVE')}
+function negativeTagCatalog(view:any){return (view?.availableTags||[]).filter((x:any)=>x.tagKind==='NEGATIVE')}
 
 function score(row:any){
   if(row.component_type==='QUALITATIVE')return openQualitative(row)
@@ -41,12 +46,13 @@ function score(row:any){
 }
 
 async function openQualitative(row:any){
-  qualitative.open=true;qualitative.loading=true;qualitative.row=row;qualitative.view=null;qualitative.comment='';qualitative.scores={}
+  qualitative.open=true;qualitative.loading=true;qualitative.row=row;qualitative.view=null;qualitative.comment='';qualitative.scores={};qualitative.positive=[];qualitative.negative=[]
   try{
     const request=qualitativeTaskRequest(period.value,Number(row.id))
     const view=(await api.get<any,Envelope<any>>(request.url,{params:request.params})).data
     qualitative.view=view;qualitative.comment=view.comment||''
     for(const dimension of view.dimensions||[])qualitative.scores[dimension.dimensionCode]=dimension.score===null||dimension.score===undefined?null:Number(dimension.score)
+    qualitative.positive=qualitativeTagsOfKind(view.myTags,'POSITIVE');qualitative.negative=qualitativeTagsOfKind(view.myTags,'NEGATIVE')
   }catch(error:any){ElMessage.error(error?.response?.data?.message||'定性评价任务加载失败');qualitative.open=false}
   finally{qualitative.loading=false}
 }
@@ -54,10 +60,14 @@ async function openQualitative(row:any){
 async function submitQualitative(){
   if(!qualitative.view)return
   if(!qualitativeReady.value)return ElMessage.warning('请完整填写四项得分')
+  if(qualitative.positive.length>qualitativeTagLimit||qualitative.negative.length>qualitativeTagLimit)return ElMessage.warning(`正向、反向标签各最多选择 ${qualitativeTagLimit} 个`)
   qualitative.submitting=true
   try{
+    const taskId=Number(qualitative.row.id)
     const scores=(qualitative.view.dimensions||[]).map((x:any)=>({dimensionCode:x.dimensionCode,score:Number(qualitative.scores[x.dimensionCode])}))
-    await api.put('/evaluation/qualitative/task/scores',qualitativeScoreBody(period.value,Number(qualitative.row.id),scores,qualitative.comment))
+    await api.put('/evaluation/qualitative/task/scores',qualitativeScoreBody(period.value,taskId,scores,qualitative.comment))
+    // 标签只挂在本次评分记录上，不影响四维得分与综合分；无标签能力的角色不调用该接口。
+    if(qualitative.view.tagEnabled)await api.put('/evaluation/qualitative/task/tags',qualitativeTagBody(period.value,taskId,qualitative.positive,qualitative.negative))
     ElMessage.success('定性评价已提交');qualitative.open=false;await load()
   }finally{qualitative.submitting=false}
 }
@@ -114,7 +124,13 @@ watch([period,month,quarter,status,component],load);onMounted(load)
           </div>
           <div class="template-total"><span>加权总分（满分 100）</span><strong>{{qualitativeTotalScore===null?'待填完整':qualitativeTotalScore.toFixed(2)}}</strong></div>
           <el-input v-model="qualitative.comment" type="textarea" :rows="3" maxlength="1000" show-word-limit :disabled="!canSubmitQualitative" placeholder="填写评价事实、表现与改进建议（非必填）"/>
-          <p class="qualitative-hint">{{qualitative.view.tagEnabled?'你具备标签能力，标签功能在后续版本开放。':'你当前只做四维打分。'}}</p>
+          <div v-if="qualitative.view.tagEnabled" class="qualitative-tags">
+            <div class="qualitative-tags-head"><strong>画像标签（非必填，不影响分数）</strong><span>正向、反向各最多 {{qualitativeTagLimit}} 个</span></div>
+            <div class="qualitative-tag-row"><span>正向标签</span><el-select v-model="qualitative.positive" multiple filterable :disabled="!canTag" :multiple-limit="qualitativeTagLimit" placeholder="如：主动担当、服务意识强"><el-option v-for="tag in positiveTagOptions" :key="tag.tagItemId" :label="tag.label" :value="tag.tagItemId"/></el-select></div>
+            <div class="qualitative-tag-row"><span>反向标签</span><el-select v-model="qualitative.negative" multiple filterable :disabled="!canTag" :multiple-limit="qualitativeTagLimit" placeholder="如：安全规范待加强"><el-option v-for="tag in negativeTagOptions" :key="tag.tagItemId" :label="tag.label" :value="tag.tagItemId"/></el-select></div>
+            <p v-if="!positiveTagOptions.length&&!negativeTagOptions.length" class="qualitative-hint">标签库尚未维护，请联系培训管理员在「定性评价标签」中新增后再打标签。</p>
+          </div>
+          <p class="qualitative-hint">{{qualitative.view.tagEnabled?'你具备标签能力：标签按评分人挂在本条评分记录上，只进画像展示。':'你当前只做四维打分。'}}</p>
         </template>
       </div>
       <template #footer><el-button @click="qualitative.open=false">取消</el-button><el-button type="primary" :loading="qualitative.submitting" :disabled="!canSubmitQualitative||!qualitativeReady" @click="submitQualitative">提交定性评价</el-button></template>
@@ -125,5 +141,10 @@ watch([period,month,quarter,status,component],load);onMounted(load)
 <style scoped>
 .my-task-filters{display:flex;gap:10px;margin-bottom:14px}.my-task-filters .el-select{width:180px}.my-task-list article{display:grid;grid-template-columns:minmax(210px,1.1fr) minmax(170px,.8fr) minmax(220px,1fr) 150px;gap:18px;align-items:center;padding:17px 0;border-bottom:1px solid var(--ev-border)}.my-task-list article.overdue{margin:0 -12px;padding:17px 12px;border-radius:8px;background:var(--ev-danger-soft)}.task-person{display:flex;gap:10px;align-items:center}.task-person>span{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:11px;color:var(--app-primary);background:var(--app-primary-soft);font-weight:700}.task-person strong,.task-person p,.task-scope strong,.task-scope span,.task-scope p,.task-progress span,.task-progress small,.task-due{display:block}.task-person small{color:var(--ev-text-muted);font-weight:400}.task-person p,.task-scope span,.task-scope p,.task-progress small,.task-due{margin:4px 0 0;color:var(--ev-text-muted);font-size:14px}.task-scope p{overflow:hidden;max-width:260px;text-overflow:ellipsis;white-space:nowrap}.task-progress .el-progress{margin:7px 0}.task-action{text-align:right}.task-action .el-button{width:100%;margin-top:9px}
 .qualitative-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:12px}.qualitative-head small{color:var(--ev-text-muted);font-weight:400}.qualitative-head span{color:var(--ev-text-muted);font-size:14px}.qualitative-dimensions{margin:14px 0}.qualitative-dimension{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--ev-border)}.qualitative-dimension span strong,.qualitative-dimension span small{display:block}.qualitative-dimension span small{margin-top:3px;color:var(--ev-text-muted);font-size:13px}.template-total{display:flex;justify-content:space-between;align-items:center;margin:7px 0 14px;font-weight:700}.qualitative-hint{margin:10px 0 0;color:var(--ev-text-muted);font-size:13px}
+.qualitative-tags{margin-top:14px;padding:12px 14px;border:1px solid var(--ev-border);border-radius:9px;background:var(--app-page-bg)}
+.qualitative-tags-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.qualitative-tags-head strong{font-size:14px}.qualitative-tags-head span{color:var(--ev-text-muted);font-size:13px}
+.qualitative-tag-row{display:grid;grid-template-columns:74px minmax(0,1fr);gap:10px;align-items:center;margin-bottom:9px}
+.qualitative-tag-row>span{color:#606060;font-size:14px}
 @media(max-width:1050px){.my-task-list article{grid-template-columns:1fr 1fr}.task-action{text-align:left}}@media(max-width:650px){.my-task-filters{display:grid}.my-task-filters .el-select{width:100%}.my-task-list article{grid-template-columns:1fr}}
 </style>

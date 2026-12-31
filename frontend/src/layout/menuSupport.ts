@@ -32,7 +32,8 @@ export function evaluationMenuItems(can:MenuPermission,employee:boolean,role?:st
     {to:'/evaluation/config/templates',label:'评价模板与方案',group:EVALUATION_GROUP_CONFIG}
   )
   if(can('evaluation:manage'))children.push(
-    {to:'/evaluation/config/adjustment-categories',label:'加减分类别与规则',group:EVALUATION_GROUP_CONFIG}
+    {to:'/evaluation/config/adjustment-categories',label:'加减分类别与规则',group:EVALUATION_GROUP_CONFIG},
+    {to:'/evaluation/config/qualitative-tags',label:'定性评价标签',group:EVALUATION_GROUP_CONFIG}
   )
   if(can('evaluation:view'))children.push(
     {to:'/evaluation/run',label:'本期任务',group:EVALUATION_GROUP_RUN},

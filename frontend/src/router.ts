@@ -37,6 +37,7 @@ const routes:RouteRecordRaw[]=[
     // 评价 · 配置：模板与方案、加减分类别与规则
     {path:'evaluation/config/templates',component:()=>import('@/views/evaluation/EvaluationTemplatesView.vue'),meta:{permission:'evaluation:view',title:'评价模板与方案'}},
     {path:'evaluation/config/adjustment-categories',component:()=>import('@/views/evaluation/AdjustmentCategoriesView.vue'),meta:{permission:'evaluation:manage',title:'加减分类别与规则'}},
+    {path:'evaluation/config/qualitative-tags',component:()=>import('@/views/evaluation/QualitativeTagSettingsView.vue'),meta:{permission:'evaluation:manage',title:'定性评价标签'}},
     // 评价 · 执行：本期任务、评价打分、加减分任务、评分人例外、答辩
     {path:'evaluation/run',component:()=>import('@/views/evaluation/EvaluationWorkbenchView.vue'),meta:{permission:'evaluation:view',title:'本期任务'}},
     {path:'evaluation/run/scoring',component:()=>import('@/views/evaluation/EvaluationCenterView.vue'),meta:{permission:'evaluation:view',title:'评价打分'}},

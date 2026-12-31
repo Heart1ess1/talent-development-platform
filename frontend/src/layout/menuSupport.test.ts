@@ -9,8 +9,8 @@ const perms=(...codes:string[])=>(permission:string)=>codes.includes(permission)
 describe('综合评价菜单分组',()=>{
   it('管理员菜单按配置 / 执行 / 结果 / 我的四类活动分段，每项职责单一',()=>{
     const items=evaluationMenuItems(perms('evaluation:view','evaluation:manage','evaluation:submit'),false)
-    expect(items.map(item=>item.label)).toEqual(['评价模板与方案','加减分类别与规则','本期任务','评价打分','加减分任务','评分人例外','答辩','结果中心','加减分明细','修订与重开','我的评分（待办）'])
-    expect(items.filter(item=>item.group===EVALUATION_GROUP_CONFIG).map(item=>item.label)).toEqual(['评价模板与方案','加减分类别与规则'])
+    expect(items.map(item=>item.label)).toEqual(['评价模板与方案','加减分类别与规则','定性评价标签','本期任务','评价打分','加减分任务','评分人例外','答辩','结果中心','加减分明细','修订与重开','我的评分（待办）'])
+    expect(items.filter(item=>item.group===EVALUATION_GROUP_CONFIG).map(item=>item.label)).toEqual(['评价模板与方案','加减分类别与规则','定性评价标签'])
     expect(items.filter(item=>item.group===EVALUATION_GROUP_RUN).map(item=>item.label)).toEqual(['本期任务','评价打分','加减分任务','评分人例外','答辩'])
     expect(items.filter(item=>item.group===EVALUATION_GROUP_RESULT).map(item=>item.label)).toEqual(['结果中心','加减分明细','修订与重开'])
     expect(items.filter(item=>item.group===EVALUATION_GROUP_MINE).map(item=>item.label)).toEqual(['我的评分（待办）'])
@@ -20,9 +20,10 @@ describe('综合评价菜单分组',()=>{
     const items=evaluationMenuItems(perms('evaluation:view','evaluation:manage'),false)
     expect(showsGroupTitle(items,0)).toBe(true)
     expect(showsGroupTitle(items,1)).toBe(false)
-    expect(showsGroupTitle(items,2)).toBe(true)
-    expect(showsGroupTitle(items,3)).toBe(false)
+    expect(showsGroupTitle(items,2)).toBe(false)
+    expect(showsGroupTitle(items,3)).toBe(true)
     expect(showsGroupTitle(items,4)).toBe(false)
+    expect(showsGroupTitle(items,5)).toBe(false)
   })
 
   it('只有查看权限时不出现管理项，评分人只看到待办',()=>{

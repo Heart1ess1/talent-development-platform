@@ -158,3 +158,66 @@ export function qualitativeDetailRequest(period:'MONTH'|'QUARTER',employeeId:num
   else params.month=key.month
   return {url:'/evaluation/qualitative/detail',params}
 }
+
+/**
+ * 画像标签：正/反向各最多 5 个、正反不互斥、非必填，且完全不影响分数（方案 §7）。
+ * 谁能打由模板里该角色的 tag_enabled 决定，后端在提交时二次校验。
+ */
+export const qualitativeTagLimit=5
+export type QualitativeTagKind='POSITIVE'|'NEGATIVE'
+export interface QualitativeTag{tagItemId:number;tagKind:QualitativeTagKind;label:string}
+export interface QualitativeTagSource{tagItemId:number;label:string;reviewerName?:string|null}
+
+export function qualitativeTagsOfKind(tags:Array<Partial<QualitativeTag>>|undefined|null,kind:QualitativeTagKind){
+  return (tags||[]).filter(x=>x.tagKind===kind&&x.tagItemId!=null).map(x=>Number(x.tagItemId))
+}
+
+/** 提交体：tags 为空数组表示清空该评分人的标签；标签不影响四维得分。 */
+export function qualitativeTagBody(period:'MONTH'|'QUARTER',taskId:number,positive:number[],negative:number[]){
+  const tags=[...positive.map(tagItemId=>({tagKind:'POSITIVE',tagItemId})),...negative.map(tagItemId=>({tagKind:'NEGATIVE',tagItemId}))]
+  return {taskId,period,tags}
+}
+
+/** 标签维护：培训管理员走 evaluation:manage 的专用接口，不放开 master:manage。 */
+export function qualitativeTagCatalogRequest(includeDisabled=true){
+  return {url:'/evaluation/qualitative/tags',params:{includeDisabled}}
+}
+
+/** 画像「综合评价」页的定性评价与标签（按周期倒序，员工本人只看已发布周期）。 */
+export function qualitativePortraitRequest(employeeId:number,limit=6){
+  return {url:'/evaluation/qualitative/portrait',params:{employeeId,limit}}
+}
+
+/** 一行说明某个周期的定性得分怎么来的：板块、raw、板块均值、k、平衡后、样本数。 */
+export function qualitativePortraitText(item:any){
+  if(!item)return ''
+  const number=(value:unknown)=>{
+    if(value===null||value===undefined||value==='')return null
+    const parsed=Number(value)
+    return Number.isFinite(parsed)?parsed:null
+  }
+  const text=(value:number|null)=>value===null?'—':value.toFixed(2)
+  const k=number(item.adjustK)
+  return `板块 ${item.businessUnitName||'未分配板块'} · 个人 raw ${text(number(item.rawScore))} · 板块均值 ${text(number(item.classAverage))} · k ${k===null?'—':k.toFixed(2)} · 平衡后 ${text(number(item.finalScore))}（样本 ${Number(item.sampleCount||0)} 人）`
+}
+
+/** 四个子维度均分，按固定顺序展示，缺项显示 —。 */
+export function qualitativeDimensionText(dimensions:Array<{dimensionCode:string;score:number|string|null}>|undefined|null){
+  return qualitativeDimensionDefinitions.map(definition=>{
+    const row=(dimensions||[]).find(x=>x.dimensionCode===definition.code)
+    const value=row&&row.score!==null&&row.score!==undefined&&row.score!==''?Number(row.score):null
+    return `${definition.label} ${value===null||!Number.isFinite(value)?'—':value.toFixed(2)}`
+  })
+}
+
+/** 同一标签被多人打时按标签合并，来源评分人去重后用、连接，用于画像展示。 */
+export function qualitativeTagSummary(tags:Array<QualitativeTagSource>|undefined|null){
+  const merged=new Map<number,{tagItemId:number;label:string;reviewers:string[]}>()
+  for(const tag of tags||[]){
+    const current=merged.get(Number(tag.tagItemId))||{tagItemId:Number(tag.tagItemId),label:tag.label,reviewers:[]}
+    const reviewer=(tag.reviewerName||'').trim()
+    if(reviewer&&!current.reviewers.includes(reviewer))current.reviewers.push(reviewer)
+    merged.set(current.tagItemId,current)
+  }
+  return [...merged.values()].map(item=>({...item,text:item.reviewers.length?`${item.label}（${item.reviewers.join('、')}）`:item.label}))
+}
