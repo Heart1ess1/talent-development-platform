@@ -264,8 +264,16 @@ class QuarterClosedLoopIntegrationTest {
 
   private BigDecimal decimal(Object value){return value==null?null:new BigDecimal(String.valueOf(value));}
 
-  /** 读取任务截止时间；驱动返回 LocalDateTime 时 toString 带 T，统一成空格便于断言。 */
-  private String dueText(String sql,Object...args){return String.valueOf(db.queryForObject(sql,Object.class,args)).replace('T',' ');}
+  /** 读取任务/方案的截止时刻并统一成 `yyyy-MM-dd HH:mm:ss`，便于逐秒断言。 */
+  private String dueText(String sql,Object...args){
+    Object value=db.queryForObject(sql,Object.class,args);
+    if(value==null)return "null";
+    java.time.format.DateTimeFormatter formatter=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    if(value instanceof LocalDateTime time)return time.format(formatter);
+    if(value instanceof java.sql.Timestamp stamp)return stamp.toLocalDateTime().format(formatter);
+    String text=String.valueOf(value).replace('T',' ');
+    return text.length()==16?text+":00":text;
+  }
 
   private void evidence(String format,Object...args){System.out.println("[闭环] "+String.format(format,args));}
 
@@ -418,12 +426,12 @@ class QuarterClosedLoopIntegrationTest {
     Map<String,Object> snapshotDetail=evaluations.quarterDetail(employee8,quarterKey).data();
     assertThat(snapshotDetail.get("scoreSource")).isEqualTo("SNAPSHOT");
     assertThat(snapshotDetail.get("locked")).isEqualTo(true);
-    assertThat((BigDecimal)component(snapshotDetail,"QUALITATIVE").get("rawScore")).isEqualByComparingTo("70");
-    assertThat((BigDecimal)snapshotDetail.get("finalScore")).isEqualByComparingTo("82.40");
+    assertThat(decimal(component(snapshotDetail,"QUALITATIVE").get("rawScore"))).isEqualByComparingTo("70");
+    assertThat(decimal(snapshotDetail.get("finalScore"))).isEqualByComparingTo("82.40");
     Map<String,Object> qualitativeView=evaluations.qualitativeDetail(employee8,"QUARTER",null,quarterKey).data();
     assertThat(qualitativeView.get("scoreSource")).isEqualTo("SNAPSHOT");
-    assertThat((BigDecimal)qualitativeView.get("rawScore")).isEqualByComparingTo("70");
-    assertThat((BigDecimal)qualitativeView.get("finalScore")).isEqualByComparingTo("76.00");
+    assertThat(decimal(qualitativeView.get("rawScore"))).isEqualByComparingTo("70");
+    assertThat(decimal(qualitativeView.get("finalScore"))).isEqualByComparingTo("76.00");
     evidence("已发布季度明细：scoreSource=%s raw=%s 综合分=%s（明细改成 100 后仍是发布时的 70/82.40）",
       snapshotDetail.get("scoreSource"),component(snapshotDetail,"QUALITATIVE").get("rawScore"),snapshotDetail.get("finalScore"));
     login(tagReviewerOf(employee8));

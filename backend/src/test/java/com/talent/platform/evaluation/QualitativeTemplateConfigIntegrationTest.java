@@ -85,7 +85,7 @@ class QualitativeTemplateConfigIntegrationTest {
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,copy);
     assertThat(db.queryForObject("select qualitative_enabled from score_scheme where id=?",Boolean.class,scheme)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("40");
-    assertThat(String.valueOf(db.queryForObject("select due_at from score_scheme where id=?",Object.class,scheme))).startsWith("2027-05-20 18:00:00");
+    assertThat(String.valueOf(db.queryForObject("select due_at from score_scheme where id=?",Object.class,scheme))).startsWith("2027-05-20T18:00");
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_dimension where scheme_id=?",Integer.class,scheme)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_role where scheme_id=?",Integer.class,scheme)).isEqualTo(2);
     assertThat((List<?>)evaluations.scheme(scheme).data().get("qualitativeDimensions")).hasSize(4);

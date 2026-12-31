@@ -297,7 +297,13 @@ public class EvaluationController {
   /** 方案所属周期的第一天：月度取生效月首日，季度取该季度首月首日。 */
   private java.time.LocalDate schemePeriodStart(Map<String,Object> scheme){
     Object effective=scheme.get("effective_month");
-    java.time.YearMonth month=effective instanceof java.util.Date date?java.time.YearMonth.from(date.toInstant().atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate()):java.time.YearMonth.parse(String.valueOf(effective).substring(0,7));
+    java.time.LocalDate first;
+    if(effective instanceof java.time.LocalDate date)first=date;
+    else if(effective instanceof java.sql.Date date)first=date.toLocalDate();
+    else if(effective instanceof java.time.LocalDateTime time)first=time.toLocalDate();
+    else if(effective instanceof java.util.Date date)first=date.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+    else first=java.time.LocalDate.parse(String.valueOf(effective).substring(0,10));
+    java.time.YearMonth month=java.time.YearMonth.from(first);
     return "QUARTER".equals(String.valueOf(scheme.get("period_type")))?EvaluationService.quarterStart(scheme.get("effective_quarter")==null?quarterKey(month):String.valueOf(scheme.get("effective_quarter"))).atDay(1):month.atDay(1);
   }
 
@@ -529,8 +535,8 @@ public class EvaluationController {
   }
 
   /**
-   * 季度明细口径：已发布周期读 `score_summary.quarter_snapshot`（正式成绩不再随明细变化），
-   * 草稿或尚未生成汇总时保持实时计算。`scoreSource` 明确告诉调用方读到的是快照还是实时值。
+   * 季度明细口径：已发布周期读 `score_summary.quarter_snapshot`（正式成绩不再随明细变化）；
+   * 草稿或重开后的新版本仍实时计算。`scoreSource` 明确告诉调用方读到的是快照还是实时值。
    */
   private Map<String,Object> quarterDetailView(long employeeId,String quarter){
     Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
@@ -545,10 +551,16 @@ public class EvaluationController {
     return detail;
   }
 
+  /**
+   * 已发布季度快照：只在该季度没有更新的草稿版本（即未重开/未重新生成）时返回，
+   * 重开后的新草稿仍按实时口径展示，避免管理员在明细页看到旧快照。
+   */
   @SuppressWarnings("unchecked")
   private Map<String,Object> publishedQuarterSnapshot(long employeeId,String quarter){
-    var rows=db.queryForList("select cast(quarter_snapshot as char) snapshot from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED' order by version desc limit 1",employeeId,quarter);
+    var rows=db.queryForList("select cast(s.quarter_snapshot as char) snapshot,s.version from score_summary s where s.employee_id=? and s.summary_type='QUARTER' and s.period_key=? and s.status='PUBLISHED' order by s.version desc limit 1",employeeId,quarter);
     if(rows.isEmpty()||rows.get(0).get("snapshot")==null)return null;
+    Integer draftVersion=db.queryForObject("select coalesce(max(version),0) from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Integer.class,employeeId,quarter);
+    if(draftVersion!=null&&draftVersion>number(rows.get(0).get("version")))return null;
     try{return json.readValue(String.valueOf(rows.get(0).get("snapshot")),new TypeReference<LinkedHashMap<String,Object>>(){});}
     catch(Exception ignored){return null;}
   }
@@ -846,6 +858,7 @@ public class EvaluationController {
   private int unpublishedExamResults(){if(!SecurityUtils.current().can(Permissions.EXAM_MANAGE))return 0;var filter=permissions.employeeFilter("e");Integer value=db.queryForObject("select count(*) from exam_attempt a join employee e on e.id=a.employee_id where a.status='GRADED' and a.published=false"+filter.sql(),Integer.class,filter.args().toArray());return value==null?0:value;}
   private static BigDecimal maxScore(BigDecimal value){return value==null?new BigDecimal("100"):value;}
   private static BigDecimal decimal(Object value){return value==null?null:new BigDecimal(String.valueOf(value));}
+  private static long number(Object value){return ((Number)value).longValue();}
   private String stationMode(String value){String mode=value==null||value.isBlank()?"AUTO_BY_DAYS":value;if(!Set.of("AUTO_BY_DAYS","PRIMARY_STATION").contains(mode))throw new BusinessException(400,"不支持的站点评价汇总方式");return mode;}
   private List<Map<String,Object>> sourceWeights(String table,String ownerColumn,Long ownerId,String component){var rows=db.queryForList("select source_kind sourceKind,source_id sourceId,weight from "+table+" where "+ownerColumn+"=? and component_type=? order by weight desc,source_id",ownerId,component);rows.forEach(this::withSourceCode);return rows;}
   private List<Map<String,Object>> sourceWeightDetails(String table,String ownerColumn,Long ownerId,String component){
