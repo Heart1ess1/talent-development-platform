@@ -114,4 +114,17 @@ class DictionaryControllerTest {
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("类型不存在");
   }
+
+  /** 定性评价画像标签的两个 type_code 必须在白名单里，否则 definition() 直接 404（方案 §7）。 */
+  @Test
+  void exposesBothQualitativeTagTypes() {
+    when(db.queryForList(startsWith("select id,item_value"), eq(QualitativeTagDictionary.POSITIVE_TYPE)))
+        .thenReturn(List.of(Map.of("id", 1L, "item_value", "主动担当", "label", "主动担当", "sort_order", 10, "enabled", true)));
+    when(db.queryForList(startsWith("select id,item_value"), eq(QualitativeTagDictionary.NEGATIVE_TYPE)))
+        .thenReturn(List.of());
+
+    assertThat(controller.values("qualitative_positive_tag", false).data()).singleElement()
+        .satisfies(item -> assertThat(item.label()).isEqualTo("主动担当"));
+    assertThat(controller.values("QUALITATIVE_NEGATIVE_TAG", false).data()).isEmpty();
+  }
 }

@@ -1,6 +1,7 @@
 package com.talent.platform.evaluation;
 
 import com.talent.platform.common.BusinessException;
+import com.talent.platform.master.QualitativeTagDictionary;
 import com.talent.platform.schedule.ScheduleService;
 import com.talent.platform.schedule.TimeWindow;
 import com.talent.platform.security.SecurityUtils;
@@ -59,6 +60,8 @@ public class QualitativeEvaluationService {
     result.put("dueAt",row.get("due_at"));result.put("locked",locked);result.put("taskStatus",row.get("task_status"));
     result.put("reviewer",reviewer);result.put("submittable",reviewer&&open);
     result.put("tagEnabled",tagEnabled);
+    result.put("availableTags",tagEnabled?tagCatalog():List.of());
+    result.put("myTags",myTags(taskType,taskId,userId));
     result.put("dimensions",dimensions);
     result.put("comment",review.get("comment"));result.put("totalScore",review.get("totalScore"));
     result.put("revision",review.get("revision"));result.put("submittedAt",review.get("submittedAt"));
@@ -125,6 +128,56 @@ public class QualitativeEvaluationService {
     return result;
   }
 
+  public record TagInput(String tagKind,Long tagItemId){}
+
+  /**
+   * 打画像标签：只覆盖写 qualitative_review_tag，不动 total_score 与四维明细，因此对综合分与 ABC 分档零影响。
+   * 资格三重校验：是本任务 ACTIVE 评分人、命中角色至少一个 tag_enabled、已提交过四维得分（标签挂在“谁打的”上）。
+   */
+  @Transactional
+  public Map<String,Object> saveTags(String period,long taskId,List<TagInput> tags){
+    boolean quarter=QUARTER.equalsIgnoreCase(period);
+    String taskType=quarter?QUARTER:MONTH;
+    Map<String,Object> row=quarter?quarterTask(taskId):monthTask(taskId);
+    long employeeId=number(row.get("employee_id")),userId=SecurityUtils.current().id();
+    if(!isReviewer(quarter,taskId,userId))throw new BusinessException(403,"该评分任务未分配给当前用户");
+    if(truthy(row.get("locked")))throw new BusinessException(409,quarter?"季度结果已发布，请由管理员重开后修改":"该月结果已发布，请由管理员重开后修改");
+    if(isClosed(row))throw new BusinessException(409,"该评分任务已关闭");
+    Map<String,Object> scheme=quarter?evaluation.quarterSchemeFor(employeeId,String.valueOf(row.get("period_key"))):evaluation.schemeFor(employeeId,YearMonth.from(toDate(row.get("period_month"))));
+    Long schemeId=scheme.get("id") instanceof Number value?value.longValue():null;
+    if(schemeId==null||!canTag(schemeId,userId))throw new BusinessException(403,"当前角色只做四维打分，不能打画像标签");
+    if(!withinWindow(quarter,taskId,row,employeeId,userId))throw new BusinessException(400,"本周期定性评价已截止，请先申请补评分机会");
+    Long reviewId=reviewId(taskType,taskId,userId);
+    if(reviewId==null)throw new BusinessException(409,"请先提交四维得分，再打画像标签");
+    Map<Long,String> selected=new LinkedHashMap<>();
+    int positive=0,negative=0;
+    for(TagInput input:tags==null?List.<TagInput>of():tags){
+      if(input==null||input.tagItemId()==null)throw new BusinessException(400,"请选择要打的标签");
+      String typeCode=QualitativeTagDictionary.typeCode(input.tagKind());
+      if(typeCode==null)throw new BusinessException(400,"标签方向只能是正向或反向");
+      if(selected.put(input.tagItemId(),typeCode)!=null)throw new BusinessException(400,"同一个标签不能重复选择");
+      if(QualitativeTagDictionary.POSITIVE.equals(QualitativeTagDictionary.kind(typeCode)))positive++;else negative++;
+    }
+    if(positive>QualitativeTagDictionary.MAX_PER_KIND)throw new BusinessException(400,"正向标签最多选择 "+QualitativeTagDictionary.MAX_PER_KIND+" 个");
+    if(negative>QualitativeTagDictionary.MAX_PER_KIND)throw new BusinessException(400,"反向标签最多选择 "+QualitativeTagDictionary.MAX_PER_KIND+" 个");
+    if(!selected.isEmpty()){
+      String marks=String.join(",",Collections.nCopies(selected.size(),"?"));
+      var rows=db.queryForList("select id,type_code,label from dictionary_item where id in ("+marks+") and enabled=true",selected.keySet().toArray());
+      if(rows.size()!=selected.size())throw new BusinessException(400,"存在已停用或不存在的标签，请刷新后重试");
+      for(var item:rows){
+        String typeCode=String.valueOf(item.get("type_code"));
+        if(!typeCode.equals(selected.get(number(item.get("id")))))throw new BusinessException(400,"标签方向与所选标签不一致："+item.get("label"));
+      }
+    }
+    db.update("delete from qualitative_review_tag where review_id=?",reviewId);
+    for(var entry:selected.entrySet())
+      db.update("insert into qualitative_review_tag(review_id,tag_item_id,tag_kind) values(?,?,?)",reviewId,entry.getKey(),QualitativeTagDictionary.kind(entry.getValue()));
+    var result=new LinkedHashMap<String,Object>();
+    result.put("reviewId",reviewId);result.put("positive",positive);result.put("negative",negative);
+    result.put("tags",myTags(taskType,taskId,userId));
+    return result;
+  }
+
   /** 定性明细：聚合口径（raw / 板块均值 / 样本数 / k / final）对所有可见人一致，各评分人四维明细由调用方按权限裁剪。 */
   public Map<String,Object> detail(String period,long employeeId,YearMonth month,String quarter){
     boolean isQuarter=QUARTER.equalsIgnoreCase(period);
@@ -162,9 +215,95 @@ public class QualitativeEvaluationService {
       item.put("totalScore",row.get("total_score"));item.put("comment",row.get("comment"));
       item.put("revision",row.get("revision"));item.put("submittedAt",row.get("submitted_at"));
       item.put("dimensions",db.queryForList("select s.dimension_code dimensionCode,s.score,s.weight,s.weighted from qualitative_review_score s join qualitative_review r on r.id=s.review_id where r.task_type=? and r.task_id=? and r.reviewer_user_id=? order by s.dimension_code",quarter?QUARTER:MONTH,taskId,row.get("reviewer_user_id")));
+      item.put("tags",db.queryForList("""
+        select rt.tag_item_id tagItemId,rt.tag_kind tagKind,di.label
+        from qualitative_review_tag rt join qualitative_review r on r.id=rt.review_id
+        join dictionary_item di on di.id=rt.tag_item_id
+        where r.task_type=? and r.task_id=? and r.reviewer_user_id=? order by rt.tag_kind,di.sort_order,di.label
+        """,quarter?QUARTER:MONTH,taskId,row.get("reviewer_user_id")));
       result.add(item);
     }
     return result;
+  }
+
+  /**
+   * 画像「综合评价 · 定性评价与标签」：按周期倒序聚合，标签取并集并保留来源评分人与周期（方案 §7）。
+   * 数据范围 SELF（员工本人）只返回已发布周期，与管理端画像列表口径一致。
+   */
+  public List<Map<String,Object>> portrait(long employeeId,int limit){
+    int size=Math.min(Math.max(limit,1),24);
+    var tasks=new ArrayList<>(db.queryForList("""
+      select 'MONTH' task_type,date_format(t.period_month,'%Y-%m') period_key,t.id from evaluation_rating_task t where t.employee_id=? and t.component_type='QUALITATIVE'
+      union all
+      select 'QUARTER',t.period_key,t.id from evaluation_quarter_rating_task t where t.employee_id=? and t.component_type='QUALITATIVE'
+      """,employeeId,employeeId));
+    var seen=new LinkedHashSet<String>();
+    tasks.removeIf(row->!seen.add(row.get("task_type")+"|"+row.get("period_key")));
+    tasks.sort(Comparator.comparing((Map<String,Object> row)->periodOrder(String.valueOf(row.get("period_key")))).reversed());
+    boolean restricted="SELF".equals(SecurityUtils.current().dataScope());
+    var result=new ArrayList<Map<String,Object>>();
+    for(var task:tasks){
+      if(result.size()>=size)break;
+      boolean quarter=QUARTER.equals(String.valueOf(task.get("task_type")));
+      String taskType=quarter?QUARTER:MONTH,periodKey=String.valueOf(task.get("period_key"));
+      long taskId=number(task.get("id"));
+      boolean published=published(taskType,employeeId,periodKey);
+      if(restricted&&!published)continue;
+      Object periodValue=quarter?periodKey:YearMonth.parse(periodKey).atDay(1);
+      QualitativeScoreService.PeriodScore score=QualitativeScoreService.periodScores(db,taskType,periodValue).get(employeeId);
+      BigDecimal k=adjustK(employeeId,quarter,periodKey);
+      var item=new LinkedHashMap<String,Object>();
+      item.put("period",taskType);item.put("periodKey",periodKey);item.put("published",published);
+      item.put("adjustK",k);item.put("businessUnitName",QualitativeScoreService.unitLabel(score));
+      item.put("rawScore",score==null?null:score.raw());
+      item.put("classAverage",score==null?null:score.classAverage());
+      item.put("finalScore",score==null?null:QualitativeScoreService.balanceFinal(score.raw(),score.classAverage(),k));
+      item.put("sampleCount",score==null?0:score.sampleCount());
+      item.put("submittedCount",score==null?0:score.submitted());
+      item.put("requiredCount",score==null?0:score.required());
+      item.put("dimensions",db.queryForList("""
+        select s.dimension_code dimensionCode,round(avg(s.score),2) score
+        from qualitative_review_score s join qualitative_review r on r.id=s.review_id
+        where r.task_type=? and r.task_id=? group by s.dimension_code order by s.dimension_code
+        """,taskType,taskId));
+      item.put("positiveTags",tags(taskType,taskId,QualitativeTagDictionary.POSITIVE));
+      item.put("negativeTags",tags(taskType,taskId,QualitativeTagDictionary.NEGATIVE));
+      result.add(item);
+    }
+    return result;
+  }
+
+  private String periodOrder(String periodKey){
+    try{
+      if(periodKey!=null&&periodKey.contains("-Q")){
+        String[] parts=periodKey.split("-Q");
+        return parts[0]+String.format("%02d",Integer.parseInt(parts[1])*3);
+      }
+      return periodKey==null?"":periodKey.replace("-","");
+    }catch(NumberFormatException ignored){return periodKey==null?"":periodKey;}
+  }
+
+  /** 单个方向的标签并集：同一标签被多人打时保留全部来源评分人。 */
+  private List<Map<String,Object>> tags(String taskType,long taskId,String kind){
+    return db.queryForList("""
+      select rt.tag_item_id tagItemId,di.label,u.display_name reviewerName,u.id reviewerUserId
+      from qualitative_review_tag rt join qualitative_review r on r.id=rt.review_id
+      join dictionary_item di on di.id=rt.tag_item_id join sys_user u on u.id=r.reviewer_user_id
+      where r.task_type=? and r.task_id=? and rt.tag_kind=? order by di.sort_order,di.label,u.display_name,u.id
+      """,taskType,taskId,kind);
+  }
+
+  private boolean published(String taskType,long employeeId,String periodKey){
+    Integer count=db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",Integer.class,employeeId,taskType,periodKey);
+    return count!=null&&count>0;
+  }
+
+  private BigDecimal adjustK(long employeeId,boolean quarter,String periodKey){
+    try{
+      Map<String,Object> scheme=quarter?evaluation.quarterSchemeFor(employeeId,periodKey):evaluation.schemeFor(employeeId,YearMonth.parse(periodKey));
+      Object value=scheme.get("qualitative_adjust_k");
+      return value==null?BigDecimal.ONE:new BigDecimal(String.valueOf(value));
+    }catch(BusinessException ignored){return BigDecimal.ONE;}
   }
 
   private Map<String,Object> monthTask(long taskId){
@@ -205,6 +344,31 @@ public class QualitativeEvaluationService {
     try{return schedules.evaluationOpportunity(employeeId,YearMonth.from(toDate(row.get("period_month"))),EvaluationAssignmentService.QUALITATIVE,0L,userId)!=null
       ||row.get("due_at")==null||!TimeWindow.now().isAfter(TimeWindow.time(row.get("due_at")));}
     catch(BusinessException ignored){return false;}
+  }
+
+  /** 可选标签：只取字典里启用的项，方向由 type_code 决定，正/反向互不互斥。 */
+  private List<Map<String,Object>> tagCatalog(){
+    var result=new ArrayList<Map<String,Object>>();
+    for(var row:db.queryForList("select id,type_code,label from dictionary_item where type_code in (?,?) and enabled=true order by type_code,sort_order,label,id",QualitativeTagDictionary.POSITIVE_TYPE,QualitativeTagDictionary.NEGATIVE_TYPE)){
+      var item=new LinkedHashMap<String,Object>();
+      item.put("tagItemId",row.get("id"));item.put("tagKind",QualitativeTagDictionary.kind(String.valueOf(row.get("type_code"))));item.put("label",row.get("label"));
+      result.add(item);
+    }
+    return result;
+  }
+
+  private List<Map<String,Object>> myTags(String taskType,long taskId,long userId){
+    return db.queryForList("""
+      select rt.tag_item_id tagItemId,rt.tag_kind tagKind,di.label
+      from qualitative_review_tag rt join qualitative_review r on r.id=rt.review_id
+      join dictionary_item di on di.id=rt.tag_item_id
+      where r.task_type=? and r.task_id=? and r.reviewer_user_id=? order by rt.tag_kind,di.sort_order,di.label
+      """,taskType,taskId,userId);
+  }
+
+  private Long reviewId(String taskType,long taskId,long userId){
+    var rows=db.queryForList("select id from qualitative_review where task_type=? and task_id=? and reviewer_user_id=?",Long.class,taskType,taskId,userId);
+    return rows.isEmpty()?null:rows.get(0);
   }
 
   private Map<String,BigDecimal> myScores(String taskType,long taskId,long userId){
