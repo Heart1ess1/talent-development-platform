@@ -18,6 +18,11 @@ public class EvaluationAssignmentService {
   /** 需要生成评分任务的人工评分项（八维）。 */
   public static final Set<String> MANUAL_COMPONENTS=Set.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER");
   private static final List<String> COMPONENT_ORDER=List.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER");
+  /** 定性评价（第九维）：一条任务对应多个角色，不是"一维一角色"，因此单独常量。角色码取系统角色码：技能导师与技管老师都落在 MENTOR。 */
+  public static final String QUALITATIVE="QUALITATIVE";
+  public static final List<String> QUALITATIVE_ROLES=List.of("STATION_MANAGER","AREA_MANAGER","MENTOR","TRAINING_ADMIN");
+  /** 概览在五个人工项之外补一项定性评价；评分范围规则仍只覆盖五个人工项。 */
+  private static final List<String> OVERVIEW_COMPONENTS=List.of("STATION","SKILL_MENTOR","TECH_MANAGER","AREA_MANAGER","CLASS_TEACHER",QUALITATIVE);
   private static final Set<String> TARGET_TYPES=Set.of("ALL","BATCH","BUSINESS_UNIT");
   /** 例外清单判定：自动匹配到有效评分人的任务默认不展示。 */
   public static final String ASSIGNED="ASSIGNED",UNASSIGNED="UNASSIGNED",CONFLICT="CONFLICT",CLOSED="CLOSED";
@@ -44,8 +49,7 @@ public class EvaluationAssignmentService {
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
       if(enabled(scheme,"STATION"))for(var station:evaluation.stationPeriods(employeeId,month)){
-        List<Long> defaults=db.queryForList("select u.id from station_manager_scope s join sys_user u on u.id=s.user_id where s.station_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='STATION_MANAGER') order by u.display_name,u.id",Long.class,station.stationId());
-        created+=createTask(employeeId,month,"STATION",station.stationId(),effectiveDue,operator,defaults);
+        created+=createTask(employeeId,month,"STATION",station.stationId(),effectiveDue,operator,stationManagerIds(station.stationId()));
       }
       // 技能导师取档案 skill_mentor_user_id，技管老师取档案 mentor_user_id，区域经理按当期在站站点的管辖范围。
       if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createTask(employeeId,month,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
@@ -53,6 +57,12 @@ public class EvaluationAssignmentService {
       if(enabled(scheme,"AREA_MANAGER"))created+=createTask(employeeId,month,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(evaluation.stationPeriods(employeeId,month).stream().map(EvaluationService.StationPeriod::stationId).toList()));
       // 班主任评价：员工所在班级绑定的培训管理员（training_admin_class_scope）。
       if(enabled(scheme,"CLASS_TEACHER"))created+=createTask(employeeId,month,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
+      // 定性评价：按方案勾选的角色逐个解析，一人多角色只留一条 reviewer（LinkedHashSet 去重）。
+      if(enabled(scheme,QUALITATIVE)){
+        Set<Long> stations=new LinkedHashSet<>();
+        for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
+        created+=createTask(employeeId,month,QUALITATIVE,0,qualitativeDue(scheme,month,effectiveDue),operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,stations)));
+      }
     }
     for(String component:COMPONENT_ORDER)reapplyScopeRules(month,component,operator);
     return created;
@@ -71,8 +81,7 @@ public class EvaluationAssignmentService {
         Set<Long> stations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
         for(Long stationId:stations){
-          List<Long> defaults=db.queryForList("select u.id from station_manager_scope s join sys_user u on u.id=s.user_id where s.station_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='STATION_MANAGER') order by u.display_name,u.id",Long.class,stationId);
-          created+=createQuarterTask(employeeId,key,"STATION",stationId,effectiveDue,operator,defaults);
+          created+=createQuarterTask(employeeId,key,"STATION",stationId,effectiveDue,operator,stationManagerIds(stationId));
         }
       }
       if(enabled(scheme,"SKILL_MENTOR")){List<Long> defaults=new ArrayList<>();addId(defaults,employee.get("skill_mentor_user_id"));created+=createQuarterTask(employeeId,key,"SKILL_MENTOR",0,effectiveDue,operator,defaults);}
@@ -83,6 +92,12 @@ public class EvaluationAssignmentService {
         created+=createQuarterTask(employeeId,key,"AREA_MANAGER",0,effectiveDue,operator,areaManagerIds(stations));
       }
       if(enabled(scheme,"CLASS_TEACHER"))created+=createQuarterTask(employeeId,key,"CLASS_TEACHER",0,effectiveDue,operator,classTeacherIds(employee.get("class_id")));
+      // 定性评价：季度独立打分，站点取整季在站站点集合，截止日按季末月第 N 日。
+      if(enabled(scheme,QUALITATIVE)){
+        Set<Long> qualitativeStations=new LinkedHashSet<>();
+        for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))qualitativeStations.add(period.stationId());
+        created+=createQuarterTask(employeeId,key,QUALITATIVE,0,qualitativeDue(scheme,end,effectiveDue),operator,new ArrayList<>(qualitativeReviewerIds(scheme,employee,qualitativeStations)));
+      }
     }
     return created;
   }
@@ -100,17 +115,52 @@ public class EvaluationAssignmentService {
     return db.queryForList("select u.id from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='AREA_MANAGER') and exists(select 1 from area_manager_scope s where s.user_id=u.id and s.station_id in ("+placeholders+")) order by u.display_name,u.id",Long.class,stations.toArray());
   }
 
+  /** 站长默认评分人：站点负责人范围（station_manager_scope）内的启用账号。 */
+  private List<Long> stationManagerIds(long stationId){return db.queryForList("select u.id from station_manager_scope s join sys_user u on u.id=s.user_id where s.station_id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code='STATION_MANAGER') order by u.display_name,u.id",Long.class,stationId);}
+
+  /** 方案快照里勾选的定性推送角色；未配置时返回空集合（等于该维度没有评分人）。 */
+  public List<String> qualitativeRoles(Map<String,Object> scheme){
+    Object id=scheme==null?null:scheme.get("id");
+    if(!(id instanceof Number value))return List.of();
+    return db.queryForList("select role_code from score_scheme_qualitative_role where scheme_id=? order by sort_order,role_code",String.class,value.longValue());
+  }
+
+  /** 定性推送对象：按勾选角色解析，一人命中多角色只保留一个 reviewer（能力取并集，打分一次）。 */
+  private Set<Long> qualitativeReviewerIds(Map<String,Object> scheme,Map<String,Object> employee,Collection<Long> stations){
+    Set<Long> ids=new LinkedHashSet<>();
+    for(String role:qualitativeRoles(scheme))switch(role){
+      case "STATION_MANAGER"->{for(Long stationId:stations)ids.addAll(stationManagerIds(stationId));}
+      case "AREA_MANAGER"->ids.addAll(areaManagerIds(stations));
+      case "SKILL_MENTOR"->addId(ids,employee.get("skill_mentor_user_id"));
+      case "TECH_MANAGER"->addId(ids,employee.get("mentor_user_id"));
+      case "TRAINING_ADMIN"->ids.addAll(classTeacherIds(employee.get("class_id")));
+      default->{}
+    }
+    return ids;
+  }
+
+  /** 定性截止日：模板配置了 1~28 就取该月第 N 日 23:59:59（季度取季末月），否则沿用方案统一截止时间。 */
+  private LocalDateTime qualitativeDue(Map<String,Object> scheme,YearMonth month,LocalDateTime fallback){
+    Object configured=scheme.get("qualitative_due_day");
+    if(!(configured instanceof Number value))return fallback;
+    int day=Math.min(Math.max(value.intValue(),1),month.lengthOfMonth());
+    return month.atDay(day).atTime(23,59,59);
+  }
+
   public List<Map<String,Object>> overview(YearMonth month){
     List<Map<String,Object>> result=new ArrayList<>();
-    for(String component:COMPONENT_ORDER){
+    for(String component:OVERVIEW_COMPONENTS){
       List<Map<String,Object>> tasks=list(month,component,null,null,null);var item=new LinkedHashMap<String,Object>();
       item.put("component",component);item.put("taskCount",tasks.size());item.put("employeeCount",tasks.stream().map(x->x.get("employee_id")).distinct().count());
       item.put("unassignedCount",tasks.stream().filter(x->"UNASSIGNED".equals(x.get("status"))).count());
       item.put("pendingCount",tasks.stream().filter(x->Set.of("UPCOMING","PENDING","IN_PROGRESS","OVERDUE").contains(String.valueOf(x.get("status")))).count());
       item.put("completedCount",tasks.stream().filter(x->Set.of("COMPLETED","CLOSED").contains(String.valueOf(x.get("status")))).count());
       item.put("coveredTaskCount",tasks.stream().filter(x->number(x.get("reviewerCount"))>0).count());
-      item.put("ruleCount",db.queryForObject("select count(*) from evaluation_reviewer_scope_rule where period_month=? and component_type=? and status='ACTIVE'",Integer.class,month.atDay(1),component));
-      item.put("reviewerCount",db.queryForObject("select count(distinct m.reviewer_user_id) from evaluation_reviewer_scope_rule r join evaluation_reviewer_scope_member m on m.rule_id=r.id where r.period_month=? and r.component_type=? and r.status='ACTIVE'",Integer.class,month.atDay(1),component));
+      // 定性评价第一版不接入评分范围规则（补人走例外清单），因此这两项固定为 0。
+      if(MANUAL_COMPONENTS.contains(component)){
+        item.put("ruleCount",db.queryForObject("select count(*) from evaluation_reviewer_scope_rule where period_month=? and component_type=? and status='ACTIVE'",Integer.class,month.atDay(1),component));
+        item.put("reviewerCount",db.queryForObject("select count(distinct m.reviewer_user_id) from evaluation_reviewer_scope_rule r join evaluation_reviewer_scope_member m on m.rule_id=r.id where r.period_month=? and r.component_type=? and r.status='ACTIVE'",Integer.class,month.atDay(1),component));
+      }else{item.put("ruleCount",0);item.put("reviewerCount",0);}
       result.add(item);
     }
     return result;
@@ -225,11 +275,14 @@ public class EvaluationAssignmentService {
   }
 
   public List<Map<String,Object>> reviewerOptions(String component){
-    String role=roleFor(requireComponent(component.toUpperCase(Locale.ROOT)));
+    String code=requireComponent(component.toUpperCase(Locale.ROOT));
+    List<String> roles=roleCodesFor(code);
+    String rolePlaceholders=String.join(",",Collections.nCopies(roles.size(),"?"));
+    List<Object> args=new ArrayList<>(roles);args.addAll(roles);
     return db.queryForList("select u.id,u.username,u.display_name,"
-        +"(select r.role_code from sys_user_role r where r.user_id=u.id and r.role_code=? limit 1) role "
-        +"from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code=?) "
-        +"order by u.display_name,u.username,u.id",role,role);
+        +"(select r.role_code from sys_user_role r where r.user_id=u.id and r.role_code in ("+rolePlaceholders+") order by r.role_code limit 1) role "
+        +"from sys_user u where u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code in ("+rolePlaceholders+")) "
+        +"order by u.display_name,u.username,u.id",args.toArray());
   }
 
   public List<Map<String,Object>> scopeRules(YearMonth month,String component){
@@ -371,7 +424,18 @@ public class EvaluationAssignmentService {
   private Map<String,Object> decorate(Map<String,Object> task){
     long taskId=number(task.get("id")),employeeId=number(task.get("employee_id")),scopeId=number(task.get("scope_id"));
     String component=String.valueOf(task.get("component_type"));LocalDate month=toDate(task.get("period_month"));
-    List<Map<String,Object>> reviewers=db.queryForList("""
+    boolean qualitative=QUALITATIVE.equals(component);
+    // 定性评价的分数落在 qualitative_review（按 task_type='MONTH' 区分），其余人工项读 monthly_evaluation；
+    // 不分支会出现"已提交却永远显示未提交"。
+    List<Map<String,Object>> reviewers=qualitative?db.queryForList("""
+      select r.reviewer_user_id reviewerId,u.display_name reviewerName,u.username,r.assigned_at assignedAt,
+        r.assignment_source assignmentSource,r.scope_rule_id scopeRuleId,u.enabled reviewerEnabled,
+        exists(select 1 from sys_user_role sr where sr.user_id=u.id and sr.role_code in ('STATION_MANAGER','AREA_MANAGER','MENTOR','TRAINING_ADMIN')) reviewerRoleMatch,
+        q.total_score score,q.comment,q.submitted_at submittedAt
+      from evaluation_rating_reviewer r join sys_user u on u.id=r.reviewer_user_id
+      left join qualitative_review q on q.task_type='MONTH' and q.task_id=r.task_id and q.reviewer_user_id=r.reviewer_user_id
+      where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id
+      """,taskId):db.queryForList("""
       select r.reviewer_user_id reviewerId,u.display_name reviewerName,u.username,r.assigned_at assignedAt,
         r.assignment_source assignmentSource,r.scope_rule_id scopeRuleId,u.enabled reviewerEnabled,
         exists(select 1 from sys_user_role sr where sr.user_id=u.id and sr.role_code=?) reviewerRoleMatch,
@@ -381,7 +445,8 @@ public class EvaluationAssignmentService {
       where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id
       """,roleFor(component),employeeId,month,component,scopeId,taskId);
     // 回显评分项对应的角色，而不是账号主角色。
-    for(var reviewer:reviewers){reviewer.put("role",roleFor(component));reviewer.put("eligible",truthy(reviewer.remove("reviewerEnabled"))&&truthy(reviewer.remove("reviewerRoleMatch")));}
+    String roleLabel=qualitative?QUALITATIVE:roleFor(component);
+    for(var reviewer:reviewers){reviewer.put("role",roleLabel);reviewer.put("eligible",truthy(reviewer.remove("reviewerEnabled"))&&truthy(reviewer.remove("reviewerRoleMatch")));}
     int eligible=(int)reviewers.stream().filter(x->Boolean.TRUE.equals(x.get("eligible"))).count();
     int submitted=(int)reviewers.stream().filter(x->x.get("score")!=null).count();
     List<BigDecimal> scores=reviewers.stream().filter(x->x.get("score")!=null).map(x->new BigDecimal(String.valueOf(x.get("score")))).toList();
@@ -395,7 +460,7 @@ public class EvaluationAssignmentService {
     if(mine==null&&!opportunities.isEmpty())effectiveEnd=opportunities.stream().map(o->com.talent.platform.schedule.TimeWindow.time(o.get("ends_at"))).max(java.util.Comparator.naturalOrder()).orElse(null);
     boolean upcoming=effectiveStart!=null&&com.talent.platform.schedule.TimeWindow.now().isBefore(com.talent.platform.schedule.TimeWindow.time(effectiveStart));
     String state;if(locked(task)||"CLOSED".equals(task.get("task_status"))||"CLOSED".equals(task.get("status")))state="CLOSED";else if(reviewers.isEmpty())state="UNASSIGNED";else if(complete&&opportunities.isEmpty())state="COMPLETED";else if(upcoming)state="UPCOMING";else if(isOverdue(effectiveEnd))state="OVERDUE";else if(submitted>0)state="IN_PROGRESS";else state="PENDING";
-    task.put("reviewers",reviewers);task.put("reviewerCount",reviewers.size());task.put("eligibleReviewerCount",eligible);task.put("submittedCount",submitted);task.put("averageScore",average);task.put("finalAverageScore",complete?average:null);task.put("status",state);task.put("locked",locked(task));return task;
+    task.put("reviewers",reviewers);task.put("reviewerCount",reviewers.size());task.put("eligibleReviewerCount",eligible);task.put("submittedCount",submitted);task.put("averageScore",average);task.put("finalAverageScore",qualitative?(submitted>0?average:null):(complete?average:null));task.put("status",state);task.put("locked",locked(task));return task;
   }
 
   private int createQuarterTask(long employeeId,String key,String component,long scopeId,LocalDateTime dueAt,long operator,List<Long> defaults){
@@ -421,7 +486,15 @@ public class EvaluationAssignmentService {
   private Map<String,Object> decorateQuarter(Map<String,Object> task){
     long taskId=number(task.get("id")),employeeId=number(task.get("employee_id")),scopeId=number(task.get("scope_id"));
     String component=String.valueOf(task.get("component_type")),key=String.valueOf(task.get("period_key"));
-    List<Map<String,Object>> reviewers=db.queryForList("""
+    boolean qualitative=QUALITATIVE.equals(component);
+    List<Map<String,Object>> reviewers=qualitative?db.queryForList("""
+      select r.reviewer_user_id reviewerId,u.display_name reviewerName,u.username,r.assigned_at assignedAt,u.enabled reviewerEnabled,
+        exists(select 1 from sys_user_role sr where sr.user_id=u.id and sr.role_code in ('STATION_MANAGER','AREA_MANAGER','MENTOR','TRAINING_ADMIN')) reviewerRoleMatch,
+        q.total_score score,q.comment,q.submitted_at submittedAt
+      from evaluation_quarter_rating_reviewer r join sys_user u on u.id=r.reviewer_user_id
+      left join qualitative_review q on q.task_type='QUARTER' and q.task_id=r.task_id and q.reviewer_user_id=r.reviewer_user_id
+      where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id
+      """,taskId):db.queryForList("""
       select r.reviewer_user_id reviewerId,u.display_name reviewerName,u.username,r.assigned_at assignedAt,u.enabled reviewerEnabled,
         exists(select 1 from sys_user_role sr where sr.user_id=u.id and sr.role_code=?) reviewerRoleMatch,
         q.score,q.comment,q.submitted_at submittedAt
@@ -429,14 +502,15 @@ public class EvaluationAssignmentService {
       left join quarter_evaluation q on q.employee_id=? and q.period_key=? and q.evaluator_type=? and q.scope_id=? and q.evaluator_user_id=r.reviewer_user_id
       where r.task_id=? and r.status='ACTIVE' order by u.display_name,u.id
       """,roleFor(component),employeeId,key,component,scopeId,taskId);
-    for(var reviewer:reviewers){reviewer.put("role",roleFor(component));reviewer.put("eligible",truthy(reviewer.remove("reviewerEnabled"))&&truthy(reviewer.remove("reviewerRoleMatch")));}
+    String roleLabel=qualitative?QUALITATIVE:roleFor(component);
+    for(var reviewer:reviewers){reviewer.put("role",roleLabel);reviewer.put("eligible",truthy(reviewer.remove("reviewerEnabled"))&&truthy(reviewer.remove("reviewerRoleMatch")));}
     int eligible=(int)reviewers.stream().filter(x->Boolean.TRUE.equals(x.get("eligible"))).count();
     int submitted=(int)reviewers.stream().filter(x->x.get("score")!=null).count();
     List<BigDecimal> scores=reviewers.stream().filter(x->x.get("score")!=null).map(x->new BigDecimal(String.valueOf(x.get("score")))).toList();
     BigDecimal average=EvaluationRules.average(scores);
     boolean complete=!reviewers.isEmpty()&&submitted==reviewers.size();
     String state;if(quarterLocked(task)||"CLOSED".equals(task.get("task_status")))state="CLOSED";else if(reviewers.isEmpty())state="UNASSIGNED";else if(complete)state="COMPLETED";else if(isOverdue(task.get("due_at")))state="OVERDUE";else if(submitted>0)state="IN_PROGRESS";else state="PENDING";
-    task.put("reviewers",reviewers);task.put("reviewerCount",reviewers.size());task.put("eligibleReviewerCount",eligible);task.put("submittedCount",submitted);task.put("averageScore",average);task.put("finalAverageScore",complete?average:null);task.put("status",state);task.put("locked",quarterLocked(task));return task;
+    task.put("reviewers",reviewers);task.put("reviewerCount",reviewers.size());task.put("eligibleReviewerCount",eligible);task.put("submittedCount",submitted);task.put("averageScore",average);task.put("finalAverageScore",qualitative?(submitted>0?average:null):(complete?average:null));task.put("status",state);task.put("locked",quarterLocked(task));return task;
   }
 
   private void reapplyScopeRules(YearMonth month,String component,long operator){
@@ -477,18 +551,25 @@ public class EvaluationAssignmentService {
   private String requireTargetType(String type){if(!TARGET_TYPES.contains(type))throw new BusinessException(400,"不支持的适用范围");return type;}
 
   private void validateReviewers(String component,Set<Long> reviewerIds){
-    if(reviewerIds.isEmpty())return;String role=roleFor(component);
-    String placeholders=String.join(",",Collections.nCopies(reviewerIds.size(),"?"));List<Object> args=new ArrayList<>(reviewerIds);args.add(role);
-    Integer count=db.queryForObject("select count(*) from sys_user u where u.id in ("+placeholders+") and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code=?)",Integer.class,args.toArray());
-    if(count==null||count!=reviewerIds.size())throw new BusinessException(400,"评分人账号不存在、已停用或角色与评分项不匹配");
+    if(reviewerIds.isEmpty())return;List<String> roles=roleCodesFor(component);
+    String placeholders=String.join(",",Collections.nCopies(reviewerIds.size(),"?"));
+    String rolePlaceholders=String.join(",",Collections.nCopies(roles.size(),"?"));
+    List<Object> args=new ArrayList<>(reviewerIds);args.addAll(roles);
+    Integer count=db.queryForObject("select count(*) from sys_user u where u.id in ("+placeholders+") and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code in ("+rolePlaceholders+"))",Integer.class,args.toArray());
+    if(count==null||count!=reviewerIds.size())throw new BusinessException(400,QUALITATIVE.equals(component)?"评分人账号不存在、已停用或不属于定性评价的五类推送角色":"评分人账号不存在、已停用或角色与评分项不匹配");
   }
 
   private boolean eligibleReviewer(String component,Long reviewerId){
-    Integer count=db.queryForObject("select count(*) from sys_user u where u.id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code=?)",Integer.class,reviewerId,roleFor(component));
+    List<String> roles=roleCodesFor(component);
+    String rolePlaceholders=String.join(",",Collections.nCopies(roles.size(),"?"));
+    List<Object> args=new ArrayList<>();args.add(reviewerId);args.addAll(roles);
+    Integer count=db.queryForObject("select count(*) from sys_user u where u.id=? and u.enabled=true and exists(select 1 from sys_user_role r where r.user_id=u.id and r.role_code in ("+rolePlaceholders+"))",Integer.class,args.toArray());
     return count!=null&&count>0;
   }
 
-  private String requireComponent(String component){if(!MANUAL_COMPONENTS.contains(component))throw new BusinessException(400,"仅人工评分项需要分配评分人");return component;}
+  private String requireComponent(String component){if(!MANUAL_COMPONENTS.contains(component)&&!QUALITATIVE.equals(component))throw new BusinessException(400,"仅人工评分项需要分配评分人");return component;}
+  /** 定性评价一个评分项对应五类推送角色（集合），其余人工项仍是一维一角色。 */
+  private List<String> roleCodesFor(String component){return QUALITATIVE.equals(component)?QUALITATIVE_ROLES:List.of(roleFor(component));}
   private String roleFor(String component){return switch(component){case "SKILL_MENTOR","TECH_MANAGER"->"MENTOR";case "STATION"->"STATION_MANAGER";case "AREA_MANAGER"->"AREA_MANAGER";case "CLASS_TEACHER"->"TRAINING_ADMIN";default->throw new BusinessException(400,"不支持的评分项");};}
   private boolean enabled(Map<String,Object> scheme,String component){Object value=scheme.get(component.toLowerCase(Locale.ROOT)+"_enabled");return Boolean.TRUE.equals(value)||value instanceof Number n&&n.intValue()!=0;}
   private boolean locked(Map<String,Object> task){Object value=task.get("locked");return truthy(value);}
@@ -499,5 +580,5 @@ public class EvaluationAssignmentService {
   private LocalDateTime toDateTime(Object value){if(value instanceof LocalDateTime d)return d;if(value instanceof Timestamp t)return t.toLocalDateTime();return LocalDateTime.parse(String.valueOf(value).replace(' ','T')) ;}
   private long number(Object value){return ((Number)value).longValue();}
   private Long numberNullable(Object value){return value==null?null:((Number)value).longValue();}
-  private void addId(List<Long> values,Object value){if(value!=null)values.add(number(value));}
+  private void addId(Collection<Long> values,Object value){if(value!=null)values.add(number(value));}
 }
