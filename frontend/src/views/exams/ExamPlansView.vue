@@ -102,8 +102,12 @@ async function publishPlan(row:any){
   await api.post(`/exams/plans/${row.id}/publish`);ElMessage.success('考试计划已发布');await load()
 }
 async function deletePlan(row:any){
-  await ElMessageBox.confirm(`确认删除草稿“${row.name}”吗？已配置的参考人员范围也会一并移除。`,'删除考试计划',{type:'warning',confirmButtonText:'确认删除'})
-  await api.delete(`/exams/plans/${row.id}`);ElMessage.success('考试计划草稿已删除');await load()
+  const draft=row.status==='DRAFT'
+  const message=draft?`确认删除草稿“${row.name}”吗？已配置的参考人员范围也会一并移除。`:`确认删除已发布的“${row.name}”吗？只有没有任何答卷、成绩、参考安排和评价模板引用时才能删除，删除后不可恢复。`
+  try{await ElMessageBox.confirm(message,'删除考试',{type:'warning',confirmButtonText:'确认删除'})}catch{return}
+  try{
+    await api.delete(`/exams/plans/${row.id}`);ElMessage.success('考试已删除');await load()
+  }catch{/* 拒绝原因（存在成绩、被模板引用等）由响应拦截器统一提示 */}
 }
 function planPhase(row:any){return planPhaseLabels[row.plan_phase]??{label:row.status,type:'info'}}
 function planBatchNames(row:any){if(row.target_batch_names)return row.target_batch_names;return batches.value.find(x=>x.id===row.batch_id)?.name||'全部'}
@@ -150,7 +154,7 @@ onMounted(load)
         <el-table-column label="板块" width="100" show-overflow-tooltip><template #default="s">{{s.row.target_business_unit_names||'全部'}}</template></el-table-column>
         <el-table-column label="参考人数" width="100" align="center" header-align="center"><template #default="s"><strong>{{s.row.assigned_count??0}}</strong></template></el-table-column>
         <el-table-column label="计划状态" width="92"><template #default="s"><el-tag :type="planPhase(s.row).type" effect="plain">{{planPhase(s.row).label}}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="180" fixed="right"><template #default="s"><div v-if="s.row.status==='DRAFT'" class="exam-table-actions"><el-button link type="primary" @click="publishPlan(s.row)">发布</el-button><el-button link type="danger" @click="deletePlan(s.row)">删除</el-button></div><el-button v-else link type="primary" @click="scheduleDialog?.open('EXAM',s.row.id)">{{s.row.plan_phase==='ENDED'?'重新开放':'调整时限／个人补考'}}</el-button></template></el-table-column>
+        <el-table-column label="操作" width="225" fixed="right"><template #default="s"><div class="exam-table-actions"><el-button v-if="s.row.status==='DRAFT'" link type="primary" @click="publishPlan(s.row)">发布</el-button><el-button v-else link type="primary" @click="scheduleDialog?.open('EXAM',s.row.id)">{{s.row.plan_phase==='ENDED'?'重新开放':'调整时限／个人补考'}}</el-button><el-button link type="danger" @click="deletePlan(s.row)">删除</el-button></div></template></el-table-column>
       </el-table>
     </section>
 
