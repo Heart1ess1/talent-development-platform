@@ -6,6 +6,7 @@
 
 | 文档 | 用途 | 适合阅读对象 |
 | --- | --- | --- |
+| [agent-handover.md](agent-handover.md) | 面向接手项目的 AI agent 的交接文档：业务对象、本地启动、数据库迁移、权限模型、Git 与发布流程、测试策略、已知坑与待办。 | 接手开发或发布的 AI agent、新协作者 |
 | [monthly-performance.md](monthly-performance.md) | 月度 ABC 比例、参评名单、全组发布与关联修订操作说明。 | 管理员、培训管理员、测试与开发人员 |
 | [releases/2026-11-06-local-ui-monthly-performance.md](releases/2026-11-06-local-ui-monthly-performance.md) | 界面与绩效分批合并、生产部署、真实登录验收及回退证据。 | 项目维护者、部署运维人员 |
 | [station-responsibility-import-guide.md](station-responsibility-import-guide.md) | 五列负责人模板、账号关联、批量替换、请假交接与首次改密操作说明。 | 管理员、测试与开发人员 |
