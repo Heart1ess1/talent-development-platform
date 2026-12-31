@@ -373,6 +373,14 @@ public class EvaluationController {
       requireEvaluationEmployee(employeeId,month);
       detail=qualitative.detail(period,employeeId,month,null);
     }
+    // 已发布季度的定性口径取快照，避免明细变化影响正式成绩展示；草稿仍实时计算。
+    Map<String,Object> quarterComponent="QUARTER".equals(period)?publishedQuarterComponent(employeeId,quarter,"QUALITATIVE"):null;
+    if(quarterComponent!=null){
+      detail.put("rawScore",quarterComponent.get("rawScore"));detail.put("classAverage",quarterComponent.get("classAverage"));
+      detail.put("adjustK",quarterComponent.get("adjustK"));detail.put("finalScore",quarterComponent.get("balancedScore"));
+      detail.put("sampleCount",quarterComponent.get("sampleCount"));detail.put("submittedCount",quarterComponent.get("submittedCount"));
+      detail.put("requiredCount",quarterComponent.get("requiredCount"));detail.put("scoreSource","SNAPSHOT");
+    }else detail.put("scoreSource","LIVE");
     if(!SecurityUtils.current().can(Permissions.EVALUATION_MANAGE)){
       long reviewerId=SecurityUtils.current().id();
       @SuppressWarnings("unchecked") List<Map<String,Object>> reviewers=(List<Map<String,Object>>)detail.get("reviewers");
@@ -517,7 +525,40 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_VIEW);
     requireQuarterEmployee(employeeId,quarter);
     permissions.requireNonEmployee();
-    return ApiResponse.ok(service.quarterDetail(employeeId,quarter));
+    return ApiResponse.ok(quarterDetailView(employeeId,quarter));
+  }
+
+  /**
+   * 季度明细口径：已发布周期读 `score_summary.quarter_snapshot`（正式成绩不再随明细变化），
+   * 草稿或尚未生成汇总时保持实时计算。`scoreSource` 明确告诉调用方读到的是快照还是实时值。
+   */
+  private Map<String,Object> quarterDetailView(long employeeId,String quarter){
+    Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
+    if(snapshot==null){
+      Map<String,Object> live=service.quarterDetail(employeeId,quarter);
+      live.put("scoreSource","LIVE");
+      return live;
+    }
+    Map<String,Object> detail=new LinkedHashMap<>(snapshot);
+    detail.put("employeeId",employeeId);detail.put("locked",true);detail.put("period","QUARTER");detail.put("periodKey",quarter);
+    detail.put("scoreSource","SNAPSHOT");
+    return detail;
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String,Object> publishedQuarterSnapshot(long employeeId,String quarter){
+    var rows=db.queryForList("select cast(quarter_snapshot as char) snapshot from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED' order by version desc limit 1",employeeId,quarter);
+    if(rows.isEmpty()||rows.get(0).get("snapshot")==null)return null;
+    try{return json.readValue(String.valueOf(rows.get(0).get("snapshot")),new TypeReference<LinkedHashMap<String,Object>>(){});}
+    catch(Exception ignored){return null;}
+  }
+
+  /** 已发布季度快照里的某个评分项（用于定性明细的正式口径）。 */
+  private Map<String,Object> publishedQuarterComponent(long employeeId,String quarter,String code){
+    Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
+    if(snapshot==null||!(snapshot.get("components") instanceof List<?> components))return null;
+    for(Object raw:components)if(raw instanceof Map<?,?> component&&code.equals(Objects.toString(component.get("code"),"")))return castMap(component);
+    return null;
   }
 
   @PutMapping("/quarter/components/{component}")
@@ -676,6 +717,10 @@ public class EvaluationController {
     return Map.of();
   }
 
+  /**
+   * 快照分项统一成 `sourceScore`（推荐字段）：`effectiveScore` 保留同值只为兼容旧前端，
+   * 不再回退到 `rawScore` 之类别的键，避免不同周期读到不同字段。
+   */
   private List<Map<String,Object>> rosterComponents(Object snapshot){
     if(!(snapshot instanceof Map<?,?> map)||!(map.get("components") instanceof List<?> components))return List.of();
     var result=new ArrayList<Map<String,Object>>();
@@ -686,7 +731,8 @@ public class EvaluationController {
       item.put("enabled",component.get("enabled"));
       item.put("weight",component.get("weight"));
       item.put("fullScore",component.get("fullScore")!=null?component.get("fullScore"):component.get("maxScore"));
-      item.put("effectiveScore",component.get("effectiveScore")!=null?component.get("effectiveScore"):component.get("sourceScore")!=null?component.get("sourceScore"):component.get("rawScore"));
+      Object source=component.get("sourceScore");
+      item.put("sourceScore",source);item.put("effectiveScore",source);
       item.put("weightedScore",component.get("weightedScore"));
       result.add(item);
     }

@@ -472,6 +472,13 @@ Authorization: Bearer <token>
 
 没有生成汇总的员工也要出现（状态 `未完成`，分数与标签留空）；导出不改变任何数据，权限沿用评价管理（管理员 / 培训管理员）。
 
+#### 分项得分字段（sourceScore，V82）
+
+- 明细与快照的分项统一用 `sourceScore` 表达来源分，导出「{维度}得分」列只读该字段，不再回退到别的键。
+- `effectiveScore` 保留同值，仅用于兼容旧前端页面；等到全部页面迁移到 `sourceScore` 后再移除该字段。
+- 定性评价分项另有 `rawScore` / `classAverage` / `adjustK` / `balancedScore`，其中 `sourceScore` 等于平衡后得分。
+- 月度人工核定的组件分不体现在分项字段里，请读汇总的 `finalScore` 与分项的 `overrideScore` / `overrideReason`。
+
 ### 月度 / 季度模板分层（V64）
 
 `evaluation_template` 与 `score_scheme` 都带 `period_type`（`MONTH` / `QUARTER`）。月度方案只从 `period_type='MONTH'` 且生效月份不晚于目标月份的方案中匹配；季度方案只从 `period_type='QUARTER'` 且生效月份不晚于季度首月的方案中匹配，两种情况互不兜底。发布方案时只退役同批次、同周期类型的已发布方案。

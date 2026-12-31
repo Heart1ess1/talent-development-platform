@@ -165,7 +165,7 @@ public class EvaluationService {
       effectiveScores.put(code,source);
       var item=new LinkedHashMap<String,Object>();
       item.put("code",code);item.put("enabled",component.enabled());item.put("weight",component.weight());item.put("fullScore",component.fullScore());
-      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("normalizedScore",component.normalized()==null?null:component.normalized().setScale(2,RoundingMode.HALF_UP));
+      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("effectiveScore",source);item.put("normalizedScore",component.normalized()==null?null:component.normalized().setScale(2,RoundingMode.HALF_UP));
       item.put("weightedScore",component.contribution()==null?null:component.contribution().setScale(2,RoundingMode.HALF_UP));
       item.put("status",!component.enabled()?"DISABLED":source==null?"PENDING":"SUBMITTED");
       if("EXAM".equals(code))item.put("breakdown",exam.items());

@@ -374,12 +374,19 @@ class QuarterClosedLoopIntegrationTest {
       assertThat((BigDecimal)component(detail,"EXAM").get("sourceScore")).isEqualByComparingTo("80");
       assertThat((BigDecimal)component(detail,"TASK").get("sourceScore")).isEqualByComparingTo("90");
       assertThat((BigDecimal)component(detail,"DEFENSE").get("sourceScore")).isEqualByComparingTo("90");
+      // sourceScore 是推荐字段，effectiveScore 保留同值，避免不同周期读到不同键。
+      assertThat((BigDecimal)item.get("effectiveScore")).isEqualByComparingTo((BigDecimal)item.get("sourceScore"));
+      assertThat((BigDecimal)component(detail,"EXAM").get("effectiveScore")).isEqualByComparingTo("80");
       assertThat((List<?>)detail.get("missingItems")).isEmpty();
       evidence("%s raw=%s 板块均值=%s k=0.6 平衡后=%s 综合分=%s（EXAM/TASK/DEFENSE=80/90/90）",
         employeeNo(employee),expected[index][0],expected[index][1],expected[index][2],expected[index][3]);
     }
 
     // 发布：先建季度绩效方案（25/50/25），再逐份发布季度评价，最后一份发布时自动完成 ABC 分级。
+    login(admin);
+    Map<String,Object> liveDetail=evaluations.quarterDetail(employees.get(0),quarterKey).data();
+    assertThat(liveDetail.get("scoreSource")).isEqualTo("LIVE");
+    evidence("草稿期季度明细 scoreSource=%s（实时计算）",liveDetail.get("scoreSource"));
     long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
     for(long employee:employees){
       login(admin);
@@ -406,6 +413,19 @@ class QuarterClosedLoopIntegrationTest {
     assertThat(decimal(after.get("final_score"))).isEqualByComparingTo(decimal(published.get("final_score")));
     assertThat(decimal(after.get("qualitative_score"))).isEqualByComparingTo(decimal(published.get("qualitative_score")));
     evidence("发布后直接改评分明细为 100：已发布汇总 final_score=%s / qualitative_score=%s 保持不变（不重算）",after.get("final_score"),after.get("qualitative_score"));
+
+    // 已发布周期的明细读快照：即使明细被改，raw / 综合分仍与发布时一致，并明确标注 SNAPSHOT。
+    Map<String,Object> snapshotDetail=evaluations.quarterDetail(employee8,quarterKey).data();
+    assertThat(snapshotDetail.get("scoreSource")).isEqualTo("SNAPSHOT");
+    assertThat(snapshotDetail.get("locked")).isEqualTo(true);
+    assertThat((BigDecimal)component(snapshotDetail,"QUALITATIVE").get("rawScore")).isEqualByComparingTo("70");
+    assertThat((BigDecimal)snapshotDetail.get("finalScore")).isEqualByComparingTo("82.40");
+    Map<String,Object> qualitativeView=evaluations.qualitativeDetail(employee8,"QUARTER",null,quarterKey).data();
+    assertThat(qualitativeView.get("scoreSource")).isEqualTo("SNAPSHOT");
+    assertThat((BigDecimal)qualitativeView.get("rawScore")).isEqualByComparingTo("70");
+    assertThat((BigDecimal)qualitativeView.get("finalScore")).isEqualByComparingTo("76.00");
+    evidence("已发布季度明细：scoreSource=%s raw=%s 综合分=%s（明细改成 100 后仍是发布时的 70/82.40）",
+      snapshotDetail.get("scoreSource"),component(snapshotDetail,"QUALITATIVE").get("rawScore"),snapshotDetail.get("finalScore"));
     login(tagReviewerOf(employee8));
     assertThatThrownBy(()->qualitative.submit("QUARTER",task,scores("90"),"发布后再次提交"))
       .isInstanceOf(BusinessException.class).hasMessageContaining("已发布");
@@ -610,6 +630,8 @@ class QuarterClosedLoopIntegrationTest {
       Map<String,Object> monthDetail=evaluation.monthlyDetail(employee,month);
       BigDecimal monthRaw=(BigDecimal)component(monthDetail,"QUALITATIVE").get("rawScore");
       BigDecimal monthFinal=(BigDecimal)monthDetail.get("finalScore");
+      // 月度分项同样同时输出 sourceScore 与 effectiveScore（未核定时同值）。
+      assertThat((BigDecimal)component(monthDetail,"QUALITATIVE").get("effectiveScore")).isEqualByComparingTo((BigDecimal)component(monthDetail,"QUALITATIVE").get("sourceScore"));
       assertThat(monthRaw).isEqualByComparingTo(String.valueOf(95-index*10));
       assertThat(monthFinal).isEqualByComparingTo(monthRaw);
       Map<String,Object> quarterDetail=evaluation.quarterDetail(employee,quarterKey);
