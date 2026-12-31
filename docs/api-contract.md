@@ -566,7 +566,7 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/exams/plans/candidates` | `exam:manage` | 按批次、所属板块和关键字筛选可参加考试的员工 | 可选逗号分隔 `batchIds`、`businessUnitIds`、`keyword` | 启用状态员工列表，包含 `business_unit_name` |
 | `POST` | `/api/v1/exams/plans` | `exam:manage` | 创建考试计划 | `paperId`、`name`、`batchIds`、`businessUnitIds`、`startsAt`、`endsAt`、`durationMinutes`、`maxAttempts`、`employeeIds` | 计划 ID |
 | `POST` | `/api/v1/exams/plans/{id}/publish` | `exam:manage` | 发布考试计划 | 路径 `id` | 空 |
-| `DELETE` | `/api/v1/exams/plans/{id}` | `exam:manage` | 删除考试计划草稿 | 路径 `id` | 空 |
+| `DELETE` | `/api/v1/exams/plans/{id}` | `exam:manage` | 删除考试（草稿可直接删除；已发布考试需零作答、零成绩且未被未删除的评价模板／评分方案引用，否则返回 409 与中文原因；已软删模板的残留引用随考试一并清理） | 路径 `id` | 空 |
 | `POST` | `/api/v1/exams/plans/{id}/assign` | `exam:manage` | 补充分配考试 | `employeeIds` | 新增分配数量 |
 | `GET` | `/api/v1/exams/plans` | 登录，按数据范围过滤 | 查询考试计划 | 无 | 计划列表；员工记录额外包含 `plan_phase`、`participation_status` 和 `attempt_count` |
 | `POST` | `/api/v1/exams/plans/{id}/attempts` | 角色 `EMPLOYEE`，本人已分配 | 开始或继续考试 | 路径 `id` | 答题记录和题目 |
