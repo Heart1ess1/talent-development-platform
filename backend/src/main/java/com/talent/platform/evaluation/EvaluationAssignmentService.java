@@ -26,6 +26,10 @@ public class EvaluationAssignmentService {
   private static final Set<String> TARGET_TYPES=Set.of("ALL","BATCH","BUSINESS_UNIT");
   /** 例外清单判定：自动匹配到有效评分人的任务默认不展示。 */
   public static final String ASSIGNED="ASSIGNED",UNASSIGNED="UNASSIGNED",CONFLICT="CONFLICT",CLOSED="CLOSED";
+  /** 方案 due_at 已过期、自动生成回落到周期末时写入操作日志的动作名，可在审计日志里直接检索。 */
+  public static final String DUE_AT_EXPIRED_ACTION="DUE_AT_EXPIRED_FALLBACK";
+  private static final java.time.format.DateTimeFormatter DEADLINE_TEXT=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+  private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(EvaluationAssignmentService.class);
   private final JdbcTemplate db;
   private final EvaluationService evaluation;
 
@@ -35,20 +39,27 @@ public class EvaluationAssignmentService {
   public int generateScheduled(YearMonth month,com.talent.platform.schedule.TimeWindow window){return generateScheduled(month,window,null,null);}
 
   @Transactional
-  public int generateScheduled(YearMonth month,com.talent.platform.schedule.TimeWindow window,LocalDate baseDate,Integer offsetDays){int created=generateMonth(month,window.endsAt());db.update("update evaluation_rating_task set starts_at=?,due_at=?,schedule_mode=?,base_date=?,offset_days=? where period_month=? and starts_at is null",window.startsAt(),window.endsAt(),window.mode(),baseDate,offsetDays,month.atDay(1));return created;}
+  public int generateScheduled(YearMonth month,com.talent.platform.schedule.TimeWindow window,LocalDate baseDate,Integer offsetDays){int created=generateMonth(month,window.endsAt(),SecurityUtils.current().id(),false);db.update("update evaluation_rating_task set starts_at=?,due_at=?,schedule_mode=?,base_date=?,offset_days=? where period_month=? and starts_at is null",window.startsAt(),window.endsAt(),window.mode(),baseDate,offsetDays,month.atDay(1));return created;}
 
   @Transactional
-  public int generateMonth(YearMonth month,LocalDateTime dueAt){return generateMonth(month,dueAt,SecurityUtils.current().id());}
+  public int generateMonth(YearMonth month,LocalDateTime dueAt){return generateMonth(month,dueAt,SecurityUtils.current().id(),false);}
 
   /** 系统/方案发布场景可显式指定操作人，避免依赖登录上下文。 */
   @Transactional
-  public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator){
-    int created=0;
+  public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator){return generateMonth(month,dueAt,operator,false);}
+
+  /**
+   * automatic=true 表示定时/自动发布触发的生成：方案 due_at 已过期时回落到本周期最后一天 23:59:59 并写告警；
+   * 手动生成（automatic=false）遇到同样的过期配置直接报错，由管理员先重设整场截止时间，不做静默兜底。
+   */
+  @Transactional
+  public int generateMonth(YearMonth month,LocalDateTime dueAt,long operator,boolean automatic){
+    int created=0;Set<String> warned=new HashSet<>();
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
-      // 整场统一截止时间：显式传参优先，其次方案 due_at，最后周期末兜底。
-      LocalDateTime due=dueOf(scheme,month,dueAt);
+      // 整场统一截止时间：显式传参优先，其次方案 due_at，最后周期末兜底；过期配置按自动/手动分别处理。
+      LocalDateTime due=dueOf(scheme,month,dueAt,automatic,warned);
       if(enabled(scheme,"STATION"))for(var station:evaluation.stationPeriods(employeeId,month)){
         created+=createTask(employeeId,month,"STATION",station.stationId(),due,operator,stationManagerIds(station.stationId()));
       }
@@ -71,14 +82,18 @@ public class EvaluationAssignmentService {
 
   /** 发布或兜底生成季度评分任务：评分人按导师关系、站点负责人、培训管理员默认指派。 */
   @Transactional
-  public int generateQuarter(String key,LocalDateTime dueAt,long operator){
+  public int generateQuarter(String key,LocalDateTime dueAt,long operator){return generateQuarter(key,dueAt,operator,false);}
+
+  /** automatic=true：定时/自动发布触发的季度生成，过期 due_at 回落季末月最后一天并写告警。 */
+  @Transactional
+  public int generateQuarter(String key,LocalDateTime dueAt,long operator,boolean automatic){
     YearMonth start=EvaluationService.quarterStart(key),end=EvaluationService.quarterEnd(key);
-    int created=0;
+    int created=0;Set<String> warned=new HashSet<>();
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.quarterSchemeFor(employeeId,key);}catch(BusinessException ignored){continue;}
       // 季度方案的 due_at 就是整场截止时刻：显式传参优先，其次方案 due_at，最后季末月末兜底。
-      LocalDateTime due=dueOf(scheme,end,dueAt);
+      LocalDateTime due=dueOf(scheme,end,dueAt,automatic,warned);
       if(enabled(scheme,"STATION")){
         Set<Long> stations=new LinkedHashSet<>();
         for(YearMonth month=start;!month.isAfter(end);month=month.plusMonths(1))for(var period:evaluation.stationPeriods(employeeId,month))stations.add(period.stationId());
@@ -144,18 +159,56 @@ public class EvaluationAssignmentService {
   /**
    * 整场统一截止时间：接口显式传入的截止时刻优先；其次方案配置的 due_at（具体年月日时分）；
    * 都没有时按本周期最后一天 23:59:59 兜底。历史方案 due_at 为空，行为与改造前一致。
+   * <p>方案 due_at 已经过期时不再静默沿用：自动生成回落到周期末并回调告警，手动生成直接报错。
    */
   static LocalDateTime dueOf(Map<String,Object> scheme,YearMonth month,LocalDateTime explicit){
+    return dueOf(scheme,month,explicit,false,ignored->{});
+  }
+
+  /** automatic=true 时过期 due_at 回落周期末并把告警明细交给 onExpired；false 时直接拒绝生成。 */
+  static LocalDateTime dueOf(Map<String,Object> scheme,YearMonth month,LocalDateTime explicit,boolean automatic,java.util.function.Consumer<Map<String,Object>> onExpired){
     if(explicit!=null)return explicit;
+    LocalDateTime fallback=month.atEndOfMonth().atTime(23,59,59);
+    LocalDateTime configured=configuredDue(scheme);
+    if(configured==null)return fallback;
+    if(!configured.isBefore(LocalDateTime.now()))return configured;
+    if(!automatic)throw new BusinessException(400,"方案截止时间 "+configured.format(DEADLINE_TEXT)+" 已过期，请先重设整场截止时间后再生成");
+    Map<String,Object> detail=new LinkedHashMap<>();
+    detail.put("schemeId",scheme==null?null:scheme.get("id"));
+    detail.put("schemeName",scheme==null?null:scheme.get("name"));
+    detail.put("period",month.toString());
+    detail.put("expiredDueAt",configured.format(DEADLINE_TEXT));
+    detail.put("fallbackDueAt",fallback.format(DEADLINE_TEXT));
+    detail.put("message","方案截止时间 "+configured.format(DEADLINE_TEXT)+" 已过期，自动生成已回落到 "+fallback.format(DEADLINE_TEXT)+"，请尽快重设整场截止时间");
+    onExpired.accept(detail);
+    return fallback;
+  }
+
+  /** 方案上配置的 due_at，统一还原成具体时刻；没有配置时返回 null。 */
+  private static LocalDateTime configuredDue(Map<String,Object> scheme){
     Object configured=scheme==null?null:scheme.get("due_at");
-    if(configured==null)return month.atEndOfMonth().atTime(23,59,59);
+    if(configured==null)return null;
     if(configured instanceof java.sql.Timestamp timestamp)return timestamp.toLocalDateTime();
     if(configured instanceof LocalDateTime value)return value;
     if(configured instanceof java.time.LocalDate date)return date.atTime(23,59,59);
     String text=String.valueOf(configured).trim();
-    if(text.isEmpty())return month.atEndOfMonth().atTime(23,59,59);
+    if(text.isEmpty())return null;
     try{return java.sql.Timestamp.valueOf(text).toLocalDateTime();}
     catch(IllegalArgumentException ignored){return LocalDateTime.parse(text.replace(' ','T'));}
+  }
+
+  /** 一次生成内按「方案 + 周期」去重，避免同一份过期方案给每个员工都写一条告警。 */
+  private LocalDateTime dueOf(Map<String,Object> scheme,YearMonth month,LocalDateTime explicit,boolean automatic,Set<String> warned){
+    return dueOf(scheme,month,explicit,automatic,detail->{
+      if(warned.add(Objects.toString(detail.get("schemeId"),"-")+"@"+detail.get("period")))recordExpiredDue(detail);
+    });
+  }
+
+  /** 过期兜底告警：同时写日志与操作日志（action=DUE_AT_EXPIRED_FALLBACK），审计可直接检索。 */
+  private void recordExpiredDue(Map<String,Object> detail){
+    log.warn("{}（schemeId={} period={}）",detail.get("message"),detail.get("schemeId"),detail.get("period"));
+    db.update("insert into operation_log(action,target_type,target_id,detail) values(?,?,?,?)",DUE_AT_EXPIRED_ACTION,"SCORE_SCHEME",
+      detail.get("schemeId") instanceof Number id?id.longValue():null,String.valueOf(detail.get("message")));
   }
 
   public List<Map<String,Object>> overview(YearMonth month){

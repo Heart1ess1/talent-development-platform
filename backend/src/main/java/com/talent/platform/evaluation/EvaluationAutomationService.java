@@ -27,13 +27,14 @@ public class EvaluationAutomationService {
     long operator=SecurityUtils.current().id();
     int created=0;
     // 不显式传截止时间：让评分任务按方案 due_at 取整场统一截止时刻，方案没配时由任务生成侧取周期最后一天 23:59:59 兜底。
+    // 自动发布属于「自动生成」：方案 due_at 已过期时回落周期末并写告警，不阻断方案发布。
     if("QUARTER".equals(String.valueOf(scheme.get("period_type")))){
       String key=start.getYear()+"-Q"+((start.getMonthValue()-1)/3+1);
       created+=evaluation.generateQuarter(start.getYear(),(start.getMonthValue()-1)/3+1,batchId);
-      created+=assignments.generateQuarter(key,null,operator);
+      created+=assignments.generateQuarter(key,null,operator,true);
     }else{
       created+=evaluation.generateMonth(start,batchId);
-      created+=assignments.generateMonth(start,null,operator);
+      created+=assignments.generateMonth(start,null,operator,true);
     }
     return created;
   }
@@ -42,7 +43,7 @@ public class EvaluationAutomationService {
   @Transactional
   public int ensureMonthAutomation(YearMonth month,long operator){
     int created=evaluation.generateMonth(month);
-    created+=assignments.generateMonth(month,null,operator);
+    created+=assignments.generateMonth(month,null,operator,true);
     return created;
   }
 
