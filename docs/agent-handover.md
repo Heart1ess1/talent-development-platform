@@ -50,8 +50,9 @@
 | 课程 / 场次 / 签到 / 课件 | `course`、`course_session`、`course_enrollment`、`attendance`、`course_material`、`course_material_view_session` | 课件只出水印预览，不提供原件下载 |
 | 培养计划 / 任务 | `training_plan`、`training_plan_task`、`challenge_task`、`task_assignment`、`task_submission`、`task_attachment`、`task_reviewer`、`task_reviewer_scope(_member)` | 任务评分按批次/板块/班级范围匹配评分人，多评分人取平均 |
 | 考试 / 题库 / 每日练习 | `exam_question_bank`、`exam_paper`、`exam_plan`、`exam_assignment`、`exam_attempt`、`exam_answer`、`exam_proctor_event`、`exam_daily_*` | 客观题自动判分；整场结束才对员工发布成绩；每日练习独立于考试计划 |
-| 评价模板 / 方案 | `evaluation_template`、`score_scheme`、`evaluation_template_source_weight`、`score_scheme_source_weight` | 均有 `period_type`（MONTH/QUARTER）与 `dimension_version`（1=旧六维，2=八维） |
-| 评价任务 / 结果 | `evaluation_rating_task`、`evaluation_rating_reviewer`、`evaluation_reviewer_scope_rule(_member)`、`monthly_evaluation`、`quarter_evaluation`、`score_summary`、`monthly_station_weight` | 月评快照发布后锁定，重开才可改 |
+| 评价模板 / 方案 | `evaluation_template`、`score_scheme`、`evaluation_template_source_weight`、`score_scheme_source_weight`、`evaluation_template_qualitative_dimension/role`、`score_scheme_qualitative_dimension/role` | 均有 `period_type`（MONTH/QUARTER）与 `dimension_version`（1=旧六维，2=八维+可选定性第九维） |
+| 评价任务 / 结果 | `evaluation_rating_task`、`evaluation_rating_reviewer`、`evaluation_reviewer_scope_rule(_member)`、`monthly_evaluation`、`quarter_evaluation`、`score_summary`、`monthly_station_weight` | 月评快照发布后锁定，重开才可改；`score_summary.qualitative_score` 是定性维度得分 |
+| 定性评价（第九维） | `qualitative_review`、`qualitative_review_score`、`qualitative_review_tag` | 打分与标签明细；`task_type=MONTH|QUARTER` 区分 task_id 指向两张任务表。画像标签的字典值是 `dictionary_item` 的 `QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG` |
 | 答辩 | `defense_task`、`defense_session`、`defense_result` | 月度答辩任务与季度答辩场次 |
 | 加扣分 | `evaluation_adjustment_category`、`adjustment_task`、`adjustment_claim`、`score_adjustment` | 也是按月/季度分层（`period_type` + `period_key`） |
 | 绩效 ABC | `monthly_performance_group/scope/member`、`quarterly_performance_group/member` | 月度与季度互不影响，整组统一发布 |
@@ -359,8 +360,10 @@ PORTRAIT_TEST_DB_URL          画像考试名次
 ASSIGNMENT_TEST_DB_URL        课程场次安排
 STATION_IMPORT_TEST_DB_URL    站长/区域经理批量导入
 EXAM_DELETE_TEST_DB_URL       考试删除的跨来源（PLAN/LEGACY）校验
-QUALITATIVE_TEST_DB_URL       定性评价（第九维）旧分回归
+QUALITATIVE_TEST_DB_URL       定性评价（第九维）：模板配置、推送解析、四维打分、板块平衡算分、画像标签、结果导出
 ```
+
+定性评价相关文件（都在 `evaluation/`）：`QualitativeEvaluationService/Controller`（打分、标签、画像、明细）、`QualitativeScoreService`（raw → 板块均值 → k 平衡）、`QualitativeTemplateRules`（四维/角色/冲突矩阵校验）、`QualitativeTagController`（标签字典维护，`evaluation:manage`）、`QualitativeAssignmentService`（多角色推送解析）、`QualitativeBalanceRules` 口径集中在方案 `outputs/定性评价方案.md`。前端在 `src/evaluation/qualitative.ts`（口径与请求）、`views/evaluation/MyEvaluationTasksView.vue`（四维打分 + 标签）、`views/evaluation/QualitativeTagSettingsView.vue`（标签维护）、`components/employeePortrait/PortraitEvaluationPanel.vue`（画像定性区块）。
 
 示例（务必用一次性库，不要指向生产或本地开发库）：
 
@@ -400,6 +403,10 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 13. **首页待办状态文案**：`frontend/src/views/DashboardView.vue` 的 `statusLabel` 是请假文案优先的映射，`PENDING` 显示为"待返回／销假"。每日练习的 `PENDING` 也套用这张表，因此首页标签文案是错的（见第 10 节待办）。
 14. **`TRAINING_DIRECTOR`**：仍在 `KNOWN_ROLES`，但前端只放行少数页面、后端无管理权限；`permissions-matrix.md` 未列该角色，遇到它时以代码为准并补文档。
 15. **文档漂移**：`docs/codebase-guide.md`、`README.md` 仍写 Vite 5173 与旧页面结构；以代码和本交接文档为准。
+16. **定性评价的字典白名单**：两个标签 `type_code`（`QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG`）必须注册在 `DictionaryController.types()` 里，否则 `definition()` 直接抛 404；培训管理员没有 `master:manage`，标签维护只能走 `/api/v1/evaluation/qualitative/tags`（`evaluation:manage`），**不要放开 `master:manage`**。
+17. **定性评价月/季两条链路靠 `task_type` 区分**：`qualitative_review.task_id` 指向 `evaluation_rating_task`（月度）或 `evaluation_quarter_rating_task`（季度），两张表自增 id 会撞号，任何读 `qualitative_review` 的 SQL 都必须带 `task_type` 条件；月度与季度分互不复用。
+18. **定性评价不影响既有八维口径**：标签只写 `qualitative_review_tag`，不改 `total_score` 与四维明细；`qualitative_review.score` 维度按"只算已提交的人"聚合（`raw`），**不能复用 `completedAverage`**（那是"必须交齐"的口径）。
+19. **区域经理路由白名单**：`routerAccess.ts` 里区域经理只放行 `/evaluation`、`/evaluation/run/scoring`、`/evaluation/my-tasks`；新增评价页面（如 `/evaluation/config/qualitative-tags`）默认会被重定向回 `/dashboard`，属预期行为，别误判为路由 bug。
 
 ## 10. 当前未完成 / 待办
 

@@ -90,6 +90,13 @@ function switchRosterPeriod(value:string|number|boolean|undefined){
   rosterPeriod.value=value==='month'?'month':'quarter'
   router.replace({query:rosterQuery()});void loadRoster()
 }
+/** 结果导出：与按场次浏览同口径同筛选，Excel 里带九维得分/权重与定性 raw、板块均值、k、正反向标签。 */
+async function exportRoster(){
+  const params:any={period:rosterPeriod.value==='quarter'?'QUARTER':'MONTH',batchId:rosterBatchId.value||undefined,businessUnitId:rosterUnitId.value||undefined,classId:rosterClass.value||undefined,keyword:rosterKeyword.value||undefined}
+  if(rosterPeriod.value==='quarter')params.quarter=quarterKey(rosterQuarter);else params.month=rosterMonth.value
+  const blob=await api.get<any,Blob>('/evaluation/summaries/roster/export',{params,responseType:'blob'})
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`评价结果-${rosterPeriodKey}.xlsx`;a.click();URL.revokeObjectURL(url)
+}
 function rosterFilterChanged(){router.replace({query:rosterQuery()});void loadRoster()}
 function resetRosterFilters(){rosterBatchId.value=null;rosterUnitId.value=null;rosterClass.value=null;rosterKeyword.value='';void rosterFilterChanged()}
 function openEmployee(row:any){router.replace({query:{...route.query,view:'employee',employeeId:String(row.employeeId)}})}
@@ -150,6 +157,7 @@ onMounted(async()=>{
       </FilterBar>
       <ErrorState v-if="rosterError" :message="rosterError" @retry="loadRoster"/>
       <SectionCard :title="`${rosterPeriod==='quarter'?'季度':'月度'}评价 · ${rosterPeriodKey}`" :description="rosterPeriod==='quarter'?'季度评价按季度方案独立计分：季度评分项 + 季度答辩 + 季度加减分。':'月度评价按当月方案独立计分，只读取当月数据。'">
+        <template #actions><el-button v-if="canManage" @click="exportRoster">导出结果</el-button></template>
         <el-table v-loading="rosterLoading" :data="rosterRows" row-key="employeeId" empty-text="该周期范围内暂无员工" @row-click="openEmployee">
           <el-table-column label="姓名" min-width="100" fixed><template #default="s"><el-button link type="primary" @click.stop="openEmployee(s.row)">{{s.row.employeeName}}</el-button></template></el-table-column>
           <el-table-column prop="employeeNo" label="工号" min-width="140"/>

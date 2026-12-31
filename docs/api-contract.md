@@ -381,6 +381,7 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`components[{code,enabled,weight,fullScore,effectiveScore,weightedScore}]` |
 | `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总 | `waiverReason`、`overrideScore` | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
+| `GET` | `/api/v1/evaluation/summaries/roster/export` | `evaluation:manage`（管理员 / 培训管理员），排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」导出 Excel，筛选条件与 `/summaries/roster` 完全一致；只读，不改算分与已发布数据 | 同 `/summaries/roster`：`period`、`month` 或 `quarter`，可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `.xlsx` 文件流，列顺序见下方「评价结果导出列」 |
 
 > 自动化说明：发布评分方案（含 `templates/apply` 的 `publish=true`）会自动补齐当期评价草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人。每月 1 日定时任务也会补上月草稿/任务并预生成当月任务。首次提交评分时若没有草稿会自动补建。以上流程均幂等：重复触发不会产生重复草稿、任务或评分人。
 
@@ -425,6 +426,38 @@ Authorization: Bearer <token>
 - 旧 `MENTOR`/`TRAINING` 列的写入值固定为关闭/0，仅作为历史快照列保留。
 
 数据库迁移：`V70__eight_dimension_evaluation.sql`（八维字段与 `score_summary` 四项新分列）、`V71__training_admin_class_scope.sql`（培训管理员带班班级关系表），幂等由 Flyway 版本控制保证；模板/方案唯一键不变。
+
+### 定性评价（第九维，V78–V79）
+
+定性评价是模板里的可选维度，与考试成绩、任务成果、答辩成绩平级参与综合权重与 ABC 分级；它内部再分四个百分制打分项（`PROFESSIONAL` 专业技术 / `SITE_SERVICE` 现场服务 / `INNOVATION` 改善创新 / `HSE` 健康与安全管理，子权重合计 100%）。月度与季度同构，靠 `task_type=MONTH|QUARTER` 区分，两条链路各自独立打分、独立算分，互不复用。
+
+| 方法 | 路径 | 权限 | 说明 | 请求 | 响应 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/evaluation/qualitative/task` | `evaluation:submit` | 定性打分页取数：任务、四维子权重、我这名评分人已填的分、是否可打标签 | `taskId`、`period=MONTH|QUARTER` | `taskId`、`period`、`employeeId/Name/No`、`dueAt`、`locked`、`taskStatus`、`reviewer`、`submittable`、`tagEnabled`、`dimensions[{dimensionCode,label,weight,score}]`、`availableTags[{tagItemId,tagKind,label}]`、`myTags`、`comment`、`totalScore`、`revision`、`submittedAt` |
+| `PUT` | `/api/v1/evaluation/qualitative/task/scores` | `evaluation:submit` + 必须是该任务 `ACTIVE` 评分人 | 提交四维得分；四项必须齐全且 0~100，子权重在提交时快照进明细；截止前重复提交覆盖写并 `revision+1` | `taskId`、`period`、`scores[{dimensionCode,score}]`、可选 `comment` | `reviewId`、`totalScore`、`revision` |
+| `PUT` | `/api/v1/evaluation/qualitative/task/tags` | `evaluation:submit` + 评分人 + 命中角色 `tag_enabled=true` + 已提交四维得分 | 打画像标签：正/反向各最多 5 个、正反不互斥、非必填，整体覆盖写；**只写标签，不改四维得分与综合分** | `taskId`、`period`、`tags[{tagKind=POSITIVE|NEGATIVE,tagItemId}]`（空数组=清空） | `reviewId`、`positive`、`negative`、`tags` |
+| `GET` | `/api/v1/evaluation/qualitative/detail` | `evaluation:view`，排除 `EMPLOYEE`，按数据范围校验 | 定性明细：聚合口径 + 各评分人四维与标签。非 `evaluation:manage` 只返回本人那一条 | `employeeId`、`period`，以及 `month` 或 `quarter` | `rawScore`、`classAverage`、`sampleCount`、`submittedCount`、`requiredCount`、`adjustK`、`finalScore`、`reviewers[{reviewerName,totalScore,dimensions,tags,comment,revision}]` |
+| `GET` | `/api/v1/evaluation/qualitative/portrait` | `employee:portrait:view` + 按数据范围校验 | 画像「综合评价」页的定性评价与标签，按周期倒序；数据范围 `SELF`（员工本人）只返回已发布周期 | `employeeId`、可选 `limit`（默认 6，上限 24） | `[{period,periodKey,published,adjustK,businessUnitName,rawScore,classAverage,finalScore,sampleCount,submittedCount,requiredCount,dimensions,positiveTags,negativeTags}]` |
+| `GET`/`POST`/`PUT` | `/api/v1/evaluation/qualitative/tags`（`PUT /{id}`） | `evaluation:manage` | 维护两个标签字典（培训管理员可用，**不放开 `master:manage`**），只允许改这两个 `type_code` | `GET` 可选 `includeDisabled`；`POST {kind=POSITIVE|NEGATIVE,label,sortOrder,enabled}`；`PUT /{id} {label,sortOrder,enabled}` | `[{id,kind,label,sortOrder,enabled}]` / 新建 ID / 空 |
+
+口径与联动：
+
+- 存储：模板侧 `evaluation_template(*, qualitative_enabled/weight/max_score/adjust_k/due_day)` + `evaluation_template_qualitative_dimension` + `evaluation_template_qualitative_role(tag_enabled)`；运行侧 `score_scheme` 同名列 + `score_scheme_qualitative_dimension` + `score_scheme_qualitative_role`，明细写 `qualitative_review` / `qualitative_review_score` / `qualitative_review_tag`，汇总列 `score_summary.qualitative_score`。
+- 算分：`raw` = 已提交评分人的四维加权总分平均（**只算交了的**，与既有维度"必须交齐"不同）；`final = 板块均值 + k × (raw − 板块均值)`，板块取 `employee.business_unit_id`（与考试成绩排名同口径，为空归"未分配板块"）；进综合分前按 `final × 100 / qualitative_max_score` 归一后乘权重。N=1 时 `classAvg = raw`、`final = raw`。
+- 标签：字典 `type_code` 为 `QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG`，都落 `dictionary_item`；标签挂在"谁打的"那条 `qualitative_review` 上，**完全不影响分数**。
+- 任务复用：`evaluation_rating_task`（月度）/ `evaluation_quarter_rating_task`（季度），`component_type='QUALITATIVE'`、`scope_id=0`；两张表自增 id 会撞号，因此 `qualitative_review.task_type` 必须一起参与查询条件。
+- 冲突矩阵：模板里"定性勾选的推送角色"不能与同一批评分人的既有维度同时启用，保存模板时 400 阻断并一次列全冲突（站长→站长评价、区域经理→区域经理评价、技能导师→技能导师评价、技管导师→技管老师评价、培训管理员→班主任评价）。
+- 无标签能力的评分人提交标签返回 `403 当前角色只做四维打分，不能打画像标签`；未提交四维得分先打标签返回 `409 请先提交四维得分，再打画像标签`。
+
+### 评价结果导出列
+
+`GET /api/v1/evaluation/summaries/roster/export` 与页面筛选同口径，列顺序固定：
+
+1. 基础列：周期、工号、姓名、批次、板块、班级、评价状态、综合分、绩效等级、缺项。
+2. 九维成对列（顺序 `EXAM`、`TASK`、`STATION`、`SKILL_MENTOR`、`TECH_MANAGER`、`AREA_MANAGER`、`CLASS_TEACHER`、`QUALITATIVE`、`DEFENSE`）：每维两张表——「{维度}得分」「{维度}权重(%)」。
+3. 定性评价补充列：定性原始分(raw)、定性板块均值、定性调整系数k、定性平衡后得分、正向标签、反向标签。标签按方向合并去重后用「、」连接，只做展示列，不参与算分。
+
+没有生成汇总的员工也要出现（状态 `未完成`，分数与标签留空）；导出不改变任何数据，权限沿用评价管理（管理员 / 培训管理员）。
 
 ### 月度 / 季度模板分层（V64）
 
