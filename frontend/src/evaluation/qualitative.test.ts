@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {componentBlockedByRole,qualitativeConflicts,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativePushRoles,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
+import {componentBlockedByRole,qualitativeConflicts,qualitativeDimensionDefinitions,qualitativeDimensionTotal,qualitativePushRoles,qualitativeScoreBody,qualitativeTaskRequest,qualitativeTotal,qualitativeValidationError,roleBlockedByComponent} from './qualitative'
 import {emptyTemplate} from './model'
 
 function editor(patch:any={}){
@@ -91,5 +91,21 @@ describe('定性评价模板配置',()=>{
     expect(qualitativeValidationError(editor({qualitativeAdjustK:1}))).toBeNull()
     expect(qualitativeValidationError(editor({qualitativeAdjustK:-0.1}))).toContain('0~1')
     expect(qualitativeValidationError(editor({qualitativeAdjustK:1.1}))).toContain('0~1')
+  })
+
+  it('打分页请求按周期区分，四维总分按子权重加权',()=>{
+    expect(qualitativeTaskRequest('MONTH',7)).toEqual({url:'/evaluation/qualitative/task',params:{taskId:7,period:'MONTH'}})
+    expect(qualitativeTaskRequest('QUARTER',7).params.period).toBe('QUARTER')
+    const rows=[{score:90,weight:30},{score:80,weight:30},{score:70,weight:20},{score:60,weight:20}]
+    // 27 + 24 + 14 + 12 = 77
+    expect(qualitativeTotal(rows)).toBe(77)
+    expect(qualitativeTotal([...rows.slice(0,3),{score:null,weight:20}])).toBeNull()
+    expect(qualitativeTotal([])).toBeNull()
+  })
+
+  it('提交体只带四项得分，空评语按 null 传',()=>{
+    const body=qualitativeScoreBody('QUARTER',9,[{dimensionCode:'PROFESSIONAL',score:88}],'  ')
+    expect(body).toEqual({taskId:9,period:'QUARTER',scores:[{dimensionCode:'PROFESSIONAL',score:88}],comment:null})
+    expect(qualitativeScoreBody('MONTH',9,[],' 表现稳定 ').comment).toBe('表现稳定')
   })
 })

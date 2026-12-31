@@ -64,8 +64,7 @@ export function roleBlockedByComponent(editor:any,roleCode:string){
 }
 
 /** 前端保存前提示；不替代后端校验，文案与后端保持一致。未启用定性评价时一律返回 null。 */
-export function qualitativeValidationError(editor:any){
-  if(!editor?.qualitativeEnabled)return null
+export function qualitativeValidationError(editor:any){  if(!editor?.qualitativeEnabled)return null
   const rows:Array<{weight:number|string}>=(editor.qualitativeDimensions||[]).filter((x:any)=>x&&x.dimensionCode)
   if(rows.length!==qualitativeDimensionDefinitions.length)return '请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理'
   if(rows.some(row=>Number(row.weight||0)<=0))return '定性评价各子项权重必须大于0'
@@ -79,4 +78,25 @@ export function qualitativeValidationError(editor:any){
   const k=editor.qualitativeAdjustK
   if(k!==null&&k!==undefined&&(Number(k)<0||Number(k)>1))return '定性评价调整系数 k 必须在 0~1 之间'
   return null
+}
+
+/** 评分页取数：月度与季度共用同一接口，靠 period 区分（task_type 不同，明细互不覆盖）。 */
+export function qualitativeTaskRequest(period:'MONTH'|'QUARTER',taskId:number){
+  return {url:'/evaluation/qualitative/task',params:{taskId,period}}
+}
+
+/** 四维加权总分预览：任一维没填返回 null，与后端"四项必须齐全"一致。 */
+export function qualitativeTotal(rows:Array<{score:number|null|undefined;weight:number|string}>|undefined|null){
+  let total=0
+  for(const row of rows||[]){
+    const score=Number(row.score)
+    if(row.score===null||row.score===undefined||!Number.isFinite(score))return null
+    total+=score*Number(row.weight||0)/100
+  }
+  return rows&&rows.length?Number(total.toFixed(2)):null
+}
+
+export function qualitativeScoreBody(period:'MONTH'|'QUARTER',taskId:number,scores:Array<{dimensionCode:string;score:number}>,comment?:string|null){
+  const text=(comment||'').trim()
+  return {taskId,period,scores,comment:text?text:null}
 }
