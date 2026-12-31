@@ -9,7 +9,7 @@ import {loadDictionaryValues,type DictionaryOption} from '@/utils/masterData'
 import {clearRoleTodos} from '@/utils/roleTodo'
 import {componentLabels,componentStatusLabels,scoreText,type ComponentCode,type ScoreComponent} from '@/evaluation/model'
 import {qualitativeBreakdownText,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeProgress} from '@/evaluation/qualitative'
-import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterFromDate,quarterKey,stationRowState,submitRequest,type QuarterInput} from '@/evaluation/panel'
+import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterFromDate,quarterKey,snapshotNotice,stationRowState,submitRequest,type QuarterInput} from '@/evaluation/panel'
 import type {EvaluationPeriod} from '@/evaluation/navigation'
 import MonthlyPerformancePanel from '@/components/MonthlyPerformancePanel.vue'
 import EmptyState from '@/components/evaluation/EmptyState.vue'
@@ -44,6 +44,8 @@ const qualitativeDimensionLabels=Object.fromEntries(qualitativeDimensionDefiniti
 const periodName=computed(()=>props.period==='quarter'?'季度':'月度')
 const keyText=computed(()=>periodKey(props.period,month.value,quarter))
 const components=computed<ScoreComponent[]>(()=>panelComponents(detail.value))
+/** 已发布季度详情固定展示上次发布快照；重开期间额外提示「以下为上次发布口径」。 */
+const publishedNotice=computed(()=>snapshotNotice(detail.value))
 
 const completedCount=computed(()=>components.value.filter(x=>x.enabled&&x.status!=='PENDING').length)
 const enabledCount=computed(()=>components.value.filter(x=>x.enabled).length)
@@ -201,6 +203,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
           <el-alert v-if="loadError" :title="loadError" :description="`请先在“模板与方案”中把${periodName}模板应用到该员工所属批次并发布方案。`" type="warning" :closable="false" show-icon/>
           <template v-else-if="detail">
             <el-alert v-if="detail.pendingRevision" title="本月存在关联修订，正式结果在成组审核发布前保持不变。" type="info" :closable="false"/>
+            <el-alert v-if="publishedNotice" :title="publishedNotice" description="草稿改动在重新发布前不影响这里的正式成绩与定性口径。" type="info" :closable="false" show-icon/>
             <el-alert v-if="detail.locked" :title="`该${periodName}结果已经发布并锁定`" description="如确需修改，请由管理员在结果中心重开。" type="warning" :closable="false" show-icon/>
             <div class="ev-stat-grid detail-stats">
               <StatCard label="当前模板" :value="detail.templateName||`方案 V${detail.schemeVersion}`" tone="primary" :icon="Document"/>

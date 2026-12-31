@@ -60,6 +60,15 @@ export function panelComponents(detail:Record<string,any>|undefined|null):ScoreC
   }))
 }
 
+/**
+ * 季度发布口径提示：已发布快照（含重开期间）固定展示上次发布结果，
+ * 存在草稿时提示「当前存在草稿，以下为上次发布口径」；实时口径不需要提示。
+ */
+export function snapshotNotice(detail:Record<string,any>|undefined|null):string{
+  if(!detail||detail.scoreSource!=='SNAPSHOT'||!detail.draftExists)return ''
+  return detail.notice||'当前存在草稿，以下为上次发布口径'
+}
+
 export function entryCanEvaluate(component:ScoreComponent,entry:Record<string,any>|undefined|null){
   return entry?.canEvaluate===true
 }

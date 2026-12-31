@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterKey,stationRowState,submitRequest} from './panel'
+import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterKey,snapshotNotice,stationRowState,submitRequest} from './panel'
 
 const monthDetail:any={
   period:'MONTH',periodKey:'2026-12',
@@ -25,6 +25,15 @@ describe('月度与季度共用同一套评分面板',()=>{
     expect(monthRows.map(x=>[x.code,x.enabled,x.weight,x.fullScore,x.sourceScore])).toEqual(quarterRows.map(x=>[x.code,x.enabled,x.weight,x.fullScore,x.sourceScore]))
     expect(quarterRows.find(x=>x.code==='EXAM')?.effectiveScore).toBe(88)
     expect(quarterRows.find(x=>x.code==='SKILL_MENTOR')?.aggregationMode).toBe('AUTO_BY_DAYS')
+  })
+
+  it('已发布快照在重开期间仍提示「以下为上次发布口径」，实时口径不提示',()=>{
+    expect(snapshotNotice({scoreSource:'SNAPSHOT',draftExists:true,notice:'当前存在草稿，以下为上次发布口径'})).toBe('当前存在草稿，以下为上次发布口径')
+    // 后端没带 notice 时也要给出同一句话，避免页面出现空白提示。
+    expect(snapshotNotice({scoreSource:'SNAPSHOT',draftExists:true})).toBe('当前存在草稿，以下为上次发布口径')
+    expect(snapshotNotice({scoreSource:'SNAPSHOT',draftExists:false})).toBe('')
+    expect(snapshotNotice({scoreSource:'LIVE',draftExists:true})).toBe('')
+    expect(snapshotNotice(undefined)).toBe('')
   })
 
   it('周期字段与请求参数只在周期键上不同',()=>{
