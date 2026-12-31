@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>造数：2 个板块、3 个班级、8 名员工、2 个站点；季度模板 EXAM20+TASK20+DEFENSE20+QUALITATIVE40，
  * 定性四维子权重 30/30/20/20，推送角色为站长（可打标签）/技能导师（可打标签）/区域经理（不可打标签），
  * 其中站长与技能导师是同一个人，用于验证 reviewer 去重。
- * <p>逐条验证：due_day 驱动截止时间、月/季互不影响、k=0.6 与 k=1 手算可复现、标签不改分、
+ * <p>逐条验证：方案 due_at 驱动截止时刻、月/季互不影响、k=0.6 与 k=1 手算可复现、标签不改分、
  * 缺项拦截与豁免发布、ABC 分级、发布后不重算、导出逐列、画像聚合。
  * <p>需要独立 MySQL 库：设置 QUALITATIVE_TEST_DB_URL 后运行。
  */
@@ -160,22 +160,22 @@ class QuarterClosedLoopIntegrationTest {
       true,new BigDecimal(qualitativeWeight),hundred,new BigDecimal(k),dimensions(),pushRoles);
   }
 
-  /** 季度四维方案（考试/任务/答辩/定性），应用时一次性写入整场截止日。 */
-  private long applyQuarterScheme(String suffix,String k,Integer dueDay){
+  /** 季度四维方案（考试/任务/答辩/定性），应用时一次性写入整场截止时刻。 */
+  private long applyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",true,"40",k,roles())).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueDay)).data();
+    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt)).data();
   }
 
   /** 只有定性评价的季度方案（权重 100），综合分等于平衡后的定性得分，便于逐位核对。 */
-  private long applyQualitativeOnlyQuarterScheme(String suffix,String k,Integer dueDay){
+  private long applyQualitativeOnlyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",false,"100",k,roles())).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueDay)).data();
+    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt)).data();
   }
 
-  private long applyQualitativeOnlyMonthScheme(String suffix,String k,YearMonth effective,Integer dueDay){
+  private long applyQualitativeOnlyMonthScheme(String suffix,String k,YearMonth effective,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"MONTH",false,"100",k,
       List.of(new EvaluationController.QualitativeRoleRequest("STATION_MANAGER",true)))).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,effective,null,true,dueDay)).data();
+    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,effective,null,true,dueAt)).data();
   }
 
   // ---------------------------------------------------------------- 外部来源数据（考试/任务/答辩）
@@ -271,76 +271,84 @@ class QuarterClosedLoopIntegrationTest {
 
   // ---------------------------------------------------------------- 1. 截止时间
 
-  @Test void deadlineFollowsDueDayAndNeverRetroactive(){
+  @Test void deadlineFollowsSchemeDueAtAndNeverRetroactive(){
     long employee=employees.get(0);
     String monthDueSql="select due_at from evaluation_rating_task where employee_id=? and period_month=? and component_type='QUALITATIVE'";
     String quarterDueSql="select due_at from evaluation_quarter_rating_task where employee_id=? and period_key=? and component_type='QUALITATIVE'";
 
-    // 未设 due_day：按当月月末兜底（2027-11 只有 30 天）。
+    // 未设 due_at：按本月最后一天 23:59:59 兜底（2027-11 只有 30 天）。
     applyQualitativeOnlyMonthScheme("-m-nodue","1.00",month,null);
     String noDue=dueText(monthDueSql,employee,month.atDay(1));
     assertThat(noDue).startsWith("2027-11-30 23:59:59");
-    evidence("月度未设 due_day → %s（月末兜底）",noDue);
+    evidence("月度未设 due_at → %s（本周期最后一天兜底）",noDue);
 
-    // due_day=10：2027-12 的任务落在 12 月 10 日。
-    long december=applyQualitativeOnlyMonthScheme("-m10","1.00",YearMonth.of(2027,12),10);
-    assertThat(db.queryForObject("select due_day from score_scheme where id=?",Integer.class,december)).isEqualTo(10);
-    String decemberDue=dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1));
-    assertThat(decemberDue).startsWith("2027-12-10 23:59:59");
-    evidence("月度 due_day=10 → 2027-12 任务截止 %s",decemberDue);
+    // due_at 是具体年月日时分：2027-12-10 18:30:00，任务截止时刻逐秒相等。
+    LocalDateTime decemberDue=LocalDateTime.of(2027,12,10,18,30,0);
+    long december=applyQualitativeOnlyMonthScheme("-m10","1.00",YearMonth.of(2027,12),decemberDue);
+    assertThat(dueText("select due_at from score_scheme where id=?",december)).startsWith("2027-12-10 18:30:00");
+    String decemberTask=dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1));
+    assertThat(decemberTask).isEqualTo("2027-12-10 18:30:00");
+    evidence("月度 due_at=2027-12-10 18:30:00 → 任务截止 %s（逐秒相等）",decemberTask);
 
-    // 草稿改截止日：只影响之后新生成的任务，已生成任务不追溯。
+    // 草稿改截止时刻：只影响之后新生成的任务，已生成任务不追溯。
     long draft=evaluations.createDraftFromPublished(december).data();
-    assertThat(db.queryForObject("select due_day from score_scheme where id=?",Integer.class,draft)).isEqualTo(10);
-    evaluations.updateSchemeDeadline(draft,new EvaluationController.SchemeDeadlineRequest(25));
-    assertThat(db.queryForObject("select due_day from score_scheme where id=?",Integer.class,draft)).isEqualTo(25);
-    String stillDecember=dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1));
-    assertThat(stillDecember).startsWith("2027-12-10");
-    evidence("草稿改 due_day=25 后，已生成的 2027-12 任务仍为 %s（不追溯）",stillDecember);
+    assertThat(dueText("select due_at from score_scheme where id=?",draft)).startsWith("2027-12-10 18:30:00");
+    LocalDateTime extended=LocalDateTime.of(2027,12,25,12,0,0);
+    evaluations.updateSchemeDeadline(draft,new EvaluationController.SchemeDeadlineRequest(extended));
+    assertThat(dueText("select due_at from score_scheme where id=?",draft)).startsWith("2027-12-25 12:00:00");
+    assertThat(dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1))).isEqualTo("2027-12-10 18:30:00");
+    evidence("草稿改 due_at=2027-12-25 12:00:00 后，已生成的 2027-12 任务仍为 2027-12-10 18:30:00（不追溯）");
 
-    // 已发布方案不允许按方案改截止日；0 与 29 一律拒绝。
-    assertThatThrownBy(()->evaluations.updateSchemeDeadline(december,new EvaluationController.SchemeDeadlineRequest(20)))
+    // 已发布方案不允许按方案改截止时间；早于本周期开始一律拒绝。
+    assertThatThrownBy(()->evaluations.updateSchemeDeadline(december,new EvaluationController.SchemeDeadlineRequest(extended)))
       .isInstanceOf(BusinessException.class).hasMessageContaining("只能修改草稿方案");
-    assertThatThrownBy(()->evaluations.updateSchemeDeadline(draft,new EvaluationController.SchemeDeadlineRequest(0)))
-      .isInstanceOf(BusinessException.class).hasMessageContaining("截止日必须为 1~28");
-    assertThatThrownBy(()->evaluations.updateSchemeDeadline(draft,new EvaluationController.SchemeDeadlineRequest(29)))
-      .isInstanceOf(BusinessException.class).hasMessageContaining("截止日必须为 1~28");
+    assertThatThrownBy(()->evaluations.updateSchemeDeadline(draft,new EvaluationController.SchemeDeadlineRequest(LocalDateTime.of(2027,11,30,23,59,59))))
+      .isInstanceOf(BusinessException.class).hasMessageContaining("截止时间不能早于本周期开始");
 
-    // 发布新版本（自动补生成当月任务，命中 insert ignore）：当月不追溯，下个月按 25。
+    // 发布新版本（自动补生成当期任务，命中 insert ignore）：当月不追溯。
     evaluations.publishScheme(draft);
-    assertThat(dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1))).startsWith("2027-12-10");
-    assignments.generateMonth(YearMonth.of(2028,1),null,admin);
-    String january=dueText(monthDueSql,employee,YearMonth.of(2028,1).atDay(1));
-    assertThat(january).startsWith("2028-01-25 23:59:59");
-    evidence("新方案发布后：2027-12 仍为 12-10，2028-01 新任务按 25 → %s",january);
+    assertThat(dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1))).isEqualTo("2027-12-10 18:30:00");
+    evidence("新版本发布后：2027-12 任务仍为 2027-12-10 18:30:00（不追溯）");
 
-    // 显式传参优先于方案 due_day。
-    assignments.generateMonth(YearMonth.of(2028,2),LocalDateTime.of(2028,2,8,18,0,0),admin);
-    String explicit=dueText(monthDueSql,employee,YearMonth.of(2028,2).atDay(1));
-    assertThat(explicit).startsWith("2028-02-08 18:00");
+    // 清空 due_at 后，新生成周期的任务回落到该周期最后一天 23:59:59。
+    long february=applyQualitativeOnlyMonthScheme("-m2","1.00",YearMonth.of(2028,2),LocalDateTime.of(2028,2,8,18,0,0));
+    assertThat(dueText(monthDueSql,employee,YearMonth.of(2028,2).atDay(1))).isEqualTo("2028-02-08 18:00:00");
+    long cleared=evaluations.createDraftFromPublished(february).data();
+    evaluations.updateSchemeDeadline(cleared,new EvaluationController.SchemeDeadlineRequest(null));
+    assertThat(dueText("select due_at from score_scheme where id=?",cleared)).isEqualTo("null");
+    evaluations.publishScheme(cleared);
+    assignments.generateMonth(YearMonth.of(2028,3),null,admin);
+    String march=dueText(monthDueSql,employee,YearMonth.of(2028,3).atDay(1));
+    assertThat(march).startsWith("2028-03-31 23:59:59");
+    evidence("清空 due_at 后新生成的 2028-03 任务 → %s（本周期最后一天兜底）",march);
+
+    // 显式传参优先于方案 due_at。
+    assignments.generateMonth(YearMonth.of(2028,4),LocalDateTime.of(2028,4,8,18,0,0),admin);
+    String explicit=dueText(monthDueSql,employee,YearMonth.of(2028,4).atDay(1));
+    assertThat(explicit).startsWith("2028-04-08 18:00:00");
     evidence("显式传参截止时间优先 → %s",explicit);
 
-    // 季度 due_day=20：落在季末月（12 月）第 20 日；与同月的月度截止日互不影响。
-    applyQuarterScheme("-q20","0.60",20);
-    String quarterDue=dueText(quarterDueSql,employee,quarterKey);
-    assertThat(quarterDue).startsWith("2027-12-20 23:59:59");
+    // 季度 due_at=2027-12-20 18:00：季末月具体时刻，与同月的月度截止时刻互不影响。
+    applyQuarterScheme("-q20","0.60",LocalDateTime.of(2027,12,20,18,0,0));
+    String quarterTask=dueText(quarterDueSql,employee,quarterKey);
+    assertThat(quarterTask).isEqualTo("2027-12-20 18:00:00");
     String sameMonth=dueText(monthDueSql,employee,YearMonth.of(2027,12).atDay(1));
-    assertThat(sameMonth).startsWith("2027-12-10");
-    evidence("同一员工 2027-12：月度任务 %s / 季度任务 %s（互不影响）",sameMonth,quarterDue);
+    assertThat(sameMonth).startsWith("2027-12-10 18:30:00");
+    evidence("同一员工 2027-12：月度任务 %s / 季度任务 %s（互不影响）",sameMonth,quarterTask);
 
-    // 季度未设 due_day：按季末月末兜底（2028-03-31）。
+    // 季度未设 due_at：按季末月最后一天 23:59:59 兜底（2028-03-31）。
     long template=evaluations.createTemplate(request(tag+"-q1","QUARTER",true,"40","0.60",roles())).data();
     evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2028,1),"2028-Q1",true,null));
     String fallback=dueText(quarterDueSql,employee,"2028-Q1");
     assertThat(fallback).startsWith("2028-03-31 23:59:59");
-    evidence("季度未设 due_day → %s（季末月末兜底）",fallback);
+    evidence("季度未设 due_at → %s（季末月最后一天兜底）",fallback);
   }
 
   // ---------------------------------------------------------------- 2. 季度闭环 + ABC + 导出 + 画像
 
   @Test void quarterClosedLoopPublishesWithAbcGradesAndNeverRecomputes()throws Exception{
     seedExternalSources();
-    applyQuarterScheme("-q","0.60",20);
+    applyQuarterScheme("-q","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     seedQuarterReviews(true);
 
     // reviewer 去重：站长兼技能导师只留一条 reviewer（每人 2 名：站长/技能导师 + 区域经理）。
@@ -457,7 +465,7 @@ class QuarterClosedLoopIntegrationTest {
   // ---------------------------------------------------------------- 3. 画像标签
 
   @Test void qualitativeTagsChangeNothingAndRespectRoleAndLimits(){
-    applyQualitativeOnlyQuarterScheme("-qtag","0.60",20);
+    applyQualitativeOnlyQuarterScheme("-qtag","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     seedQuarterReviews(true);
     refreshQuarterDrafts();
     long employee=employees.get(0),task=quarterTask(employee);
@@ -509,7 +517,7 @@ class QuarterClosedLoopIntegrationTest {
 
   @Test void missingQualitativeBlocksQuarterPublicationUntilWaived(){
     seedExternalSources();
-    applyQuarterScheme("-qmiss","0.60",20);
+    applyQuarterScheme("-qmiss","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     seedQuarterReviews(false);
     refreshQuarterDrafts();
 
@@ -553,7 +561,7 @@ class QuarterClosedLoopIntegrationTest {
 
   @Test void monthlyKOneAndQuarterK06StayApart(){
     applyQualitativeOnlyMonthScheme("-mo","1.00",month,null);
-    applyQualitativeOnlyQuarterScheme("-qo","0.60",20);
+    applyQualitativeOnlyQuarterScheme("-qo","0.60",LocalDateTime.of(2027,12,20,18,0,0));
 
     // 月度：只有站长一名评分人，k=1 → 综合分 = raw，与季度定性完全独立。
     for(int index=0;index<8;index++){
@@ -579,7 +587,7 @@ class QuarterClosedLoopIntegrationTest {
       evidence("%s 月度 raw=%s（k=1 → 综合分 %s） / 季度 raw=%s（k=0.6）互不影响",employeeNo(employee),monthRaw,monthFinal,quarterRaw);
     }
 
-    // 月度任务未设 due_day → 月末；季度 due_day=20 → 季末月 20 日。
+    // 月度任务未设 due_at → 本周期最后一天；季度 due_at=2027-12-20 18:00 → 进展截止到具体时刻。
     String monthDue=String.valueOf(db.queryForObject("select due_at from evaluation_rating_task where employee_id=? and period_month=? and component_type='QUALITATIVE'",Object.class,employees.get(0),month.atDay(1)));
     String quarterDue=String.valueOf(db.queryForObject("select due_at from evaluation_quarter_rating_task where employee_id=? and period_key=? and component_type='QUALITATIVE'",Object.class,employees.get(0),quarterKey));
     assertThat(monthDue).startsWith("2027-11-30");
@@ -594,7 +602,7 @@ class QuarterClosedLoopIntegrationTest {
    * 修前 refreshMember 只读已有草稿的旧值，预览会报“评分缺项 / 缺少有效综合分”而无法发布。
    */
   @Test void groupPreviewRefreshesStaleQuarterDrafts(){
-    applyQuarterScheme("-qpreview","0.60",20);
+    applyQuarterScheme("-qpreview","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     long staleSummary=draftSummary(employees.get(0));
     BigDecimal staleScore=db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,staleSummary);
     assertThat(staleScore==null||staleScore.compareTo(new BigDecimal("85.60"))<0).isTrue();

@@ -77,10 +77,12 @@ public class EvaluationController {
   public record QualitativeRoleRequest(@NotBlank String roleCode,Boolean tagEnabled) {}
   /** sourceCode 采用“来源:考试 id”（PLAN:16 / LEGACY:16）；旧客户端只传 sourceId 时按 exam_plan 处理。 */
   public record SourceWeightRequest(Long sourceId,String sourceCode,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal weight) {}
-  /** dueDay 是「整场截止日」：应用模板时一次性落到方案上，模板本身不保存默认截止日。 */
-  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, @Min(1) @Max(28) Integer dueDay) {}
-  /** 草稿方案改整场截止日；null 表示恢复按周期末兜底。 */
-  public record SchemeDeadlineRequest(@Min(1) @Max(28) Integer dueDay) {}
+  /** dueAt 是「整场截止时刻」（具体年月日时分）：应用模板时一次性落到方案上，模板本身不保存默认截止时间。 */
+  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, java.time.LocalDateTime dueAt) {}
+  /** 草稿方案改整场截止时刻；null 表示恢复按周期最后一天 23:59:59 兜底。 */
+  public record SchemeDeadlineRequest(java.time.LocalDateTime dueAt) {}
+  /** 缺项豁免：管理员为草稿写明豁免原因与人工核定总分，预览与发布共用同一结果。 */
+  public record WaiverRequest(@NotBlank @Size(max=1000) String reason,@NotNull @DecimalMin("0") @DecimalMax("100") @Digits(integer=5,fraction=2) BigDecimal score) {}
   public record ComponentEvaluationRequest(@NotNull Long employeeId, @NotNull YearMonth month, Long scopeId, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String comment) {}
   public record StationWeightItem(@NotNull Long stationId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal weight) {}
   public record StationWeightRequest(@NotNull Long employeeId,@NotNull YearMonth month,@NotEmpty List<@Valid StationWeightItem> stations) {}
@@ -176,7 +178,6 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> template=db.queryForMap("select * from evaluation_template where id=? and status='ACTIVE'",q.templateId());
     requireEightDimension(template,"模板");
-    validateDueDay(q.dueDay());
     String periodType=periodType(template.get("period_type"));
     String quarterKey=null;java.time.LocalDate effectiveMonth=q.effectiveMonth().atDay(1);
     if("QUARTER".equals(periodType)){
@@ -185,9 +186,10 @@ public class EvaluationController {
       if(!start.equals(q.effectiveMonth()))throw new BusinessException(400,"季度方案的生效月份必须是该季度的首月（"+start+"）");
       effectiveMonth=start.atDay(1);
     }
+    validateDueAt(q.dueAt(),effectiveMonth);
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
-    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_day,created_by) select ?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",
-      q.batchId(),version,effectiveMonth,quarterKey,q.dueDay(),SecurityUtils.current().id(),q.templateId());
+    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",
+      q.batchId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
     Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());
     copyQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",q.templateId(),SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id);
     if(Boolean.TRUE.equals(q.publish()))publishScheme(id);
@@ -273,23 +275,30 @@ public class EvaluationController {
     Map<String,Object> source=db.queryForMap("select * from score_scheme where id=? and status in ('PUBLISHED','RETIRED')",id);
     Long batch=((Number)source.get("batch_id")).longValue();
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,batch);
-    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_day,created_by) select batch_id,template_id,period_type,?,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,case when period_type='MONTH' and defense_scope='QUARTER' then false else defense_enabled end,case when period_type='MONTH' and defense_scope='QUARTER' then 0 else defense_weight end,defense_max_score,case when period_type='QUARTER' then 'QUARTER' else 'MONTH' end,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_day,? from score_scheme where id=?",version,SecurityUtils.current().id(),id);
+    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select batch_id,template_id,period_type,?,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,case when period_type='MONTH' and defense_scope='QUARTER' then false else defense_enabled end,case when period_type='MONTH' and defense_scope='QUARTER' then 0 else defense_weight end,defense_max_score,case when period_type='QUARTER' then 'QUARTER' else 'MONTH' end,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,? from score_scheme where id=?",version,SecurityUtils.current().id(),id);
     Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from score_scheme_source_weight where scheme_id=?",created,id);copyQualitativeConfig(SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id,SCHEME_QUALITATIVE_DIMENSION,"scheme_id",created);audit.log("COPY_SCORE_SCHEME_TO_DRAFT","SCORE_SCHEME",created,source,null);return ApiResponse.ok(created);
   }
 
   /**
-   * 草稿方案改「整场截止日」：只影响之后新生成的评分任务，已生成任务的时间不追溯修改。
-   * 已发布方案不再按方案维护截止日（历史结果不重算），需要延后请对具体评分任务走「调整时限」。
+   * 草稿方案改「整场截止时刻」：只影响之后新生成的评分任务，已生成任务的时间不追溯修改。
+   * 已发布方案不再按方案维护截止时间（历史结果不重算），需要延后请对具体评分任务走「调整时限」。
    */
   @PutMapping("/schemes/{id}/deadline")
   @Transactional
   public ApiResponse<Void> updateSchemeDeadline(@PathVariable Long id,@Valid @RequestBody SchemeDeadlineRequest q){
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> scheme=db.queryForMap("select * from score_scheme where id=? and status<>'DELETED'",id);
-    if(!"DRAFT".equals(scheme.get("status")))throw new BusinessException(400,"只能修改草稿方案的截止日；已发布方案请在评分任务详情里点「调整时限／个人补评分」单独延后");
-    validateDueDay(q.dueDay());
-    db.update("update score_scheme set due_day=? where id=?",q.dueDay(),id);
+    if(!"DRAFT".equals(scheme.get("status")))throw new BusinessException(400,"只能修改草稿方案的截止时间；已发布方案请在评分任务详情里点「调整时限／个人补评分」单独延后");
+    validateDueAt(q.dueAt(),schemePeriodStart(scheme));
+    db.update("update score_scheme set due_at=? where id=?",q.dueAt(),id);
     audit.log("UPDATE_SCORE_SCHEME_DEADLINE","SCORE_SCHEME",id,scheme,q);return ApiResponse.ok(null);
+  }
+
+  /** 方案所属周期的第一天：月度取生效月首日，季度取该季度首月首日。 */
+  private java.time.LocalDate schemePeriodStart(Map<String,Object> scheme){
+    Object effective=scheme.get("effective_month");
+    java.time.YearMonth month=effective instanceof java.util.Date date?java.time.YearMonth.from(date.toInstant().atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate()):java.time.YearMonth.parse(String.valueOf(effective).substring(0,7));
+    return "QUARTER".equals(String.valueOf(scheme.get("period_type")))?EvaluationService.quarterStart(scheme.get("effective_quarter")==null?quarterKey(month):String.valueOf(scheme.get("effective_quarter"))).atDay(1):month.atDay(1);
   }
 
   @DeleteMapping("/schemes/{id}")
@@ -744,8 +753,11 @@ public class EvaluationController {
   private String periodType(Object value){String type=value==null||String.valueOf(value).isBlank()?"MONTH":String.valueOf(value);if(!Set.of("MONTH","QUARTER").contains(type))throw new BusinessException(400,"不支持的模板周期");return type;}
   private String defenseScope(String periodType){return "QUARTER".equals(periodType)?"QUARTER":"MONTH";}
   private BigDecimal zero(BigDecimal value){return value==null?BigDecimal.ZERO:value;}
-  /** 整场截止日只接受 1~28：29~31 在小月不存在，留空表示按周期末兜底。 */
-  private void validateDueDay(Integer dueDay){if(dueDay!=null&&(dueDay<1||dueDay>28))throw new BusinessException(400,"截止日必须为 1~28 之间的整数（月度取当月第 N 日，季度取季末月第 N 日；留空按周期末兜底）");}
+  /** 整场截止时刻只接受具体年月日时分：不得早于本周期开始；留空表示按本周期最后一天 23:59:59 兜底。 */
+  private void validateDueAt(java.time.LocalDateTime dueAt,java.time.LocalDate periodStart){
+    if(dueAt==null)return;
+    if(dueAt.isBefore(periodStart.atStartOfDay()))throw new BusinessException(400,"截止时间不能早于本周期开始（"+periodStart+"）；留空则按本周期最后一天 23:59:59 兜底");
+  }
   private void validateMaxScores(List<BigDecimal> values){if(values.stream().anyMatch(x->x==null||x.compareTo(BigDecimal.ZERO)<=0||x.compareTo(new BigDecimal("999.99"))>0))throw new BusinessException(400,"各评分项满分必须在0到999.99之间");}
   private void ensureWithinFullScore(Long employeeId,YearMonth month,String component,@jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score){BigDecimal max=service.componentMaxScore(employeeId,month,component);if(score.compareTo(max)>0)throw new BusinessException(400,"评分不能超过该项满分 "+max.stripTrailingZeros().toPlainString());}
   private int pendingManualScores(YearMonth month){String role=SecurityUtils.current().role();if(!List.of("MENTOR","STATION_MANAGER","TRAINING_ADMIN","AREA_MANAGER").contains(role))return 0;return monthlyCandidates(month,null,null,null,"MY_PENDING").data().size();}

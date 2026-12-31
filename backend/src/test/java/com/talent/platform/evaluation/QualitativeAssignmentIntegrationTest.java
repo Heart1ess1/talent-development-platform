@@ -80,15 +80,15 @@ class QualitativeAssignmentIntegrationTest {
 
   @Test void pushesOnlyCheckedRolesAndMergesMultiRoleReviewer(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,10));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue()));
     assignments.generateMonth(month,null,admin);
 
     Map<String,Object> task=db.queryForMap("select id,due_at from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",employee);
     long taskId=((Number)task.get("id")).longValue();
     // 站长 + 技能导师两个角色命中同一个人，只留一条 reviewer；未勾选的区域经理不推送。
     assertThat(db.queryForList("select reviewer_user_id from evaluation_rating_reviewer where task_id=? and status='ACTIVE'",Long.class,taskId)).containsExactly(stationManager);
-    // 截止日取模板配置的当月第 10 日 23:59:59。
-    assertThat(String.valueOf(task.get("due_at"))).startsWith(month.atDay(10).toString());
+    // 整场截止时刻取方案配置的具体年月日时分，逐秒相等。
+    assertThat(String.valueOf(task.get("due_at"))).startsWith("2027-11-10 18:30:00");
     // 评分人列表也不该出现区域经理。
     assertThat(db.queryForObject("select count(*) from evaluation_rating_reviewer where task_id=? and reviewer_user_id=?",Integer.class,taskId,areaManager)).isZero();
     // 管理端概览补一项定性评价，且不接入评分范围规则。
@@ -144,20 +144,23 @@ class QualitativeAssignmentIntegrationTest {
 
   private long generate(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,10));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue()));
     assignments.generateMonth(month,null,admin);
     return db.queryForObject("select id from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
   }
 
   private long generateQuarter(){
     long template=evaluations.createTemplate(request(tag+"-q","QUARTER",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,10));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,quarterDue()));
     assignments.generateQuarter(quarterKey,null,admin);
     long task=db.queryForObject("select id from evaluation_quarter_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
-    // 截止日按季末月（12 月）第 10 日。
-    assertThat(String.valueOf(db.queryForObject("select due_at from evaluation_quarter_rating_task where id=?",Object.class,task))).startsWith("2027-12-10");
+    // 整场截止时刻就是方案 due_at：2027-12-10 17:30:00，逐秒相等。
+    assertThat(String.valueOf(db.queryForObject("select due_at from evaluation_quarter_rating_task where id=?",Object.class,task))).startsWith("2027-12-10 17:30:00");
     return task;
   }
+
+  private static java.time.LocalDateTime monthDue(){return java.time.LocalDateTime.of(2027,11,10,18,30,0);}
+  private static java.time.LocalDateTime quarterDue(){return java.time.LocalDateTime.of(2027,12,10,17,30,0);}
 
   private static List<QualitativeEvaluationService.DimensionScoreInput> scores(String... values){
     List<QualitativeEvaluationService.DimensionScoreInput> rows=new ArrayList<>();

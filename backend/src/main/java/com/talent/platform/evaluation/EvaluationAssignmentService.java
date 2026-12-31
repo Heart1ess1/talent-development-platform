@@ -47,7 +47,7 @@ public class EvaluationAssignmentService {
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.schemeFor(employeeId,month);}catch(BusinessException ignored){continue;}
-      // 整场统一截止时间：显式传参优先，其次方案 due_day，最后月末兜底。
+      // 整场统一截止时间：显式传参优先，其次方案 due_at，最后周期末兜底。
       LocalDateTime due=dueOf(scheme,month,dueAt);
       if(enabled(scheme,"STATION"))for(var station:evaluation.stationPeriods(employeeId,month)){
         created+=createTask(employeeId,month,"STATION",station.stationId(),due,operator,stationManagerIds(station.stationId()));
@@ -77,7 +77,7 @@ public class EvaluationAssignmentService {
     for(var employee:db.queryForList("select id,mentor_user_id,skill_mentor_user_id,class_id from employee where status='ACTIVE' and batch_id is not null order by id")){
       long employeeId=number(employee.get("id"));Map<String,Object> scheme;
       try{scheme=evaluation.quarterSchemeFor(employeeId,key);}catch(BusinessException ignored){continue;}
-      // 季度方案的 due_day 落在季末月：显式传参优先，其次方案 due_day，最后季末月末兜底。
+      // 季度方案的 due_at 就是整场截止时刻：显式传参优先，其次方案 due_at，最后季末月末兜底。
       LocalDateTime due=dueOf(scheme,end,dueAt);
       if(enabled(scheme,"STATION")){
         Set<Long> stations=new LinkedHashSet<>();
@@ -142,15 +142,20 @@ public class EvaluationAssignmentService {
   }
 
   /**
-   * 整场统一截止时间：接口显式传入的截止时间优先；其次方案配置的 due_day（月度=当月第 N 日、季度=季末月第 N 日）；
-   * 都没有时取该周期末 23:59:59 兜底。历史方案 due_day 为空，行为与改造前一致。
+   * 整场统一截止时间：接口显式传入的截止时刻优先；其次方案配置的 due_at（具体年月日时分）；
+   * 都没有时按本周期最后一天 23:59:59 兜底。历史方案 due_at 为空，行为与改造前一致。
    */
   static LocalDateTime dueOf(Map<String,Object> scheme,YearMonth month,LocalDateTime explicit){
     if(explicit!=null)return explicit;
-    Object configured=scheme==null?null:scheme.get("due_day");
-    if(!(configured instanceof Number value))return month.atEndOfMonth().atTime(23,59,59);
-    int day=Math.min(Math.max(value.intValue(),1),month.lengthOfMonth());
-    return month.atDay(day).atTime(23,59,59);
+    Object configured=scheme==null?null:scheme.get("due_at");
+    if(configured==null)return month.atEndOfMonth().atTime(23,59,59);
+    if(configured instanceof java.sql.Timestamp timestamp)return timestamp.toLocalDateTime();
+    if(configured instanceof LocalDateTime value)return value;
+    if(configured instanceof java.time.LocalDate date)return date.atTime(23,59,59);
+    String text=String.valueOf(configured).trim();
+    if(text.isEmpty())return month.atEndOfMonth().atTime(23,59,59);
+    try{return java.sql.Timestamp.valueOf(text).toLocalDateTime();}
+    catch(IllegalArgumentException ignored){return LocalDateTime.parse(text.replace(' ','T'));}
   }
 
   public List<Map<String,Object>> overview(YearMonth month){

@@ -95,14 +95,14 @@ class QualitativeLegacyRegressionIntegrationTest {
 
   @Test void legacyMonthlySchemeKeepsTheEightDimensionScore(){
     legacyMonthlyScheme();
-    // 迁移给旧方案补的都是默认值：未启用定性评价、权重 0、满分 100、k=1.00、无截止日。
-    Map<String,Object> scheme=db.queryForMap("select qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_day from score_scheme where id=?",monthScheme);
+    // 迁移给旧方案补的都是默认值：未启用定性评价、权重 0、满分 100、k=1.00、无整场截止时刻。
+    Map<String,Object> scheme=db.queryForMap("select qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at from score_scheme where id=?",monthScheme);
     assertThat(String.valueOf(scheme.get("qualitative_enabled"))).isIn("false","0");
     assertThat((BigDecimal)scheme.get("qualitative_weight")).isEqualByComparingTo("0");
     assertThat((BigDecimal)scheme.get("qualitative_max_score")).isEqualByComparingTo("100");
     assertThat((BigDecimal)scheme.get("qualitative_adjust_k")).isEqualByComparingTo("1.00");
-    // 历史方案不回填整场截止日：due_day 为空，任务截止时间继续按月末兜底。
-    assertThat(scheme.get("due_day")).isNull();
+    // 历史方案不回填整场截止时刻：due_at 为空，任务截止时间继续按本周期最后一天兜底。
+    assertThat(scheme.get("due_at")).isNull();
 
     db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,score,comment) values(?,?,'SKILL_MENTOR',?,80,'技能导师评分')",employee,month.atDay(1),skillMentor);
     db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,evaluator_user_id,score,comment) values(?,?,'TECH_MANAGER',?,90,'技管老师评分')",employee,month.atDay(1),techManager);

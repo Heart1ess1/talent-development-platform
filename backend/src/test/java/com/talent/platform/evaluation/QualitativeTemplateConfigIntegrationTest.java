@@ -80,12 +80,12 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,copy)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,copy)).isEqualTo(2);
 
-    // 应用成方案：方案快照与方案子表都要带上定性配置；整场截止日只在应用时落到方案上。
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,20));
+    // 应用成方案：方案快照与方案子表都要带上定性配置；整场截止时刻只在应用时落到方案上。
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,java.time.LocalDateTime.of(2027,5,20,18,0,0)));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,copy);
     assertThat(db.queryForObject("select qualitative_enabled from score_scheme where id=?",Boolean.class,scheme)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("40");
-    assertThat(db.queryForObject("select due_day from score_scheme where id=?",Integer.class,scheme)).isEqualTo(20);
+    assertThat(String.valueOf(db.queryForObject("select due_at from score_scheme where id=?",Object.class,scheme))).startsWith("2027-05-20 18:00:00");
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_dimension where scheme_id=?",Integer.class,scheme)).isEqualTo(4);
     assertThat(db.queryForObject("select count(*) from score_scheme_qualitative_role where scheme_id=?",Integer.class,scheme)).isEqualTo(2);
     assertThat((List<?>)evaluations.scheme(scheme).data().get("qualitativeDimensions")).hasSize(4);

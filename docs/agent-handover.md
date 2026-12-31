@@ -407,9 +407,9 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 17. **定性评价月/季两条链路靠 `task_type` 区分**：`qualitative_review.task_id` 指向 `evaluation_rating_task`（月度）或 `evaluation_quarter_rating_task`（季度），两张表自增 id 会撞号，任何读 `qualitative_review` 的 SQL 都必须带 `task_type` 条件；月度与季度分互不复用。
 18. **定性评价不影响既有八维口径**：标签只写 `qualitative_review_tag`，不改 `total_score` 与四维明细；`qualitative_review.score` 维度按"只算已提交的人"聚合（`raw`），**不能复用 `completedAverage`**（那是"必须交齐"的口径）。
 19. **区域经理路由白名单**：`routerAccess.ts` 里区域经理只放行 `/evaluation`、`/evaluation/run/scoring`、`/evaluation/my-tasks`；新增评价页面（如 `/evaluation/config/qualitative-tags`）默认会被重定向回 `/dashboard`，属预期行为，别误判为路由 bug。
-20. **整场统一截止时间（V80）**：`score_scheme.due_day`（1~28，可空）是「整场」口径——同一方案本期生成的**所有**评分任务（含定性评价）共用一个 `due_at`。优先级：接口显式传参（日历窗口）> 方案 `due_day` > 周期末兜底；月度取当月第 N 日、季度取季末月第 N 日 `23:59:59`，空值走月末/季末月末。落点是 `EvaluationAssignmentService.dueOf(scheme,month,explicit)`（按员工方案在循环内算，不要退回循环外的一次性 `effectiveDue`）。
-21. **模板不保存默认截止日**：`evaluation_template` 不再写 `qualitative_due_day`，截止日只在 `POST /evaluation/templates/apply` 传 `dueDay` 落到方案上；草稿改截止日走 `PUT /evaluation/schemes/{id}/deadline`（仅 `DRAFT`，已发布返回 400 引导去「调整时限／个人补评分」）。`evaluation_template.qualitative_due_day` 与 `score_scheme.qualitative_due_day` 是**废弃列**：停止读写、保留不 DROP，任何新代码不要再引用。
-22. **`due_day` 只影响新任务**：改方案截止日不会追溯更新已生成任务的 `due_at`，也不触发重算；`EvaluationAutomationService` 生成任务时传 `null`（不再写死月末），让方案 `due_day` 生效，显式窗口仍由调用方传入。
+20. **整场统一截止时间（V81）**：`score_scheme.due_at`（DATETIME，可空）是「整场」口径——同一方案本期生成的**所有**评分任务（含定性评价）共用一个 `due_at`，取的是**具体年月日时分**，不再有「当月第 N 日 / 季末月第 N 日」的相对语义。优先级：接口显式传参（日历窗口）> 方案 `due_at` > 本周期最后一天 `23:59:59` 兜底。落点是 `EvaluationAssignmentService.dueOf(scheme,month,explicit)`（按员工方案在循环内算，不要退回循环外的一次性 `effectiveDue`）。
+21. **模板不保存默认截止时间**：`evaluation_template` 不再写 `qualitative_due_day`，截止时刻只在 `POST /evaluation/templates/apply` 传 `dueAt` 落到方案上；草稿改截止时刻走 `PUT /evaluation/schemes/{id}/deadline`（仅 `DRAFT`，已发布返回 400 引导去「调整时限／个人补评分」）。`evaluation_template.qualitative_due_day`、`score_scheme.qualitative_due_day` 与 `score_scheme.due_day` 都是**停用列**：停止读写、保留不 DROP，任何新代码不要再引用。
+22. **`due_at` 只影响新任务**：改方案截止时刻不会追溯更新已生成任务的 `due_at`，也不触发重算；`EvaluationAutomationService` 生成任务时传 `null`，让方案 `due_at` 生效，显式窗口仍由调用方传入。
 
 ## 10. 当前未完成 / 待办
 

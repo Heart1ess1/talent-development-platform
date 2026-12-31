@@ -35,14 +35,14 @@ class QualitativeDimensionM1Test {
     return scheme;
   }
 
-  /** V79 迁移后的同一份方案：新列全部取迁移默认值（未启用/0/100/1.00/无截止日）。 */
+  /** V79 迁移后的同一份方案：新列全部取迁移默认值（未启用/0/100/1.00/未设整场截止时刻）。 */
   private static Map<String,Object> migratedScheme(){
     Map<String,Object> scheme=new LinkedHashMap<>(legacyScheme());
     scheme.put("qualitative_enabled",false);
     scheme.put("qualitative_weight",new BigDecimal("0.00"));
     scheme.put("qualitative_max_score",new BigDecimal("100.00"));
     scheme.put("qualitative_adjust_k",new BigDecimal("1.00"));
-    scheme.put("due_day",null);
+    scheme.put("due_at",null);
     return scheme;
   }
 

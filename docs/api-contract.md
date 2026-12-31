@@ -355,12 +355,12 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 编辑评价模板，不回写已应用方案 | 同创建模板 | 空 |
 | `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板（含周期类型） | 路径 `id` | 新模板 ID |
 | `DELETE` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 停止模板后续使用，保留已应用历史 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 应用模板：生成方案后可直接发布；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueDay` 是本次方案的整场截止日，模板本身不保存默认截止日 | `templateId`、`batchId`、`effectiveMonth`、可选 `publish=true`、可选 `dueDay=1~28`（留空按周期末兜底）；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
+| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 应用模板：生成方案后可直接发布；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueAt` 是本次方案的整场截止时刻，模板本身不保存默认截止时间 | `templateId`、`batchId`、`effectiveMonth`、可选 `publish=true`、可选 `dueAt=2026-03-20T18:00:00`（具体年月日时分；留空按本周期最后一天 23:59:59 兜底；不得早于本周期开始）；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
 | `GET` | `/api/v1/evaluation/source-options` | `evaluation:manage` | 查询可配置内部权重的任务和考试；考试合并在线考试计划（`status=PUBLISHED`）与历史导入考试（`active=true` 且导入批次已发布），每条带 `sourceCode`（`PLAN:id` / `LEGACY:id`）与 `monthBucket`（`1-3`/`4-6`/`7-9`/`10-12`） | 无 | `tasks`、`exams`、`examMonthBuckets` |
 | `GET` | `/api/v1/evaluation/schemes` | `evaluation:view`（排除 `EMPLOYEE`） | 查询评分方案 | 可选 `batchId` | 方案列表 |
 | `GET` | `/api/v1/evaluation/schemes/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询方案完整明细（已发布/历史方案不可编辑） | 路径 `id` | 周期类型、生效周期、版本、评分项/权重、加扣分上限、创建人、发布人、发布时间 |
-| `POST` | `/api/v1/evaluation/schemes/{id}/draft` | `evaluation:manage` | 从已发布或已退役方案复制新草稿（含 `due_day`） | 路径 `id` | 新方案 ID |
-| `PUT` | `/api/v1/evaluation/schemes/{id}/deadline` | `evaluation:manage` | 修改草稿方案的整场截止日；只影响之后新生成的评分任务，不追溯已生成任务与已发布结果；已发布/历史方案返回 400，需对具体评分任务走「调整时限／个人补评分」 | 路径 `id`；`dueDay=1~28`（`null`=恢复按周期末兜底） | 空 |
+| `POST` | `/api/v1/evaluation/schemes/{id}/draft` | `evaluation:manage` | 从已发布或已退役方案复制新草稿（含 `due_at`） | 路径 `id` | 新方案 ID |
+| `PUT` | `/api/v1/evaluation/schemes/{id}/deadline` | `evaluation:manage` | 修改草稿方案的整场截止时刻；只影响之后新生成的评分任务，不追溯已生成任务与已发布结果；已发布/历史方案返回 400，需对具体评分任务走「调整时限／个人补评分」 | 路径 `id`；`dueAt=2026-03-20T18:00:00`（`null`=恢复按本周期最后一天 23:59:59 兜底；不得早于本周期开始） | 空 |
 | `DELETE` | `/api/v1/evaluation/schemes/{id}` | `evaluation:manage` | 删除方案 | 路径 `id` | 空 |
 | `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案；`dimension_version<2` 的旧方案拒绝发布；发布后自动补齐当期草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人（幂等） | 路径 `id` | 空 |
 | `GET` | `/api/v1/evaluation/quarter/detail` | `evaluation:view`，按数据范围校验，`EMPLOYEE` 不可用 | 查询季度评价明细（分项、答辩、加减分） | `employeeId`、`quarter=2026-Q1` | 季度明细 |
@@ -386,16 +386,16 @@ Authorization: Bearer <token>
 
 > 自动化说明：发布评分方案（含 `templates/apply` 的 `publish=true`）会自动补齐当期评价草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人。每月 1 日定时任务也会补上月草稿/任务并预生成当月任务。首次提交评分时若没有草稿会自动补建。以上流程均幂等：重复触发不会产生重复草稿、任务或评分人。
 
-#### 整场统一截止时间（V80）
+#### 整场统一截止时间（V81）
 
 评分任务的截止时间按「整场」口径生成，同一方案同一期生成的**全部**评分任务（含定性评价）共用一个 `due_at`：
 
-1. 优先级：接口显式传入的截止时间（如日历窗口「调整时限」）> 方案 `score_scheme.due_day` > 周期末兜底。
-2. `due_day=1~28`：月度取当月第 N 日 `23:59:59`，季度取季末月第 N 日 `23:59:59`；只允许 1~28，避免小月缺日。
-3. `due_day=NULL`：月度按当月最后一天、季度按季末月最后一天 `23:59:59` 兜底，与改造前行为一致；历史方案不回填，行为逐字不变。
-4. 截止日只挂在方案上：模板不保存默认截止日，只在 `templates/apply` 时传 `dueDay`；草稿方案可用 `PUT /schemes/{id}/deadline` 改。
-5. 只影响新任务：`due_day` 变化不追溯更新已生成任务的 `due_at`，也不触发重算；已发布方案要延后只能对具体评分任务「调整时限／个人补评分」。
-6. 定性评价不再有私有截止日：`evaluation_template.qualitative_due_day` 与 `score_scheme.qualitative_due_day` 已废弃（停止读写、保留列不 DROP），历史值不参与任何计算。
+1. 优先级：接口显式传入的截止时刻（如日历窗口「调整时限」）> 方案 `score_scheme.due_at` > 本周期最后一天 `23:59:59` 兜底。
+2. `due_at` 是**具体年月日时分**（如 `2026-03-20T18:00:00`），不再接受「当月第 N 日 / 季末月第 N 日」这类相对语义；校验只要求不早于本周期开始。
+3. `due_at=NULL`：月度按当月最后一天、季度按季末月最后一天 `23:59:59` 兜底；历史方案不回填，行为逐字不变。
+4. 截止时间只挂在方案上：模板不保存默认截止时间，只在 `templates/apply` 时传 `dueAt`；草稿方案可用 `PUT /schemes/{id}/deadline` 改。
+5. 只影响新任务：`due_at` 变化不追溯更新已生成任务的 `due_at`，也不触发重算；已发布方案要延后只能对具体评分任务「调整时限／个人补评分」。
+6. `score_scheme.due_day` 停止读写（保留列不 DROP，历史值不参与任何计算）；定性评价私有截止日 `evaluation_template.qualitative_due_day` 与 `score_scheme.qualitative_due_day` 同样废弃。
 
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。
 

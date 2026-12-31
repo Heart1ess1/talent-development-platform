@@ -26,7 +26,7 @@ public class EvaluationAutomationService {
     long batchId=((Number)scheme.get("batch_id")).longValue();
     long operator=SecurityUtils.current().id();
     int created=0;
-    // 不显式传截止时间：让评分任务按方案 due_day 取整场统一截止时间，方案没配时由任务生成侧取周期末兜底。
+    // 不显式传截止时间：让评分任务按方案 due_at 取整场统一截止时刻，方案没配时由任务生成侧取周期最后一天 23:59:59 兜底。
     if("QUARTER".equals(String.valueOf(scheme.get("period_type")))){
       String key=start.getYear()+"-Q"+((start.getMonthValue()-1)/3+1);
       created+=evaluation.generateQuarter(start.getYear(),(start.getMonthValue()-1)/3+1,batchId);
