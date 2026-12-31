@@ -19,7 +19,9 @@ import java.util.*;
 @Service
 public class EvaluationService {
   /** 八维评分项：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
-  public static final List<String> EIGHT_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "DEFENSE");
+  public static final List<String> BASE_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "DEFENSE");
+  /** 九维口径：定性评价（QUALITATIVE）位于班主任评价之后、答辩成绩之前，只有方案开启 qualitative_enabled 时才参与算分。 */
+  public static final List<String> EVALUATION_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "QUALITATIVE", "DEFENSE");
   private static final Set<String> AUTO_COMPONENTS = Set.of("EXAM", "TASK", "DEFENSE");
   private final JdbcTemplate db;
   private final ObjectMapper json;
@@ -153,21 +155,15 @@ public class EvaluationService {
     sourceScores.put("DEFENSE",defense==null?null:decimal(defense,"score").multiply(maxScore(scheme,"DEFENSE")).divide(decimal(defense,"full_score"),8,RoundingMode.HALF_UP));
     List<Map<String,Object>> components=new ArrayList<>();List<String> missing=new ArrayList<>();
     List<EvaluationRules.WeightedScore> weighted=new ArrayList<>();Map<String,BigDecimal> effectiveScores=new LinkedHashMap<>();
-    for(String code:componentsOf(scheme)){
-      boolean enabled=bool(scheme.get(code.toLowerCase(Locale.ROOT)+"_enabled"));
-      BigDecimal weight=decimal(scheme,code.toLowerCase(Locale.ROOT)+"_weight");
-      BigDecimal fullScore=maxScore(scheme,code);
-      BigDecimal source=sourceScores.get(code);
-      BigDecimal normalized=source==null?null:source.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
-      BigDecimal contribution=enabled&&normalized!=null?normalized.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP):null;
-      if(enabled&&source==null)missing.add(code);
-      weighted.add(new EvaluationRules.WeightedScore(enabled,weight,normalized));
+    for(ComponentScore component:componentScores(componentsOf(scheme),scheme,sourceScores,missing)){
+      String code=component.code();BigDecimal source=component.score();
+      weighted.add(new EvaluationRules.WeightedScore(component.enabled(),component.weight(),component.normalized()));
       effectiveScores.put(code,source);
       var item=new LinkedHashMap<String,Object>();
-      item.put("code",code);item.put("enabled",enabled);item.put("weight",weight);item.put("fullScore",fullScore);
-      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("normalizedScore",normalized==null?null:normalized.setScale(2,RoundingMode.HALF_UP));
-      item.put("weightedScore",contribution==null?null:contribution.setScale(2,RoundingMode.HALF_UP));
-      item.put("status",!enabled?"DISABLED":source==null?"PENDING":"SUBMITTED");
+      item.put("code",code);item.put("enabled",component.enabled());item.put("weight",component.weight());item.put("fullScore",component.fullScore());
+      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("normalizedScore",component.normalized()==null?null:component.normalized().setScale(2,RoundingMode.HALF_UP));
+      item.put("weightedScore",component.contribution()==null?null:component.contribution().setScale(2,RoundingMode.HALF_UP));
+      item.put("status",!component.enabled()?"DISABLED":source==null?"PENDING":"SUBMITTED");
       if("EXAM".equals(code))item.put("breakdown",exam.items());
       if("TASK".equals(code))item.put("breakdown",task.items());
       if("DEFENSE".equals(code)){
@@ -250,8 +246,8 @@ public class EvaluationService {
 
   public Map<String,Object> schemeById(Long id) { return db.queryForMap("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.id=?", id); }
 
-  /** 评价只使用八维口径：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
-  public static List<String> componentsOf(Map<String,Object> scheme){return EIGHT_COMPONENTS;}
+  /** 维度清单按 `<code>_enabled` 约定取：定性评价未启用的旧方案仍只走八维，快照与分数与改造前逐字一致。 */
+  public static List<String> componentsOf(Map<String,Object> scheme){return bool(scheme.get("qualitative_enabled"))?EVALUATION_COMPONENTS:BASE_COMPONENTS;}
   /** 旧六维方案只保留历史快照，不再参与新的评分写入与重开重算。 */
   private static void requireEightDimensionScheme(Map<String,Object> scheme){Object version=scheme.get("dimension_version");if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"旧六维方案不可再用于评分，请使用八维模板重新应用并发布后再操作");}
   /** 已存在草稿的刷新/发布同样不允许沿用旧六维方案。 */
@@ -261,7 +257,7 @@ public class EvaluationService {
     return scheme;
   }
 
-  public static boolean supports(String component){return EIGHT_COMPONENTS.contains(component);}
+  public static boolean supports(String component){return EVALUATION_COMPONENTS.contains(component);}
 
   public BigDecimal componentMaxScore(Long employeeId,YearMonth month,String component) {
     if(!supports(component))throw new BusinessException(400,"不支持的评分项");
@@ -328,24 +324,29 @@ public class EvaluationService {
     List<String> missing = new ArrayList<>();
     List<EvaluationRules.WeightedScore> weightedScores = new ArrayList<>();
     Map<String,BigDecimal> effectiveScores = new LinkedHashMap<>();
+    Map<String,BigDecimal> effectiveInput = new LinkedHashMap<>();
+    Map<String,BigDecimal> overrideByCode = new HashMap<>();
+    List<String> codes = new ArrayList<>();
     for (String code : componentsOf(scheme)) {
       if("DEFENSE".equals(code)&&!taskDefense&&"QUARTER".equals(scheme.get("defense_scope")))continue;
-      boolean enabled = bool(scheme.get(code.toLowerCase() + "_enabled"));
-      BigDecimal weight = decimal(scheme, code.toLowerCase() + "_weight");
-      BigDecimal fullScore = maxScore(scheme,code);
-      BigDecimal source = sourceScores.get(code);
       Map<String,Object> override = overrides.get(code);
       BigDecimal overrideScore = override == null || ("DEFENSE".equals(code)&&taskDefense) ? null : decimal(override, "override_score");
-      BigDecimal effective = overrideScore != null ? overrideScore : source;
-      BigDecimal normalized = effective == null ? null : effective.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
-      BigDecimal contribution = enabled && normalized != null ? normalized.multiply(weight).divide(new BigDecimal("100"), 8, RoundingMode.HALF_UP) : null;
-      if (enabled && effective == null) missing.add(code);
-      weightedScores.add(new EvaluationRules.WeightedScore(enabled,weight,normalized));
+      overrideByCode.put(code, overrideScore);
+      effectiveInput.put(code, overrideScore != null ? overrideScore : sourceScores.get(code));
+      codes.add(code);
+    }
+    for (ComponentScore component : componentScores(codes,scheme,effectiveInput,missing)) {
+      String code = component.code();
+      BigDecimal source = sourceScores.get(code);
+      BigDecimal overrideScore = overrideByCode.get(code);
+      BigDecimal effective = component.score();
+      Map<String,Object> override = overrides.get(code);
+      weightedScores.add(new EvaluationRules.WeightedScore(component.enabled(),component.weight(),component.normalized()));
       effectiveScores.put(code, effective);
       Map<String,Object> item = new LinkedHashMap<>();
-      item.put("personalOpportunity",personalComponents.contains(code)); item.put("code", code); item.put("enabled", enabled); item.put("weight", weight); item.put("fullScore", fullScore); item.put("sourceType", AUTO_COMPONENTS.contains(code) ? "AUTO" : "MANUAL");
-      item.put("sourceScore", source); item.put("overrideScore", overrideScore); item.put("effectiveScore", effective); item.put("weightedScore", contribution == null ? null : contribution.setScale(2, RoundingMode.HALF_UP));
-      item.put("status", !enabled ? "DISABLED" : effective == null ? "PENDING" : overrideScore != null ? "OVERRIDDEN" : AUTO_COMPONENTS.contains(code) ? "AUTOMATIC" : "SUBMITTED");
+      item.put("personalOpportunity",personalComponents.contains(code)); item.put("code", code); item.put("enabled", component.enabled()); item.put("weight", component.weight()); item.put("fullScore", component.fullScore()); item.put("sourceType", AUTO_COMPONENTS.contains(code) ? "AUTO" : "MANUAL");
+      item.put("sourceScore", source); item.put("overrideScore", overrideScore); item.put("effectiveScore", effective); item.put("weightedScore", component.contribution() == null ? null : component.contribution().setScale(2, RoundingMode.HALF_UP));
+      item.put("status", !component.enabled() ? "DISABLED" : effective == null ? "PENDING" : overrideScore != null ? "OVERRIDDEN" : AUTO_COMPONENTS.contains(code) ? "AUTOMATIC" : "SUBMITTED");
       if("EXAM".equals(code))item.put("breakdown",exam.items());
       if("TASK".equals(code))item.put("breakdown",task.items());
       if("DEFENSE".equals(code)){
@@ -355,7 +356,7 @@ public class EvaluationService {
           String reason=assignment.isEmpty()?"当月未创建答辩任务":db.queryForObject("select count(*) from defense_task_participant where employee_id=? and period_month=? and active_flag=1",Integer.class,employeeId,start)==0?"员工尚未分配答辩任务":number(assignment.get(0).get("entered")).intValue()==0?"答辩成绩未录入":"答辩成绩尚未发布";
           item.put("missingReason",reason);
         }
-        item.put("recordedButDisabled",!enabled&&!defenseRows.isEmpty());
+        item.put("recordedButDisabled",!component.enabled()&&!defenseRows.isEmpty());
       }
       ManualAggregate manualAggregate=switch(code){case "SKILL_MENTOR"->skillMentor;case "TECH_MANAGER"->techManager;case "AREA_MANAGER"->areaManager;case "CLASS_TEACHER"->classTeacher;default->null;};
       if("STATION".equals(code)){item.put("breakdown",station.entries());item.put("aggregationMode",station.mode());item.put("submittedCount",station.submitted());item.put("requiredCount",station.required());}
@@ -695,7 +696,27 @@ public class EvaluationService {
       """,employeeId,from,to);
     return automaticAggregate(rows,scheme,"TASK");
   }
-  private BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase()+"_max_score");return value==null?new BigDecimal("100"):value;}
+  private static BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase(Locale.ROOT)+"_max_score");return value==null?new BigDecimal("100"):value;}
+
+  /** 单个维度的算分结果：取值只依赖 `<code>_enabled/_weight/_max_score` 命名约定，不为具体维度写特例。 */
+  record ComponentScore(String code,boolean enabled,BigDecimal weight,BigDecimal fullScore,BigDecimal score,BigDecimal normalized,BigDecimal contribution) {}
+
+  /** 维度算分（月度与季度共用）：只遍历传入的维度，未启用的维度既不产生贡献也不计入缺项。 */
+  static List<ComponentScore> componentScores(List<String> codes,Map<String,Object> scheme,Map<String,BigDecimal> scores,List<String> missing){
+    List<ComponentScore> result=new ArrayList<>();
+    for(String code:codes){
+      String prefix=code.toLowerCase(Locale.ROOT);
+      boolean enabled=bool(scheme.get(prefix+"_enabled"));
+      BigDecimal weight=decimal(scheme,prefix+"_weight");
+      BigDecimal fullScore=maxScore(scheme,code);
+      BigDecimal score=scores.get(code);
+      BigDecimal normalized=score==null?null:score.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
+      BigDecimal contribution=enabled&&normalized!=null?normalized.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP):null;
+      if(enabled&&score==null)missing.add(code);
+      result.add(new ComponentScore(code,enabled,weight,fullScore,score,normalized,contribution));
+    }
+    return result;
+  }
   private BigDecimal scalePercent(BigDecimal percent,BigDecimal fullScore){return percent==null?null:percent.multiply(fullScore).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP);}
   static BigDecimal decimal(Map<String,Object> row, String key) { Object value = row.get(key); return value == null ? null : new BigDecimal(String.valueOf(value)); }
   private static Number number(Object value) { return (Number)value; }
