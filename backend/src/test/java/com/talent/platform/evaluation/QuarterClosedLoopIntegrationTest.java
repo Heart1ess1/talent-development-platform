@@ -586,4 +586,38 @@ class QuarterClosedLoopIntegrationTest {
     assertThat(quarterDue).startsWith("2027-12-20");
     evidence("月/季两套模板截止日各自生效：月度 %s / 季度 %s",monthDue,quarterDue);
   }
+
+  // ---------------------------------------------------------------- 6. 一键预览读最新分项
+
+  /**
+   * 反证用例：方案发布时就生成了季度草稿（当时考试/任务/答辩/定性都没有分），之后补分再直接“一键预览”。
+   * 修前 refreshMember 只读已有草稿的旧值，预览会报“评分缺项 / 缺少有效综合分”而无法发布。
+   */
+  @Test void groupPreviewRefreshesStaleQuarterDrafts(){
+    applyQuarterScheme("-qpreview","0.60",20);
+    long staleSummary=draftSummary(employees.get(0));
+    BigDecimal staleScore=db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,staleSummary);
+    assertThat(staleScore==null||staleScore.compareTo(new BigDecimal("85.60"))<0).isTrue();
+    evidence("方案发布即生成草稿：%s 的综合分仍是 %s（审核/定性都未提交）",employeeNo(employees.get(0)),staleScore);
+
+    seedExternalSources();
+    seedQuarterReviews(true);
+    long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
+
+    var preview=quarterPerformance.preview(group);
+    assertThat(preview.get("canPublish")).isEqualTo(true);
+    assertThat((List<?>)preview.get("blockingMessages")).isEmpty();
+    String[][] expected={{"85.60"},{"83.20"},{"80.80"},{"78.40"},{"89.60"},{"87.20"},{"84.80"},{"82.40"}};
+    @SuppressWarnings("unchecked")
+    var rows=(List<Map<String,Object>>)((List<Map<String,Object>>)preview.get("groups")).get(0).get("members");
+    for(int index=0;index<employees.size();index++){
+      long employee=employees.get(index);
+      Map<String,Object> row=rows.stream().filter(x->((Number)x.get("employee_id")).longValue()==employee).findFirst().orElseThrow();
+      assertThat(row.get("error")).isNull();
+      assertThat(decimal(row.get("final_score"))).isEqualByComparingTo(expected[index][0]);
+      evidence("预览 %s 综合分=%s（按最新分项刷新）",employeeNo(employee),row.get("final_score"));
+    }
+    assertThat(db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,staleSummary)).isEqualByComparingTo("85.60");
+    evidence("预览后草稿 %s 的 final_score 已由 %s 刷新为 85.60",staleSummary,staleScore);
+  }
 }

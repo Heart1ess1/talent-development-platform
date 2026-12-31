@@ -99,6 +99,10 @@ public class QuarterlyPerformanceService {
       if(summary.isEmpty()){
         evaluation.writeQuarter(employee,key,evaluation.quarterSchemeFor(employee,key),null);
         summary=latestSummary(employee,key);
+      }else if("DRAFT".equals(String.valueOf(summary.get(0).get("status")))){
+        // 已有草稿先按当前分项刷新：方案发布时就生成的草稿分数可能已经过期，预览不能只读旧值。
+        evaluation.refreshQuarterDraft(number(summary.get(0).get("id")));
+        summary=latestSummary(employee,key);
       }
       if(summary.isEmpty())throw new BusinessException(400,"尚未生成季度评价草稿");
       var s=summary.get(0);long summaryId=number(s.get("id"));
@@ -111,7 +115,7 @@ public class QuarterlyPerformanceService {
   }
 
   private List<Map<String,Object>> latestSummary(long employee,String key){
-    return db.queryForList("select id,version,final_score,missing_items from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",employee,key);
+    return db.queryForList("select id,version,status,final_score,missing_items from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",employee,key);
   }
 
   public Map<String,Object> preview(long id){
