@@ -125,6 +125,48 @@ public class QualitativeEvaluationService {
     return result;
   }
 
+  /** 定性明细：聚合口径（raw / 板块均值 / 样本数 / k / final）对所有可见人一致，各评分人四维明细由调用方按权限裁剪。 */
+  public Map<String,Object> detail(String period,long employeeId,YearMonth month,String quarter){
+    boolean isQuarter=QUARTER.equalsIgnoreCase(period);
+    String taskType=isQuarter?QUARTER:MONTH;
+    Object periodValue=isQuarter?quarter:month.atDay(1);
+    Map<String,Object> scheme=isQuarter?evaluation.quarterSchemeFor(employeeId,quarter):evaluation.schemeFor(employeeId,month);
+    BigDecimal k=scheme.get("qualitative_adjust_k")==null?BigDecimal.ONE:new BigDecimal(String.valueOf(scheme.get("qualitative_adjust_k")));
+    QualitativeScoreService.PeriodScore score=QualitativeScoreService.periodScores(db,taskType,periodValue).get(employeeId);
+    var result=new LinkedHashMap<String,Object>();
+    result.put("employeeId",employeeId);result.put("period",taskType);result.put("periodKey",isQuarter?quarter:month.toString());
+    result.put("schemeId",scheme.get("id"));result.put("adjustK",k);result.put("maxScore",scheme.get("qualitative_max_score"));
+    result.put("businessUnitId",score==null?null:score.businessUnitId());
+    result.put("businessUnitName",QualitativeScoreService.unitLabel(score));
+    result.put("rawScore",score==null?null:score.raw());
+    result.put("classAverage",score==null?null:score.classAverage());
+    result.put("sampleCount",score==null?0:score.sampleCount());
+    result.put("submittedCount",score==null?0:score.submitted());
+    result.put("requiredCount",score==null?0:score.required());
+    result.put("finalScore",score==null?null:QualitativeScoreService.balanceFinal(score.raw(),score.classAverage(),k));
+    result.put("reviewers",reviewers(isQuarter,employeeId,periodValue));
+    return result;
+  }
+
+  private List<Map<String,Object>> reviewers(boolean quarter,long employeeId,Object periodValue){
+    String taskSql=quarter
+      ?"select id from evaluation_quarter_rating_task where employee_id=? and component_type='QUALITATIVE' and period_key=?"
+      :"select id from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE' and period_month=?";
+    var tasks=db.queryForList(taskSql,Long.class,employeeId,periodValue);
+    if(tasks.isEmpty())return List.of();
+    long taskId=tasks.get(0);
+    var result=new ArrayList<Map<String,Object>>();
+    for(var row:db.queryForList("select r.reviewer_user_id,u.display_name,r.total_score,r.comment,r.revision,r.submitted_at from qualitative_review r join sys_user u on u.id=r.reviewer_user_id where r.task_type=? and r.task_id=? order by u.display_name,u.id",quarter?QUARTER:MONTH,taskId)){
+      var item=new LinkedHashMap<String,Object>();
+      item.put("reviewerUserId",row.get("reviewer_user_id"));item.put("reviewerName",row.get("display_name"));
+      item.put("totalScore",row.get("total_score"));item.put("comment",row.get("comment"));
+      item.put("revision",row.get("revision"));item.put("submittedAt",row.get("submitted_at"));
+      item.put("dimensions",db.queryForList("select s.dimension_code dimensionCode,s.score,s.weight,s.weighted from qualitative_review_score s join qualitative_review r on r.id=s.review_id where r.task_type=? and r.task_id=? and r.reviewer_user_id=? order by s.dimension_code",quarter?QUARTER:MONTH,taskId,row.get("reviewer_user_id")));
+      result.add(item);
+    }
+    return result;
+  }
+
   private Map<String,Object> monthTask(long taskId){
     var rows=db.queryForList("""
       select t.id,t.employee_id,t.period_month,t.component_type,t.due_at,t.status task_status,

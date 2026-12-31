@@ -33,6 +33,7 @@ public class EvaluationController {
   @org.springframework.beans.factory.annotation.Autowired private EvaluationAutomationService automation;
   @org.springframework.beans.factory.annotation.Autowired private MonthlyPerformanceService performance;
   @org.springframework.beans.factory.annotation.Autowired private QuarterlyPerformanceService quarterPerformance;
+  @org.springframework.beans.factory.annotation.Autowired private QualitativeEvaluationService qualitative;
   public record TemplateRequest(
     @NotBlank @Size(max=128) String name, @Size(max=500) String description,
     boolean examEnabled, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal examWeight, @NotNull @DecimalMin(value="0", inclusive=false) @Digits(integer=5,fraction=2) BigDecimal examMaxScore,
@@ -325,6 +326,28 @@ public class EvaluationController {
     if(month==null)throw new BusinessException(400,"请选择月份");
     requireEvaluationEmployee(employeeId,month);
     return ApiResponse.ok(service.monthlyDetail(employeeId,month));
+  }
+
+  /** 定性评价明细：raw、板块均值、样本数、k 与平衡后得分对所有可见人一致；各评分人四维明细只对管理端返回，其他角色仅见本人一条。 */
+  @GetMapping("/qualitative/detail")
+  public ApiResponse<Map<String,Object>> qualitativeDetail(@RequestParam Long employeeId,@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter){
+    permissions.require(Permissions.EVALUATION_VIEW);permissions.requireNonEmployee();
+    Map<String,Object> detail;
+    if("QUARTER".equals(period)){
+      if(quarter==null)throw new BusinessException(400,"请选择季度");
+      requireQuarterEmployee(employeeId,quarter);
+      detail=qualitative.detail(period,employeeId,null,quarter);
+    }else{
+      if(month==null)throw new BusinessException(400,"请选择月份");
+      requireEvaluationEmployee(employeeId,month);
+      detail=qualitative.detail(period,employeeId,month,null);
+    }
+    if(!SecurityUtils.current().can(Permissions.EVALUATION_MANAGE)){
+      long reviewerId=SecurityUtils.current().id();
+      @SuppressWarnings("unchecked") List<Map<String,Object>> reviewers=(List<Map<String,Object>>)detail.get("reviewers");
+      detail.put("reviewers",reviewers.stream().filter(row->row.get("reviewerUserId") instanceof Number id&&id.longValue()==reviewerId).toList());
+    }
+    return ApiResponse.ok(detail);
   }
 
   @PutMapping("/period/components/{component}")

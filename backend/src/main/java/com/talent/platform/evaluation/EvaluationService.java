@@ -153,6 +153,10 @@ public class EvaluationService {
     sourceScores.put("SKILL_MENTOR",skillMentor.score());sourceScores.put("TECH_MANAGER",techManager.score());sourceScores.put("AREA_MANAGER",areaManager.score());
     sourceScores.put("CLASS_TEACHER",classTeacher.score());
     sourceScores.put("DEFENSE",defense==null?null:decimal(defense,"score").multiply(maxScore(scheme,"DEFENSE")).divide(decimal(defense,"full_score"),8,RoundingMode.HALF_UP));
+    // 季度定性评价独立取数：只读本季度 task_type='QUARTER' 的提交，不复用任何月度结果。
+    QualitativeScoreService.PeriodScore qualitative=bool(scheme.get("qualitative_enabled"))?QualitativeScoreService.periodScores(db,"QUARTER",key).get(employee):null;
+    BigDecimal qualitativeScore=qualitative==null?null:QualitativeScoreService.balanceFinal(qualitative.raw(),qualitative.classAverage(),decimal(scheme,"qualitative_adjust_k"));
+    sourceScores.put("QUALITATIVE",qualitativeScore);
     List<Map<String,Object>> components=new ArrayList<>();List<String> missing=new ArrayList<>();
     List<EvaluationRules.WeightedScore> weighted=new ArrayList<>();Map<String,BigDecimal> effectiveScores=new LinkedHashMap<>();
     for(ComponentScore component:componentScores(componentsOf(scheme),scheme,sourceScores,missing)){
@@ -177,6 +181,7 @@ public class EvaluationService {
         String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
         if(!names.isBlank())item.put("evaluatorName",names);
       }
+      if("QUALITATIVE".equals(code))putQualitativeDetail(item,qualitative,qualitativeScore,scheme);
       components.add(item);
     }
     BigDecimal bonusCap=cap(scheme,"quarter_bonus_cap"),deductionCap=cap(scheme,"quarter_deduction_cap");
@@ -206,7 +211,7 @@ public class EvaluationService {
   }
   private void updateQuarter(Long id,Map<String,Object> scheme,QuarterCalculation value,Long group){
     Map<String,BigDecimal> scores=value.scores();
-    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,qualitative_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),scores.get("QUALITATIVE"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
   }
   @Transactional public void refreshQuarterDraft(Long id){
     var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
@@ -275,15 +280,15 @@ public class EvaluationService {
     }
     Integer version = nextOrDraftVersion(employeeId, "MONTH", month.toString());
     Map<String,BigDecimal> scores = calculation.scores();
-    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,skill_mentor_score,tech_manager_score,area_manager_score,class_teacher_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
-      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
+    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,skill_mentor_score,tech_manager_score,area_manager_score,class_teacher_score,qualitative_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
+      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("QUALITATIVE"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
     return db.queryForObject("select last_insert_id()", Long.class);
   }
 
   private void updateMonthly(Long id, MonthlyCalculation c) {
     Map<String,BigDecimal> scores = c.scores();
-    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
-      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,qualitative_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
+      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("QUALITATIVE"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
   }
 
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme) {
@@ -318,6 +323,10 @@ public class EvaluationService {
     sourceScores.put("STATION",station.score());
     sourceScores.put("SKILL_MENTOR",skillMentor.score()); sourceScores.put("TECH_MANAGER",techManager.score()); sourceScores.put("AREA_MANAGER",areaManager.score());
     sourceScores.put("CLASS_TEACHER",classTeacher.score());
+    // 定性评价（第九维）：raw 取已提交评分人的平均，再按所属板块均值做 k 平衡，最终得分才能进综合分。
+    QualitativeScoreService.PeriodScore qualitative=bool(scheme.get("qualitative_enabled"))?QualitativeScoreService.periodScores(db,"MONTH",start).get(employeeId):null;
+    BigDecimal qualitativeScore=qualitative==null?null:QualitativeScoreService.balanceFinal(qualitative.raw(),qualitative.classAverage(),decimal(scheme,"qualitative_adjust_k"));
+    sourceScores.put("QUALITATIVE",qualitativeScore);
 
     Set<String> personalComponents=new HashSet<>();for(var opportunity:db.queryForList("select distinct t.component_type from submission_opportunity o join evaluation_rating_task t on t.id=o.resource_id where o.resource_type='EVALUATION' and o.participant_id=? and o.status='ACTIVE' and o.starts_at<=now() and o.ends_at>now() and t.employee_id=? and t.period_month=?",SecurityUtils.current().id(),employeeId,start))personalComponents.add(opportunity.get("component_type").toString());
     List<Map<String,Object>> components = new ArrayList<>();
@@ -365,6 +374,7 @@ public class EvaluationService {
         String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
         if(!names.isBlank())item.put("evaluatorName",names);
       }
+      if("QUALITATIVE".equals(code))putQualitativeDetail(item,qualitative,qualitativeScore,scheme);
       if (override != null) { item.put("overrideReason", override.get("reason")); item.put("overrideBy", override.get("operator_name")); item.put("overrideAt", override.get("updated_at")); }
       components.add(item);
     }
@@ -697,6 +707,25 @@ public class EvaluationService {
     return automaticAggregate(rows,scheme,"TASK");
   }
   private static BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase(Locale.ROOT)+"_max_score");return value==null?new BigDecimal("100"):value;}
+
+  /**
+   * 定性维度的来源明细只放聚合口径（raw、板块均值、样本数、k、平衡后得分、提交进度），
+   * 各评分人的四维明细走 /evaluation/qualitative/detail 且默认只返回本人那一条。
+   */
+  private void putQualitativeDetail(Map<String,Object> item,QualitativeScoreService.PeriodScore score,BigDecimal finalScore,Map<String,Object> scheme){
+    if(score==null)return;
+    item.put("rawScore",score.raw());
+    item.put("classAverage",score.classAverage());
+    item.put("sampleCount",score.sampleCount());
+    item.put("adjustK",decimal(scheme,"qualitative_adjust_k"));
+    item.put("balancedScore",finalScore);
+    item.put("businessUnitId",score.businessUnitId());
+    item.put("businessUnitName",QualitativeScoreService.unitLabel(score));
+    item.put("submittedCount",score.submitted());
+    item.put("requiredCount",score.required());
+    item.put("pendingCount",Math.max(score.required()-score.submitted(),0));
+    if(score.raw()==null)item.put("missingReason",score.required()==0?"系统未匹配到定性评价评分人，请在“评分人例外”中补充评分人":"定性评价尚无评分人提交");
+  }
 
   /** 单个维度的算分结果：取值只依赖 `<code>_enabled/_weight/_max_score` 命名约定，不为具体维度写特例。 */
   record ComponentScore(String code,boolean enabled,BigDecimal weight,BigDecimal fullScore,BigDecimal score,BigDecimal normalized,BigDecimal contribution) {}
