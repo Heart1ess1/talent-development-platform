@@ -178,6 +178,33 @@ public class QualitativeEvaluationService {
     return result;
   }
 
+  /**
+   * 导出用：某周期全部员工的画像标签，按方向合并去重后用“、”连接（同一标签多人打只出现一次）。
+   * 标签不计分，导出只做展示列。
+   */
+  public Map<Long,Map<String,String>> periodTagText(String period,String periodKey){
+    boolean quarter=QUARTER.equalsIgnoreCase(period);
+    Object periodValue=quarter?periodKey:YearMonth.parse(periodKey).atDay(1);
+    var rows=db.queryForList("""
+      select t.employee_id,rt.tag_kind,di.label
+      from qualitative_review r join qualitative_review_tag rt on rt.review_id=r.id
+      join dictionary_item di on di.id=rt.tag_item_id
+      join %s t on t.id=r.task_id
+      where r.task_type=? and t.component_type='QUALITATIVE' and %s=?
+      order by t.employee_id,rt.tag_kind,di.sort_order,di.label
+      """.formatted(quarter?"evaluation_quarter_rating_task":"evaluation_rating_task",quarter?"t.period_key":"t.period_month"),quarter?QUARTER:MONTH,periodValue);
+    Map<Long,Map<String,LinkedHashSet<String>>> grouped=new LinkedHashMap<>();
+    for(var row:rows)grouped.computeIfAbsent(number(row.get("employee_id")),ignored->new HashMap<>())
+      .computeIfAbsent(String.valueOf(row.get("tag_kind")),ignored->new LinkedHashSet<>()).add(String.valueOf(row.get("label")));
+    Map<Long,Map<String,String>> result=new LinkedHashMap<>();
+    grouped.forEach((employeeId,kinds)->{
+      var text=new LinkedHashMap<String,String>();
+      kinds.forEach((kind,labels)->text.put(kind,String.join("、",labels)));
+      result.put(employeeId,text);
+    });
+    return result;
+  }
+
   /** 定性明细：聚合口径（raw / 板块均值 / 样本数 / k / final）对所有可见人一致，各评分人四维明细由调用方按权限裁剪。 */
   public Map<String,Object> detail(String period,long employeeId,YearMonth month,String quarter){
     boolean isQuarter=QUARTER.equalsIgnoreCase(period);

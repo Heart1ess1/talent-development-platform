@@ -1,9 +1,11 @@
 package com.talent.platform.evaluation;
 
+import com.alibaba.excel.EasyExcel;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.talent.platform.common.*;
 import com.talent.platform.security.*;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
 import java.util.*;
 
@@ -540,6 +544,55 @@ public class EvaluationController {
   @GetMapping("/summaries/roster")
   public ApiResponse<List<Map<String,Object>>> summaryRoster(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword){
     permissions.require(Permissions.EVALUATION_VIEW);permissions.requireNonEmployee();
+    return ApiResponse.ok(rosterRows(period,month,quarter,batchId,businessUnitId,classId,keyword));
+  }
+
+  /**
+   * 结果导出（管理员 / 培训管理员，权限沿用评价管理）：与「按场次浏览」同一批人同一口径，
+   * 每行先按固定顺序输出九维得分与权重，再补定性评价的 raw / 板块均值 / k / 平衡后得分与正反向标签。
+   * 标签只做展示列，不参与任何算分。
+   */
+  @GetMapping("/summaries/roster/export")
+  public void exportRoster(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword,HttpServletResponse response)throws Exception{
+    permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireNonEmployee();
+    String periodKey="QUARTER".equals(period)?quarter:month.toString();
+    var rows=rosterRows(period,month,quarter,batchId,businessUnitId,classId,keyword);
+    Map<Long,Map<String,String>> tags=qualitative.periodTagText(period,periodKey);
+    List<List<String>> headers=new ArrayList<>();
+    for(String title:List.of("周期","工号","姓名","批次","板块","班级","评价状态","综合分","绩效等级","缺项"))headers.add(List.of(title));
+    for(String code:EvaluationService.EVALUATION_COMPONENTS){String label=EXPORT_COMPONENT_LABELS.getOrDefault(code,code);headers.add(List.of(label+"得分"));headers.add(List.of(label+"权重(%)"));}
+    for(String title:List.of("定性原始分(raw)","定性板块均值","定性调整系数k","定性平衡后得分","正向标签","反向标签"))headers.add(List.of(title));
+    var data=new ArrayList<List<Object>>();
+    for(var row:rows){
+      var line=new ArrayList<Object>();
+      Map<String,Map<String,Object>> components=new LinkedHashMap<>();
+      for(Object raw:row.get("components") instanceof List<?> list?list:List.of()){
+        if(raw instanceof Map<?,?> component)components.put(Objects.toString(component.get("code"),""),castMap(component));
+      }
+      Map<String,Object> qualitative=row.get("qualitative") instanceof Map<?,?> map?castMap(map):Map.of();
+      Map<String,String> tagText=tags.getOrDefault(row.get("employeeId") instanceof Number id?id.longValue():null,Map.of());
+      Collections.addAll(line,periodKey,row.get("employeeNo"),row.get("employeeName"),row.get("batchName"),row.get("businessUnitName"),row.get("className"),
+        EXPORT_STATUS_LABELS.getOrDefault(String.valueOf(row.get("status")),String.valueOf(row.get("status"))),row.get("finalScore"),row.get("grade"),row.get("missingItems"));
+      for(String code:EvaluationService.EVALUATION_COMPONENTS){
+        Map<String,Object> component=components.getOrDefault(code,Map.of());
+        line.add(component.get("effectiveScore"));line.add(component.get("weight"));
+      }
+      Collections.addAll(line,qualitative.get("rawScore"),qualitative.get("classAverage"),qualitative.get("adjustK"),qualitative.get("balancedScore"),
+        tagText.get("POSITIVE"),tagText.get("NEGATIVE"));
+      data.add(line);
+    }
+    response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    response.setHeader("Content-Disposition","attachment; filename*=UTF-8''"+URLEncoder.encode("评价结果-"+("QUARTER".equals(period)?quarter:month)+".xlsx",StandardCharsets.UTF_8));
+    EasyExcel.write(response.getOutputStream()).head(headers).sheet("评价结果").doWrite(data);
+  }
+
+  private static final Map<String,String> EXPORT_COMPONENT_LABELS=Map.of("EXAM","考试成绩","TASK","任务成果","STATION","站长评价","SKILL_MENTOR","技能导师评价","TECH_MANAGER","技管老师评价","AREA_MANAGER","区域经理评价","CLASS_TEACHER","班主任评价","QUALITATIVE","定性评价","DEFENSE","答辩成绩");
+  private static final Map<String,String> EXPORT_STATUS_LABELS=Map.of("NOT_STARTED","未完成","DRAFT","待发布","PUBLISHED","已发布","SUPERSEDED","历史版本","REVOKED","已作废");
+
+  private Map<String,Object> castMap(Map<?,?> map){var item=new LinkedHashMap<String,Object>();map.forEach((key,value)->item.put(String.valueOf(key),value));return item;}
+
+  @SuppressWarnings("unchecked")
+  private List<Map<String,Object>> rosterRows(String period,YearMonth month,String quarter,Long batchId,Long businessUnitId,Long classId,String keyword){
     boolean isQuarter="QUARTER".equals(period);
     if(isQuarter&&quarter==null)throw new BusinessException(400,"请选择季度");
     if(!isQuarter&&month==null)throw new BusinessException(400,"请选择月份");
@@ -563,10 +616,30 @@ public class EvaluationController {
       item.put("status",row.get("summary_id")==null?"NOT_STARTED":row.get("status"));
       item.put("finalScore",row.get("final_score"));item.put("grade",row.get("performance_grade"));item.put("missingItems",row.get("missing_items"));
       parseJson(row,isQuarter?"quarter_snapshot":"component_snapshot");
-      item.put("components",rosterComponents(row.get(isQuarter?"quarter_snapshot":"component_snapshot")));
+      Object snapshot=row.get(isQuarter?"quarter_snapshot":"component_snapshot");
+      item.put("components",rosterComponents(snapshot));
+      item.put("qualitative",qualitativeSnapshot(snapshot));
       result.add(item);
     }
-    return ApiResponse.ok(result);
+    return result;
+  }
+
+  /** 定性维度在快照里的平衡口径（raw / 板块均值 / k / 平衡后得分），供导出与明细展示复用。 */
+  private Map<String,Object> qualitativeSnapshot(Object snapshot){
+    if(!(snapshot instanceof Map<?,?> map)||!(map.get("components") instanceof List<?> components))return Map.of();
+    for(Object raw:components){
+      if(!(raw instanceof Map<?,?> component))continue;
+      if(!"QUALITATIVE".equals(Objects.toString(component.get("code"),Objects.toString(component.get("componentCode"),""))))continue;
+      var item=new LinkedHashMap<String,Object>();
+      item.put("weight",component.get("weight"));
+      item.put("rawScore",component.get("rawScore"));
+      item.put("classAverage",component.get("classAverage"));
+      item.put("adjustK",component.get("adjustK"));
+      item.put("balancedScore",component.get("balancedScore")!=null?component.get("balancedScore"):component.get("effectiveScore"));
+      item.put("sampleCount",component.get("sampleCount"));
+      return item;
+    }
+    return Map.of();
   }
 
   private List<Map<String,Object>> rosterComponents(Object snapshot){
