@@ -7,6 +7,7 @@ import PageHeader from '@/components/evaluation/PageHeader.vue'
 import SectionCard from '@/components/evaluation/SectionCard.vue'
 import StatusTag from '@/components/evaluation/StatusTag.vue'
 import {useAuthStore} from '@/stores/auth'
+import {peopleText} from '@/evaluation/adjustment'
 import {loadDictionaryValues,loadEnabledBusinessUnits} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
 
@@ -167,7 +168,7 @@ onMounted(async()=>{
       <el-table-column label="周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?'季度':'月度'}} {{s.row.period_key}}</template></el-table-column>
       <el-table-column prop="batch_name" label="批次" min-width="130"/>
       <el-table-column label="参与范围" width="130"><template #default="s">{{scopeModeText[s.row.scope_mode]||s.row.scope_mode||'手动挑选'}}</template></el-table-column>
-      <el-table-column label="参与人数 / 申报人数 / 待评人数" width="210"><template #default="s">{{s.row.participant_count}} 人 / {{s.row.claim_employee_count??0}} 人 / {{s.row.pending_employee_count??0}} 人</template></el-table-column>
+      <el-table-column label="参与人数 / 申报人数 / 待评人数" width="210"><template #default="s">{{peopleText(s.row.participant_count)}} / {{peopleText(s.row.claim_employee_count)}} / {{peopleText(s.row.pending_employee_count)}}</template></el-table-column>
       <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/></template></el-table-column>
       <el-table-column label="操作" min-width="300" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看评定</el-button><el-button link type="primary" :disabled="!['PUBLISHED','CLOSED'].includes(s.row.status)" :title="['PUBLISHED','CLOSED'].includes(s.row.status)?'直接登记加减分':'发布任务后才能直接登记'" @click="openDirectEntry(s.row)">直接加减分登记</el-button><el-button v-if="s.row.status==='DRAFT'" link @click="openTask(s.row).then(openEdit)">编辑</el-button><el-button v-if="s.row.status==='DRAFT'" link type="primary" @click="publishTask(s.row)">发布</el-button><el-button v-if="s.row.status==='PUBLISHED'" link @click="closeTask(s.row)">结束</el-button><el-button v-if="s.row.status==='DRAFT'" link type="danger" @click="removeTask(s.row)">删除</el-button></template></el-table-column>
     </el-table>

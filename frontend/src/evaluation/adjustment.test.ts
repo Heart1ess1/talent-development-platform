@@ -1,5 +1,7 @@
 import {describe, expect, it} from 'vitest'
-import {adjustmentOuterStats, groupAdjustmentClaims, type AdjustmentClaimRow} from './adjustment'
+import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {adjustmentOuterStats, countText, groupAdjustmentClaims, peopleText, type AdjustmentClaimRow} from './adjustment'
 
 const claim = (id: number, employee: number, status: string, points?: number): AdjustmentClaimRow => ({
   id, employee_id: employee, employee_no: `E${employee}`, employee_name: `员工${employee}`,
@@ -34,5 +36,33 @@ describe('加减分明细的两套口径', () => {
     ])
 
     expect(totals).toEqual({tasks: 2, participants: 20, claimants: 7, pendingEmployees: 3})
+  })
+
+  it('字段缺失时显示「-」而不是 0，避免被误读成业务为零', () => {
+    expect(countText(undefined)).toBe('-')
+    expect(countText(null)).toBe('-')
+    expect(countText('')).toBe('-')
+    expect(countText(0)).toBe('0')
+    expect(peopleText(undefined)).toBe('-')
+    expect(peopleText(0)).toBe('0 人')
+
+    const totals = adjustmentOuterStats([{participant_count: 12}])
+    expect(totals).toEqual({tasks: 1, participants: 12, claimants: null, pendingEmployees: null})
+  })
+})
+
+/** 回归守卫：任务行与明细页的人数/项数列都不能再用 `?? 0` 兜底掩盖缺字段。 */
+describe('加减分页面缺字段不画 0', () => {
+  const views = ['AdjustmentTasksView.vue', 'AdjustmentResultsView.vue'].map(name => ({
+    name,
+    source: readFileSync(fileURLToPath(new URL(`../views/evaluation/${name}`, import.meta.url)), 'utf-8')
+  }))
+
+  it('人数列统一走 peopleText，没有 ?? 0 兜底', () => {
+    for (const view of views) {
+      expect(view.source, view.name).toContain('peopleText(s.row.claim_employee_count)')
+      expect(view.source, view.name).not.toMatch(/claim_employee_count\s*\?\?\s*0/)
+      expect(view.source, view.name).not.toMatch(/pending_employee_count\s*\?\?\s*0/)
+    }
   })
 })

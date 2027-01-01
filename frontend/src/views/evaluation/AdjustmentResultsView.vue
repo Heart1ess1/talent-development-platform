@@ -9,7 +9,7 @@ import ErrorState from '@/components/evaluation/ErrorState.vue'
 import SectionCard from '@/components/evaluation/SectionCard.vue'
 import StatCard from '@/components/evaluation/StatCard.vue'
 import StatusTag from '@/components/evaluation/StatusTag.vue'
-import {adjustmentOuterStats, groupAdjustmentClaims} from '@/evaluation/adjustment'
+import {adjustmentOuterStats, countText, groupAdjustmentClaims, peopleText} from '@/evaluation/adjustment'
 import {scoreText} from '@/evaluation/model'
 import {loadEnabledBusinessUnits} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
@@ -97,9 +97,9 @@ onMounted(async()=>{
 
   <div class="ev-stat-grid">
     <StatCard label="加减分任务" :value="totals.tasks" tone="primary" :icon="Tickets"/>
-    <StatCard label="参与人数" :value="totals.participants" tone="info" :icon="Document"/>
-    <StatCard label="申报人数" :value="totals.claimants" tone="success" :icon="Coin"/>
-    <StatCard label="待评人数" :value="totals.pendingEmployees" tone="warning" :icon="Calendar"/>
+    <StatCard label="参与人数" :value="countText(totals.participants)" tone="info" :icon="Document"/>
+    <StatCard label="申报人数" :value="countText(totals.claimants)" tone="success" :icon="Coin"/>
+    <StatCard label="待评人数" :value="countText(totals.pendingEmployees)" tone="warning" :icon="Calendar"/>
   </div>
 
   <SectionCard title="按任务汇总" description="这三个数字都是人数：参与人数＝任务名单人数，申报人数＝有申报的员工数，待评人数＝仍有未评完申报的员工数。">
@@ -109,7 +109,7 @@ onMounted(async()=>{
       <el-table-column label="周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?'季度':'月度'}} {{s.row.period_key}}</template></el-table-column>
       <el-table-column prop="batch_name" label="批次" min-width="130"/>
       <el-table-column label="参与范围" width="130"><template #default="s">{{scopeModeText[s.row.scope_mode]||s.row.scope_mode||'手动挑选'}}</template></el-table-column>
-      <el-table-column label="参与人数 / 申报人数 / 待评人数" width="210"><template #default="s">{{s.row.participant_count}} 人 / {{s.row.claim_employee_count??0}} 人 / {{s.row.pending_employee_count??0}} 人</template></el-table-column>
+      <el-table-column label="参与人数 / 申报人数 / 待评人数" width="210"><template #default="s">{{peopleText(s.row.participant_count)}} / {{peopleText(s.row.claim_employee_count)}} / {{peopleText(s.row.pending_employee_count)}}</template></el-table-column>
       <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/></template></el-table-column>
       <el-table-column label="操作" width="110" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看明细</el-button></template></el-table-column>
     </el-table>

@@ -57,12 +57,36 @@ export function groupAdjustmentClaims(claims: AdjustmentClaimRow[]): EmployeeAdj
   return rows.sort((a, b) => Number(a.reviewed) - Number(b.reviewed) || a.employeeNo.localeCompare(b.employeeNo))
 }
 
-/** 外层汇总：人数口径。申报人数=有申报的员工数，待评人数=还有未评完申报的员工数。 */
+/**
+ * 人数/项数字段缺失时画「-」，不要用 0 兜底：接口没返回该字段（例如后端未升级）时，
+ * 静默画 0 会被误读成「业务上确实为零」（如 12 人参与、0 人申报）。
+ */
+export function countText(value: unknown) {
+  if (value === null || value === undefined || value === '') return '-'
+  const number = Number(value)
+  return Number.isFinite(number) ? String(number) : '-'
+}
+
+/** 人数文案：有值才带「人」，缺失一律「-」。 */
+export function peopleText(value: unknown) {
+  const text = countText(value)
+  return text === '-' ? '-' : `${text} 人`
+}
+
+/** 外层汇总：人数口径。申报人数=有申报的员工数，待评人数=还有未评完申报的员工数；全部缺失时返回 null 而不是 0。 */
 export function adjustmentOuterStats(tasks: any[]) {
+  const sum = (key: string) => {
+    const values = tasks
+      .map(row => row?.[key])
+      .filter((value: unknown) => value !== null && value !== undefined && value !== '')
+      .map((value: unknown) => Number(value))
+      .filter((value: number) => Number.isFinite(value))
+    return values.length ? values.reduce((total, value) => total + value, 0) : null
+  }
   return {
     tasks: tasks.length,
-    participants: tasks.reduce((sum, row) => sum + Number(row.participant_count || 0), 0),
-    claimants: tasks.reduce((sum, row) => sum + Number(row.claim_employee_count || 0), 0),
-    pendingEmployees: tasks.reduce((sum, row) => sum + Number(row.pending_employee_count || 0), 0)
+    participants: sum('participant_count'),
+    claimants: sum('claim_employee_count'),
+    pendingEmployees: sum('pending_employee_count')
   }
 }
