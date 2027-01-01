@@ -50,7 +50,9 @@ public class AdjustmentService {
 
   public List<Map<String,Object>> tasks(String periodType,String periodKey,String status,Long batchId){
     var args=new ArrayList<Object>();
-    String sql="select t.*,b.name batch_name,(select count(*) from adjustment_task_participant p where p.task_id=t.id) participant_count,(select count(*) from adjustment_claim c where c.task_id=t.id) claim_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='APPROVED') approved_count from adjustment_task t join talent_batch b on b.id=t.talent_batch_id where 1=1";
+    // claim_count / pending_count 是「申报项数」，claim_employee_count / pending_employee_count 是「人数」口径：
+    // 有申报的员工数、仍有未评申报的员工数（只要有一条没评完就算待评）。
+    String sql="select t.*,b.name batch_name,(select count(*) from adjustment_task_participant p where p.task_id=t.id) participant_count,(select count(*) from adjustment_claim c where c.task_id=t.id) claim_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='APPROVED') approved_count,(select count(distinct c.employee_id) from adjustment_claim c where c.task_id=t.id) claim_employee_count,(select count(distinct c.employee_id) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_employee_count from adjustment_task t join talent_batch b on b.id=t.talent_batch_id where 1=1";
     if(periodType!=null&&!periodType.isBlank()){sql+=" and t.period_type=?";args.add(periodType);}
     if(periodKey!=null&&!periodKey.isBlank()){sql+=" and t.period_key=?";args.add(periodKey);}
     if(status!=null&&!status.isBlank()){sql+=" and t.status=?";args.add(status);}
@@ -276,8 +278,8 @@ public class AdjustmentService {
     BigDecimal points=new BigDecimal(String.valueOf(claim.get("awarded_points")));
     if("MONTH".equals(periodType)){
       YearMonth month=YearMonth.parse(periodKey);
-      if(evaluation.isLocked(employee,month)||revisions.pending(employee,month))throw new BusinessException(409,"目标月份评价已发布，请先由管理员重开再评定");
-    }else if(evaluation.isQuarterLocked(employee,periodKey))throw new BusinessException(409,"目标季度评价已发布，请先由管理员重开再评定");
+      if(evaluation.isLocked(employee,month)||revisions.pending(employee,month))throw new BusinessException(409,"目标月份评价已发布，无法再登记加减分；如需变更请走「修订与重开」");
+    }else if(evaluation.isQuarterLocked(employee,periodKey))throw new BusinessException(409,"目标季度评价已发布，无法再登记加减分；如需变更请走「修订与重开」");
     String reason=task.get("title")+" · "+category.get("name")+"："+summarize(text(claim.get("content")));
     db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,source,category_id,task_id,claim_id,created_by) values(?,?,?,?,?,?,?,?,?,?,?,?)",
       employee,settleMonth(periodType,periodKey),periodType,periodKey,task.get("adjust_type"),points,reason,claim.get("source"),categoryId,taskId,claimId,operator==null?claim.get("reviewer_user_id"):operator);

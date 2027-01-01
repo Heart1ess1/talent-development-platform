@@ -24,8 +24,10 @@ public class QuarterlyPerformanceService {
   private final JdbcTemplate db;
   private final EvaluationService evaluation;
   private final ObjectMapper json;
-  public QuarterlyPerformanceService(JdbcTemplate db,EvaluationService evaluation,ObjectMapper json){this.db=db;this.evaluation=evaluation;this.json=json;}
+  private final PerformanceRatioService ratioConfig;
+  public QuarterlyPerformanceService(JdbcTemplate db,EvaluationService evaluation,ObjectMapper json,PerformanceRatioService ratioConfig){this.db=db;this.evaluation=evaluation;this.json=json;this.ratioConfig=ratioConfig;}
   private long number(Object x){return ((Number)x).longValue();}
+  private BigDecimal decimal(Object x){return x==null?null:new BigDecimal(String.valueOf(x));}
   private boolean yes(Object x){return Boolean.TRUE.equals(x)||x instanceof Number n&&n.intValue()!=0;}
   private List<BigDecimal> ratios(Map<String,Object> g){return List.of((BigDecimal)g.get("ratio_a"),(BigDecimal)g.get("ratio_b"),(BigDecimal)g.get("ratio_c"));}
   private String quarter(Map<String,Object> g){return String.valueOf(g.get("quarter_key"));}
@@ -44,14 +46,10 @@ public class QuarterlyPerformanceService {
     return db.queryForList("select g.*,b.name batch_name from quarterly_performance_group g join talent_batch b on b.id=g.talent_batch_id where g.talent_batch_id=? and g.quarter_key=? order by g.version desc",batch,key);
   }
 
-  /** 默认沿用该季度内最近一个月度绩效比例；没有月度配置时按 20/70/10。 */
+  /** 默认取季度比例配置（批次覆盖 → 季度全局 → 20/70/10），与结算用的是同一份口径。 */
   public Map<String,Object> defaults(long batch,String key){
-    YearMonth start=EvaluationService.quarterStart(key),end=EvaluationService.quarterEnd(key);
-    var rows=db.queryForList("select ratio_a,ratio_b,ratio_c from monthly_performance_group where talent_batch_id=? and period_month between ? and ? order by period_month desc,version desc limit 1",batch,start.atDay(1),end.atEndOfMonth());
-    var result=new LinkedHashMap<String,Object>();
-    if(rows.isEmpty()){result.put("ratio_a",new BigDecimal("20"));result.put("ratio_b",new BigDecimal("70"));result.put("ratio_c",new BigDecimal("10"));result.put("source","DEFAULT");}
-    else{result.putAll(rows.get(0));result.put("source","MONTHLY");}
-    return result;
+    requireKey(key);
+    return new LinkedHashMap<>(ratioConfig.resolve("QUARTER",batch));
   }
 
   public Map<String,Object> detail(long id){
@@ -99,19 +97,29 @@ public class QuarterlyPerformanceService {
       if(summary.isEmpty()){
         evaluation.writeQuarter(employee,key,evaluation.quarterSchemeFor(employee,key),null);
         summary=latestSummary(employee,key);
+      }else if("DRAFT".equals(String.valueOf(summary.get(0).get("status")))){
+        // 已有草稿先按当前分项刷新：方案发布时就生成的草稿分数可能已经过期，预览不能只读旧值。
+        evaluation.refreshQuarterDraft(number(summary.get(0).get("id")));
+        summary=latestSummary(employee,key);
       }
       if(summary.isEmpty())throw new BusinessException(400,"尚未生成季度评价草稿");
       var s=summary.get(0);long summaryId=number(s.get("id"));
       row.put("summary_id",summaryId);row.put("summary_version",s.get("version"));
-      row.put("missing_items",s.get("missing_items"));row.put("final_score",s.get("final_score"));
-      if(!Objects.toString(s.get("missing_items"),"").isBlank())row.put("error","评分缺项，须补齐后再发布季度绩效");
-      else if(s.get("final_score")==null)row.put("error","缺少有效综合分");
+      row.put("missing_items",s.get("missing_items"));
+      // 缺项与豁免：与逐份发布、月度绩效共用同一判定，核定过的缺项不再阻断预览。
+      String waiverReason=s.get("waiver_reason")==null?null:Objects.toString(s.get("waiver_reason"));
+      BigDecimal waiverScore=EvaluationWaiverRules.waiverScore(decimal(s.get("waiver_score")),decimal(s.get("revision_override_score")),s.get("status"),decimal(s.get("final_score")));
+      row.put("waiver_reason",waiverReason);row.put("waiver_score",waiverScore);
+      row.put("waived",EvaluationWaiverRules.waived(s.get("missing_items"),waiverReason,waiverScore));
+      row.put("final_score",waiverScore!=null?waiverScore:decimal(s.get("final_score")));
+      row.put("error",EvaluationWaiverRules.blocker(s.get("missing_items"),waiverReason,waiverScore));
+      if(row.get("error")==null&&row.get("final_score")==null)row.put("error","缺少有效综合分");
     }catch(BusinessException ex){row.put("summary_id",null);row.put("final_score",null);row.put("error",ex.getMessage());}
     return row;
   }
 
   private List<Map<String,Object>> latestSummary(long employee,String key){
-    return db.queryForList("select id,version,final_score,missing_items from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",employee,key);
+    return db.queryForList("select id,version,status,final_score,missing_items,waiver_reason,waiver_score,revision_override_score from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? order by version desc limit 1",employee,key);
   }
 
   public Map<String,Object> preview(long id){
@@ -145,7 +153,7 @@ public class QuarterlyPerformanceService {
     for(var row:(List<Map<String,Object>>)g.get("members"))if(yes(row.get("participating"))){
       long employee=number(row.get("employee_id"));long summary=number(row.get("summary_id"));
       db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED' and id<>?",employee,key,summary);
-      if(db.update("update score_summary set status='PUBLISHED',published_at=now() where id=? and status='DRAFT'",summary)!=1
+      if(db.update("update score_summary set status='PUBLISHED',final_score=coalesce(waiver_score,final_score),published_at=now() where id=? and status='DRAFT'",summary)!=1
           && db.queryForObject("select count(*) from score_summary where id=? and status='PUBLISHED'",Integer.class,summary)==0)
         throw new BusinessException(409,"季度成绩版本已变化，请重新预览");
       db.update("update quarterly_performance_member set summary_id=?,summary_version=?,final_score=?,rank_no=?,grade=? where group_id=? and employee_id=?",summary,row.get("summary_version"),row.get("final_score"),row.get("rank_no"),row.get("grade"),id,employee);
@@ -171,29 +179,18 @@ public class QuarterlyPerformanceService {
     return id;
   }
 
+  /** 员工端「我的评价」展示季度等级：只读，来源是已发布或历史版本的季度绩效成员行。 */
+  public void decorateSummary(Map<String,Object> row){
+    var grades=db.queryForList("select g.id performance_group_id,g.version performance_version,m.grade performance_grade from quarterly_performance_member m join quarterly_performance_group g on g.id=m.group_id where m.summary_id=? and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1",row.get("id"));
+    if(!grades.isEmpty())row.putAll(grades.get(0));
+  }
+
   public Long groupFor(long employee,String key){
     var rows=db.queryForList("select g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status in ('DRAFT','PUBLISHED') order by g.version desc limit 1",employee,key);
     return rows.isEmpty()?null:number(rows.get(0).get("id"));
   }
 
-  /** 单份季度评价发布后同步绩效名单；全组齐全时按既定比例生成并锁定等级。 */
-  public void syncSummaryPublished(long employee,String key){
-    var rows=db.queryForList("select g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status='DRAFT'",employee,key);
-    if(rows.isEmpty())return;
-    long id=number(rows.get(0).get("id"));lockGroup(id);var g=draft(id);
-    var summary=latestSummary(employee,key);if(summary.isEmpty())return;
-    var s=summary.get(0);
-    db.update("update quarterly_performance_member set summary_id=?,summary_version=?,final_score=? where group_id=? and employee_id=?",s.get("id"),s.get("version"),s.get("final_score"),id,employee);
-    var included=members(id).stream().filter(m->yes(m.get("participating"))).toList();
-    if(included.isEmpty()||included.stream().anyMatch(m->m.get("final_score")==null))return;
-    var distribution=PerformanceGrading.allocate(included.stream().map(m->new PerformanceGrading.Score(number(m.get("employee_id")),(BigDecimal)m.get("final_score"))).toList(),ratios(g));
-    for(var placement:distribution.placements())db.update("update quarterly_performance_member set rank_no=?,grade=? where group_id=? and employee_id=?",placement.rank(),placement.grade(),id,placement.employeeId());
-    var snapshot=new LinkedHashMap<String,Object>();snapshot.put("targets",distribution.targets());snapshot.put("actual",distribution.actual());snapshot.put("tie_expanded",!distribution.targets().equals(distribution.actual()));
-    db.update("update quarterly_performance_group set status='SUPERSEDED' where talent_batch_id=? and quarter_key=? and status='PUBLISHED'",g.get("talent_batch_id"),key);
-    db.update("update quarterly_performance_group set status='PUBLISHED',participant_count=?,distribution_snapshot=cast(? as json),published_at=now() where id=?",included.size(),encode(snapshot),id);
-  }
-
-  /** 季度评价重开：解锁对应季度绩效，允许重新预览与发布。 */
+  /** 单份季度评价发布后的等级同步已收敛到 PerformanceSettlementService，季度不再是特例。 */
   public void unlockForReopen(long employee,String key,String reason){
     var rows=db.queryForList("select distinct g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status='PUBLISHED'",employee,key);
     if(rows.isEmpty())return;

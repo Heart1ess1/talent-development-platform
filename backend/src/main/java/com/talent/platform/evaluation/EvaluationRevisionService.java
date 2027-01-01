@@ -118,16 +118,19 @@ public class EvaluationRevisionService {
   private List<Map<String,Object>> members(Long id){return db.queryForList("select m.*,e.name employee_name,e.employee_no,s.final_score,s.missing_items,s.waiver_reason,s.revision_override_score,s.version,s.component_snapshot,s.quarter_snapshot,(select old.final_score from score_summary old where old.employee_id=m.employee_id and old.summary_type=m.summary_type and old.period_key=m.period_key and old.status='PUBLISHED' order by old.version desc limit 1) old_final_score from evaluation_revision_member m join employee e on e.id=m.employee_id left join score_summary s on s.id=m.summary_id where m.group_id=? order by m.employee_id,m.summary_type,m.period_key",id);}
   @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
   public void publish(Long id,String reviewToken){
-    if(!performance.revisionPerformanceGroups(id).isEmpty())throw new BusinessException(409,"该修订涉及 ABC 绩效，请到月度评价的绩效划分中统一预览和发布");
+    var gradeGroups=performance.revisionPerformanceGroups(id);
     for(Long employee:db.queryForList("select distinct employee_id from evaluation_revision_member where group_id=? order by employee_id",Long.class,id))db.queryForMap("select id from employee where id=? for update",employee);
     requireDraft(id);var fresh=refresh(id);
     if(reviewToken==null||!reviewToken.equals(fresh.get("reviewToken")))throw new BusinessException(409,"评分来源已变化，请刷新并重新核对修订稿");
     for(var row:members(id)){
       if(Arrays.asList(Objects.toString(row.get("missing_items"),"").split(",")).contains("DEFENSE"))throw new BusinessException(400,"请先发布答辩成绩");
       if(row.get("error_message")!=null||row.get("summary_id")==null||row.get("final_score")==null||(!Objects.toString(row.get("missing_items"),"").isBlank()&&(row.get("revision_override_score")==null||Objects.toString(row.get("waiver_reason"),"").isBlank())))throw new BusinessException(400,"关联修订仍有缺失方案或评分，请先完善");
-      db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",row.get("employee_id"),row.get("summary_type"),row.get("period_key"));
-      db.update("update score_summary set status='PUBLISHED',published_at=now() where id=? and status='DRAFT'",row.get("summary_id"));
+      if(gradeGroups.isEmpty())db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",row.get("employee_id"),row.get("summary_type"),row.get("period_key"));
+      if(gradeGroups.isEmpty())db.update("update score_summary set status='PUBLISHED',published_at=now() where id=? and status='DRAFT'",row.get("summary_id"));
     }
+    // 涉及 ABC 绩效时不再要求换页面操作：直接按整月全员统一发布（成绩与等级一起），由其顺带发布本修订组。
+    if(!gradeGroups.isEmpty())for(long gradeGroup:gradeGroups)performance.publish(gradeGroup,String.valueOf(performance.preview(gradeGroup).get("reviewToken")));
+    if(db.queryForObject("select count(*) from evaluation_revision_group where id=? and status='DRAFT'",Integer.class,id)==0)return;
     db.update("update evaluation_revision_group set status='PUBLISHED',published_at=now(),reviewed_generation=generation where id=?",id);
   }
   @Transactional

@@ -98,9 +98,20 @@ public class EvaluationAssignmentController {
   @GetMapping("/reviewers")
   public ApiResponse<List<Map<String,Object>>> reviewers(@RequestParam String component){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.reviewerOptions(component));}
 
+  /** 我的评分任务：月度按 month、季度按 quarter，定性评价任务走同一入口。 */
   @GetMapping("/mine")
-  public ApiResponse<List<Map<String,Object>>> mine(@RequestParam YearMonth month,@RequestParam(required=false)String status,@RequestParam(required=false)String component){
-    permissions.require(Permissions.EVALUATION_SUBMIT);return ApiResponse.ok(service.list(month,component,status,SecurityUtils.current().id(),null));
+  public ApiResponse<List<Map<String,Object>>> mine(
+    @RequestParam(required=false) YearMonth month,
+    @RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,
+    @RequestParam(defaultValue="MONTH") @Pattern(regexp="MONTH|QUARTER") String period,
+    @RequestParam(required=false)String status,@RequestParam(required=false)String component){
+    permissions.require(Permissions.EVALUATION_SUBMIT);
+    if("QUARTER".equals(period)){
+      if(quarter==null)throw new com.talent.platform.common.BusinessException(400,"请选择季度");
+      return ApiResponse.ok(service.quarterList(quarter,component,status,SecurityUtils.current().id(),null));
+    }
+    if(month==null)throw new com.talent.platform.common.BusinessException(400,"请选择月份");
+    return ApiResponse.ok(service.list(month,component,status,SecurityUtils.current().id(),null));
   }
 
   @PostMapping("/generate")

@@ -19,7 +19,9 @@ import java.util.*;
 @Service
 public class EvaluationService {
   /** 八维评分项：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
-  public static final List<String> EIGHT_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "DEFENSE");
+  public static final List<String> BASE_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "DEFENSE");
+  /** 九维口径：定性评价（QUALITATIVE）位于班主任评价之后、答辩成绩之前，只有方案开启 qualitative_enabled 时才参与算分。 */
+  public static final List<String> EVALUATION_COMPONENTS = List.of("EXAM", "TASK", "STATION", "SKILL_MENTOR", "TECH_MANAGER", "AREA_MANAGER", "CLASS_TEACHER", "QUALITATIVE", "DEFENSE");
   private static final Set<String> AUTO_COMPONENTS = Set.of("EXAM", "TASK", "DEFENSE");
   private final JdbcTemplate db;
   private final ObjectMapper json;
@@ -121,7 +123,8 @@ public class EvaluationService {
     if(!old.isEmpty())return schemeById(number(old.get(0).get("scheme_id")).longValue());
     Long batchId=db.queryForObject("select batch_id from employee where id=?",Long.class,employee);
     if(batchId==null)throw new BusinessException(400,"员工未绑定培养批次");
-    var rows=db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='QUARTER' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 order by s.effective_month desc,s.version desc limit 1",batchId,quarterStart(key).atDay(1));
+    // 与月度同口径：板块方案优先，其次回退到不限板块的历史方案。
+    var rows=db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='QUARTER' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 and (s.business_unit_id is null or s.business_unit_id=(select business_unit_id from employee where id=?)) order by (s.business_unit_id is not null) desc, s.effective_month desc,s.version desc limit 1",batchId,quarterStart(key).atDay(1),employee);
     if(rows.isEmpty())throw new BusinessException(400,"该季度没有已发布的季度评分方案");
     return rows.get(0);
   }
@@ -135,8 +138,8 @@ public class EvaluationService {
     YearMonth start=quarterStart(key),end=quarterEnd(key);
     LocalDate from=start.atDay(1),to=end.atEndOfMonth();
     boolean defenseEnabled=bool(scheme.get("defense_enabled"));
-    SourceAggregate exam=examAggregate(employee,from,to,scheme);
-    SourceAggregate task=taskAggregate(employee,from,to,scheme);
+    SourceAggregate exam=examAggregate(employee,scheme,null);
+    SourceAggregate task=taskAggregate(employee,scheme,null);
     Map<String,Object> defense=defenseEnabled?quarterDefense(employee,key):null;
     Map<String,List<Map<String,Object>>> manual=quarterScores(employee,key);
     StationAggregate station=quarterStationAggregate(employee,key,start,end,manual.getOrDefault("STATION",List.of()));
@@ -151,25 +154,31 @@ public class EvaluationService {
     sourceScores.put("SKILL_MENTOR",skillMentor.score());sourceScores.put("TECH_MANAGER",techManager.score());sourceScores.put("AREA_MANAGER",areaManager.score());
     sourceScores.put("CLASS_TEACHER",classTeacher.score());
     sourceScores.put("DEFENSE",defense==null?null:decimal(defense,"score").multiply(maxScore(scheme,"DEFENSE")).divide(decimal(defense,"full_score"),8,RoundingMode.HALF_UP));
+    // 季度定性评价独立取数：只读本季度 task_type='QUARTER' 的提交，不复用任何月度结果。
+    QualitativeScoreService.PeriodScore qualitative=bool(scheme.get("qualitative_enabled"))?QualitativeScoreService.periodScores(db,"QUARTER",key).get(employee):null;
+    BigDecimal qualitativeScore=qualitative==null?null:QualitativeScoreService.balanceFinal(qualitative.raw(),qualitative.classAverage(),decimal(scheme,"qualitative_adjust_k"));
+    sourceScores.put("QUALITATIVE",qualitativeScore);
     List<Map<String,Object>> components=new ArrayList<>();List<String> missing=new ArrayList<>();
     List<EvaluationRules.WeightedScore> weighted=new ArrayList<>();Map<String,BigDecimal> effectiveScores=new LinkedHashMap<>();
-    for(String code:componentsOf(scheme)){
-      boolean enabled=bool(scheme.get(code.toLowerCase(Locale.ROOT)+"_enabled"));
-      BigDecimal weight=decimal(scheme,code.toLowerCase(Locale.ROOT)+"_weight");
-      BigDecimal fullScore=maxScore(scheme,code);
-      BigDecimal source=sourceScores.get(code);
-      BigDecimal normalized=source==null?null:source.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
-      BigDecimal contribution=enabled&&normalized!=null?normalized.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP):null;
-      if(enabled&&source==null)missing.add(code);
-      weighted.add(new EvaluationRules.WeightedScore(enabled,weight,normalized));
+    for(ComponentScore component:componentScores(componentsOf(scheme),scheme,sourceScores,missing)){
+      String code=component.code();BigDecimal source=component.score();
+      weighted.add(new EvaluationRules.WeightedScore(component.enabled(),component.weight(),component.normalized()));
       effectiveScores.put(code,source);
       var item=new LinkedHashMap<String,Object>();
-      item.put("code",code);item.put("enabled",enabled);item.put("weight",weight);item.put("fullScore",fullScore);
-      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("normalizedScore",normalized==null?null:normalized.setScale(2,RoundingMode.HALF_UP));
-      item.put("weightedScore",contribution==null?null:contribution.setScale(2,RoundingMode.HALF_UP));
-      item.put("status",!enabled?"DISABLED":source==null?"PENDING":"SUBMITTED");
-      if("EXAM".equals(code))item.put("breakdown",exam.items());
-      if("TASK".equals(code))item.put("breakdown",task.items());
+      item.put("code",code);item.put("enabled",component.enabled());item.put("weight",component.weight());item.put("fullScore",component.fullScore());
+      item.put("sourceType",AUTO_COMPONENTS.contains(code)?"AUTO":"MANUAL");item.put("sourceScore",source);item.put("effectiveScore",source);item.put("normalizedScore",component.normalized()==null?null:component.normalized().setScale(2,RoundingMode.HALF_UP));
+      item.put("weightedScore",component.contribution()==null?null:component.contribution().setScale(2,RoundingMode.HALF_UP));
+      item.put("status",!component.enabled()?"DISABLED":source==null?"PENDING":"SUBMITTED");
+      if("EXAM".equals(code)){
+        item.put("breakdown",exam.items());
+        // 维度启用但方案一场考试都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!exam.configured())item.put("missingReason","方案未选择考试场次，考试成绩不计入综合分");
+      }
+      if("TASK".equals(code)){
+        item.put("breakdown",task.items());
+        // 维度启用但方案一个任务都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!task.configured())item.put("missingReason","方案未选择任务成果，任务成绩不计入综合分");
+      }
       if("DEFENSE".equals(code)){
         item.put("breakdown",defense==null?List.of():List.of(quarterDefenseItem(defense)));
         if(defense==null)item.put("missingReason","本季度答辩成绩尚未发布");
@@ -181,6 +190,7 @@ public class EvaluationService {
         String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
         if(!names.isBlank())item.put("evaluatorName",names);
       }
+      if("QUALITATIVE".equals(code))putQualitativeDetail(item,qualitative,qualitativeScore,scheme);
       components.add(item);
     }
     BigDecimal bonusCap=cap(scheme,"quarter_bonus_cap"),deductionCap=cap(scheme,"quarter_deduction_cap");
@@ -210,7 +220,7 @@ public class EvaluationService {
   }
   private void updateQuarter(Long id,Map<String,Object> scheme,QuarterCalculation value,Long group){
     Map<String,BigDecimal> scores=value.scores();
-    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,qualitative_score=?,defense_score=?,bonus=?,deduction=?,final_score=coalesce(revision_override_score,?),missing_items=?,quarter_snapshot=cast(? as json),revision_group_id=?,generated_at=now() where id=? and status='DRAFT'",scheme.get("id"),scores.get("EXAM"),scores.get("TASK"),scores.get("MENTOR"),scores.get("STATION"),scores.get("TRAINING"),scores.get("SKILL_MENTOR"),scores.get("TECH_MANAGER"),scores.get("AREA_MANAGER"),scores.get("CLASS_TEACHER"),scores.get("QUALITATIVE"),value.defenseScore(),value.bonus(),value.deduction(),value.finalScore(),String.join(",",value.missing()),value.snapshot(),group,id);
   }
   @Transactional public void refreshQuarterDraft(Long id){
     var row=db.queryForMap("select * from score_summary where id=? and summary_type='QUARTER' and status='DRAFT'",id);var scheme=requireEightDimensionSchemeById(number(row.get("scheme_id")).longValue());Long group=row.get("revision_group_id")==null?null:number(row.get("revision_group_id")).longValue();
@@ -243,15 +253,17 @@ public class EvaluationService {
     if(!published.isEmpty())return schemeById(((Number)published.get(0).get("scheme_id")).longValue());
     Long batchId = db.queryForObject("select batch_id from employee where id=?", Long.class, employeeId);
     if (batchId == null) throw new BusinessException(400, "员工未绑定培养批次");
-    var rows = db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='MONTH' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 order by s.effective_month desc,s.version desc limit 1", batchId, month.atDay(1));
+    // 板块方案优先：同批次同期间可能存在城轨 / 机车两个板块各一份方案，按员工所属板块取自己那份；
+    // 没有板块方案时回退到 business_unit_id 为空的历史方案（不限板块）。
+    var rows = db.queryForList("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.batch_id=? and s.period_type='MONTH' and s.status in ('PUBLISHED','RETIRED') and s.effective_month<=? and s.dimension_version>=2 and (s.business_unit_id is null or s.business_unit_id=(select business_unit_id from employee where id=?)) order by (s.business_unit_id is not null) desc, s.effective_month desc, s.version desc limit 1", batchId, month.atDay(1), employeeId);
     if (rows.isEmpty()) throw new BusinessException(400, "该月份没有已发布的评分方案");
     return rows.get(0);
   }
 
   public Map<String,Object> schemeById(Long id) { return db.queryForMap("select s.*,t.name template_name from score_scheme s left join evaluation_template t on t.id=s.template_id where s.id=?", id); }
 
-  /** 评价只使用八维口径：考试成绩、任务成果、站长评价、技能导师评价、技管老师评价、区域经理评价、班主任评价、答辩成绩。 */
-  public static List<String> componentsOf(Map<String,Object> scheme){return EIGHT_COMPONENTS;}
+  /** 维度清单按 `<code>_enabled` 约定取：定性评价未启用的旧方案仍只走八维，快照与分数与改造前逐字一致。 */
+  public static List<String> componentsOf(Map<String,Object> scheme){return bool(scheme.get("qualitative_enabled"))?EVALUATION_COMPONENTS:BASE_COMPONENTS;}
   /** 旧六维方案只保留历史快照，不再参与新的评分写入与重开重算。 */
   private static void requireEightDimensionScheme(Map<String,Object> scheme){Object version=scheme.get("dimension_version");if(version instanceof Number value&&value.intValue()<2)throw new BusinessException(400,"旧六维方案不可再用于评分，请使用八维模板重新应用并发布后再操作");}
   /** 已存在草稿的刷新/发布同样不允许沿用旧六维方案。 */
@@ -261,7 +273,7 @@ public class EvaluationService {
     return scheme;
   }
 
-  public static boolean supports(String component){return EIGHT_COMPONENTS.contains(component);}
+  public static boolean supports(String component){return EVALUATION_COMPONENTS.contains(component);}
 
   public BigDecimal componentMaxScore(Long employeeId,YearMonth month,String component) {
     if(!supports(component))throw new BusinessException(400,"不支持的评分项");
@@ -279,15 +291,15 @@ public class EvaluationService {
     }
     Integer version = nextOrDraftVersion(employeeId, "MONTH", month.toString());
     Map<String,BigDecimal> scores = calculation.scores();
-    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,skill_mentor_score,tech_manager_score,area_manager_score,class_teacher_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
-      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
+    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,exam_score,task_score,mentor_score,station_score,training_score,skill_mentor_score,tech_manager_score,area_manager_score,class_teacher_score,qualitative_score,defense_score,bonus,deduction,component_snapshot,final_score,missing_items,reopen_reason) values(?,'MONTH',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,cast(? as json),?,?,?)",
+      employeeId, month.toString(), version, scheme.get("id"), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("QUALITATIVE"), scores.get("DEFENSE"), calculation.bonus(), calculation.deduction(), calculation.snapshot(), calculation.finalScore(), String.join(",", calculation.missing()), reopenReason);
     return db.queryForObject("select last_insert_id()", Long.class);
   }
 
   private void updateMonthly(Long id, MonthlyCalculation c) {
     Map<String,BigDecimal> scores = c.scores();
-    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
-      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
+    db.update("update score_summary set scheme_id=?,exam_score=?,task_score=?,mentor_score=?,station_score=?,training_score=?,skill_mentor_score=?,tech_manager_score=?,area_manager_score=?,class_teacher_score=?,qualitative_score=?,defense_score=?,bonus=?,deduction=?,component_snapshot=cast(? as json),final_score=?,missing_items=?,generated_at=now() where id=? and status='DRAFT'",
+      c.schemeId(), scores.get("EXAM"), scores.get("TASK"), scores.get("MENTOR"), scores.get("STATION"), scores.get("TRAINING"), scores.get("SKILL_MENTOR"), scores.get("TECH_MANAGER"), scores.get("AREA_MANAGER"), scores.get("CLASS_TEACHER"), scores.get("QUALITATIVE"), scores.get("DEFENSE"), c.bonus(), c.deduction(), c.snapshot(), c.finalScore(), String.join(",", c.missing()), id);
   }
 
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme) {
@@ -302,8 +314,8 @@ public class EvaluationService {
 
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme,SourceMove move) {
     LocalDate start = month.atDay(1), end = month.atEndOfMonth();
-    SourceAggregate exam = examAggregate(employeeId,start,scheme,move);
-    SourceAggregate task = taskAggregate(employeeId,start,end,scheme,move);
+    SourceAggregate exam = examAggregate(employeeId,scheme,move);
+    SourceAggregate task = taskAggregate(employeeId,scheme,move);
     boolean taskDefense="TASK_MONTH_V1".equals(scheme.get("monthly_rule_version"));
     var defenseRows=db.queryForList("select d.score,d.full_score,t.name task_name,t.id task_id,t.period_month,d.version,d.id source_id from defense_result d join defense_task t on t.id=d.task_id join defense_task_participant p on p.task_id=t.id and p.employee_id=d.employee_id and p.active_flag=1 where d.employee_id=? and t.period_month=? and d.status='PUBLISHED' and t.status in ('ACTIVE','ENDED')",employeeId,start);
     if(!taskDefense)defenseRows=db.queryForList("select score,full_score,id source_id,version from defense_result where employee_id=? and period_month=? and task_id is null and session_id is null and status='PUBLISHED'",employeeId,start);
@@ -322,32 +334,49 @@ public class EvaluationService {
     sourceScores.put("STATION",station.score());
     sourceScores.put("SKILL_MENTOR",skillMentor.score()); sourceScores.put("TECH_MANAGER",techManager.score()); sourceScores.put("AREA_MANAGER",areaManager.score());
     sourceScores.put("CLASS_TEACHER",classTeacher.score());
+    // 定性评价（第九维）：raw 取已提交评分人的平均，再按所属板块均值做 k 平衡，最终得分才能进综合分。
+    QualitativeScoreService.PeriodScore qualitative=bool(scheme.get("qualitative_enabled"))?QualitativeScoreService.periodScores(db,"MONTH",start).get(employeeId):null;
+    BigDecimal qualitativeScore=qualitative==null?null:QualitativeScoreService.balanceFinal(qualitative.raw(),qualitative.classAverage(),decimal(scheme,"qualitative_adjust_k"));
+    sourceScores.put("QUALITATIVE",qualitativeScore);
 
     Set<String> personalComponents=new HashSet<>();for(var opportunity:db.queryForList("select distinct t.component_type from submission_opportunity o join evaluation_rating_task t on t.id=o.resource_id where o.resource_type='EVALUATION' and o.participant_id=? and o.status='ACTIVE' and o.starts_at<=now() and o.ends_at>now() and t.employee_id=? and t.period_month=?",SecurityUtils.current().id(),employeeId,start))personalComponents.add(opportunity.get("component_type").toString());
     List<Map<String,Object>> components = new ArrayList<>();
     List<String> missing = new ArrayList<>();
     List<EvaluationRules.WeightedScore> weightedScores = new ArrayList<>();
     Map<String,BigDecimal> effectiveScores = new LinkedHashMap<>();
+    Map<String,BigDecimal> effectiveInput = new LinkedHashMap<>();
+    Map<String,BigDecimal> overrideByCode = new HashMap<>();
+    List<String> codes = new ArrayList<>();
     for (String code : componentsOf(scheme)) {
       if("DEFENSE".equals(code)&&!taskDefense&&"QUARTER".equals(scheme.get("defense_scope")))continue;
-      boolean enabled = bool(scheme.get(code.toLowerCase() + "_enabled"));
-      BigDecimal weight = decimal(scheme, code.toLowerCase() + "_weight");
-      BigDecimal fullScore = maxScore(scheme,code);
-      BigDecimal source = sourceScores.get(code);
       Map<String,Object> override = overrides.get(code);
       BigDecimal overrideScore = override == null || ("DEFENSE".equals(code)&&taskDefense) ? null : decimal(override, "override_score");
-      BigDecimal effective = overrideScore != null ? overrideScore : source;
-      BigDecimal normalized = effective == null ? null : effective.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
-      BigDecimal contribution = enabled && normalized != null ? normalized.multiply(weight).divide(new BigDecimal("100"), 8, RoundingMode.HALF_UP) : null;
-      if (enabled && effective == null) missing.add(code);
-      weightedScores.add(new EvaluationRules.WeightedScore(enabled,weight,normalized));
+      overrideByCode.put(code, overrideScore);
+      effectiveInput.put(code, overrideScore != null ? overrideScore : sourceScores.get(code));
+      codes.add(code);
+    }
+    for (ComponentScore component : componentScores(codes,scheme,effectiveInput,missing)) {
+      String code = component.code();
+      BigDecimal source = sourceScores.get(code);
+      BigDecimal overrideScore = overrideByCode.get(code);
+      BigDecimal effective = component.score();
+      Map<String,Object> override = overrides.get(code);
+      weightedScores.add(new EvaluationRules.WeightedScore(component.enabled(),component.weight(),component.normalized()));
       effectiveScores.put(code, effective);
       Map<String,Object> item = new LinkedHashMap<>();
-      item.put("personalOpportunity",personalComponents.contains(code)); item.put("code", code); item.put("enabled", enabled); item.put("weight", weight); item.put("fullScore", fullScore); item.put("sourceType", AUTO_COMPONENTS.contains(code) ? "AUTO" : "MANUAL");
-      item.put("sourceScore", source); item.put("overrideScore", overrideScore); item.put("effectiveScore", effective); item.put("weightedScore", contribution == null ? null : contribution.setScale(2, RoundingMode.HALF_UP));
-      item.put("status", !enabled ? "DISABLED" : effective == null ? "PENDING" : overrideScore != null ? "OVERRIDDEN" : AUTO_COMPONENTS.contains(code) ? "AUTOMATIC" : "SUBMITTED");
-      if("EXAM".equals(code))item.put("breakdown",exam.items());
-      if("TASK".equals(code))item.put("breakdown",task.items());
+      item.put("personalOpportunity",personalComponents.contains(code)); item.put("code", code); item.put("enabled", component.enabled()); item.put("weight", component.weight()); item.put("fullScore", component.fullScore()); item.put("sourceType", AUTO_COMPONENTS.contains(code) ? "AUTO" : "MANUAL");
+      item.put("sourceScore", source); item.put("overrideScore", overrideScore); item.put("effectiveScore", effective); item.put("weightedScore", component.contribution() == null ? null : component.contribution().setScale(2, RoundingMode.HALF_UP));
+      item.put("status", !component.enabled() ? "DISABLED" : effective == null ? "PENDING" : overrideScore != null ? "OVERRIDDEN" : AUTO_COMPONENTS.contains(code) ? "AUTOMATIC" : "SUBMITTED");
+      if("EXAM".equals(code)){
+        item.put("breakdown",exam.items());
+        // 维度启用但方案一场考试都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!exam.configured())item.put("missingReason","方案未选择考试场次，考试成绩不计入综合分");
+      }
+      if("TASK".equals(code)){
+        item.put("breakdown",task.items());
+        // 维度启用但方案一个任务都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!task.configured())item.put("missingReason","方案未选择任务成果，任务成绩不计入综合分");
+      }
       if("DEFENSE".equals(code)){
         item.put("breakdown",defenseRows.stream().map(row->{var value=new LinkedHashMap<String,Object>();value.put("taskName",row.get("task_name"));value.put("taskId",row.get("task_id"));value.put("month",month.toString());value.put("status","PUBLISHED");value.put("version",row.get("version"));value.put("sourceId",row.get("source_id"));value.put("score",row.get("score"));value.put("fullScore",row.get("full_score"));return value;}).toList());
         if(defenseRows.isEmpty()){
@@ -355,7 +384,7 @@ public class EvaluationService {
           String reason=assignment.isEmpty()?"当月未创建答辩任务":db.queryForObject("select count(*) from defense_task_participant where employee_id=? and period_month=? and active_flag=1",Integer.class,employeeId,start)==0?"员工尚未分配答辩任务":number(assignment.get(0).get("entered")).intValue()==0?"答辩成绩未录入":"答辩成绩尚未发布";
           item.put("missingReason",reason);
         }
-        item.put("recordedButDisabled",!enabled&&!defenseRows.isEmpty());
+        item.put("recordedButDisabled",!component.enabled()&&!defenseRows.isEmpty());
       }
       ManualAggregate manualAggregate=switch(code){case "SKILL_MENTOR"->skillMentor;case "TECH_MANAGER"->techManager;case "AREA_MANAGER"->areaManager;case "CLASS_TEACHER"->classTeacher;default->null;};
       if("STATION".equals(code)){item.put("breakdown",station.entries());item.put("aggregationMode",station.mode());item.put("submittedCount",station.submitted());item.put("requiredCount",station.required());}
@@ -364,6 +393,7 @@ public class EvaluationService {
         String names=manualAggregate.entries().stream().map(x->Objects.toString(x.get("evaluatorName"),"")).filter(x->!x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、"));
         if(!names.isBlank())item.put("evaluatorName",names);
       }
+      if("QUALITATIVE".equals(code))putQualitativeDetail(item,qualitative,qualitativeScore,scheme);
       if (override != null) { item.put("overrideReason", override.get("reason")); item.put("overrideBy", override.get("operator_name")); item.put("overrideAt", override.get("updated_at")); }
       components.add(item);
     }
@@ -393,69 +423,51 @@ public class EvaluationService {
     return result;
   }
 
-  SourceAggregate examAggregate(Long employeeId,LocalDate month,Map<String,Object> scheme,SourceMove move){
-    Long moved=move!=null&&"EXAM".equals(move.type())?move.resource():null;
-    LocalDate target=moved==null?null:YearMonth.from(move.endsAt()).atDay(1);
-    var rows=new ArrayList<Map<String,Object>>(db.queryForList("""
-      select 'PLAN' source_kind,p.id source_id,p.name source_name,
-        coalesce((select max(a.total_score*100/nullif(coalesce(
-          (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
-          (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
-          from exam_attempt a where a.plan_id=p.id and a.employee_id=ea.employee_id and a.published=true),
-          case when (case when p.id=? then ? else coalesce(ea.window_ends_at,p.ends_at) end)<now() and not exists(select 1 from exam_attempt x where x.plan_id=p.id and x.employee_id=ea.employee_id) then 0 else null end) score_percent
-      from exam_assignment ea join exam_plan p on p.id=ea.plan_id
-      where ea.employee_id=? and p.status='PUBLISHED' and (case when p.id=? then ? else coalesce(ea.score_month,p.score_month) end)=?
-      order by p.starts_at,p.id
-      """,moved,moved==null?null:move.endsAt(),employeeId,moved,target,month));
-    rows.addAll(legacyExamRows("x.score_month=?",List.of(employeeId,month)));
-    return automaticAggregate(rows,scheme,"EXAM");
-  }
-
-  /** 历史导入考试没有参考人安排，成绩直接来自 legacy_exam_result；已撤销批次与撤销版本不参与计分。 */
-  private List<Map<String,Object>> legacyExamRows(String periodCondition,List<Object> args){
-    return db.queryForList("""
-      select 'LEGACY' source_kind,x.id source_id,x.name source_name,
-        max(coalesce(r.score,0)*100/nullif(x.max_score,0)) score_percent
-      from legacy_exam_result r join legacy_exam x on x.id=r.exam_id
-      join history_import_batch b on b.id=r.batch_id
-      where r.employee_id=? and r.active=true and x.active=true and b.status='PUBLISHED' and %s
-      group by x.id,x.name
-      order by x.id
-      """.formatted(periodCondition),args.toArray());
-  }
-
-  private SourceAggregate taskAggregate(Long employeeId,LocalDate start,LocalDate end,Map<String,Object> scheme,SourceMove move){
+  /**
+   * 任务成果维度取数：与考试同口径，只看方案快照 `score_scheme_source_weight` 里勾选的任务成果，
+   * **与任务落在哪个月无关**。勾选的任务视为必须完成：没有已通过提交且截止时间已过的按 0 分计入并标注；
+   * 未勾选的任务即使有成绩也不参与，也不产生缺项，更不会参与权重兜底。
+   */
+  private SourceAggregate taskAggregate(Long employeeId,Map<String,Object> scheme,SourceMove move){
     Long moved=move!=null&&"TASK".equals(move.type())?move.resource():null;
-    LocalDate target=moved==null?null:YearMonth.from(move.endsAt()).atDay(1);
+    LocalDateTime movedEnds=move==null?null:move.endsAt();
     var rows=db.queryForList("""
       select 'TASK' source_kind,t.id source_id,t.title source_name,
-        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' and (? is null or t.id<>?) then 0 else null end) score_percent,
+        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),
+          case when (case when t.id=? then ? else t.deadline end)<now() then 0 end) score_percent,
+        case when exists(select 1 from task_submission s where s.assignment_id=a.id and s.status='APPROVED') then 0
+          when (case when t.id=? then ? else t.deadline end)<now() then 1 else 0 end absent,
         a.status source_status
-      from task_assignment a join challenge_task t on t.id=a.task_id
-      where a.employee_id=? and (case when t.id=? then ? else coalesce(a.score_month,date(t.deadline)) end) between ? and ?
+      from challenge_task t
+      join score_scheme_source_weight w on w.scheme_id=? and w.component_type='TASK' and w.source_kind='TASK' and w.source_id=t.id
+      left join task_assignment a on a.task_id=t.id and a.employee_id=?
       order by t.deadline,t.id
-      """,moved,moved,employeeId,moved,target,start,end);
+      """,moved,movedEnds,moved,movedEnds,scheme.get("id"),employeeId);
     return automaticAggregate(rows,scheme,"TASK");
   }
 
   private SourceAggregate automaticAggregate(List<Map<String,Object>> rows,Map<String,Object> scheme,String component){
-    Map<String,BigDecimal> configured=new LinkedHashMap<>();
-    for(var row:db.queryForList("select source_kind,source_id,weight from score_scheme_source_weight where scheme_id=? and component_type=?",scheme.get("id"),component))
-      configured.put(sourceCode(row),decimal(row,"weight"));
+    Map<String,BigDecimal> configured=configuredSources(scheme,component);
     var sources=rows.stream().map(row->new EvaluationRules.SourceScore(sourceCode(row),decimal(row,"score_percent"))).toList();
-    var weighted=EvaluationRules.allocateSourceWeights(sources,configured);
+    var weighted=EvaluationRules.weightedConfiguredSources(sources,configured);
     Map<String,EvaluationRules.WeightedSource> byCode=new LinkedHashMap<>();
     weighted.forEach(item->byCode.put(item.sourceCode(),item));
     var items=new ArrayList<Map<String,Object>>();
     for(var row:rows){
-      String code=sourceCode(row);var value=byCode.get(code);var item=new LinkedHashMap<String,Object>();
+      String code=sourceCode(row);var value=byCode.get(code);
+      // 未勾选的来源不参与计分，也不进明细（查询已按方案勾选过滤，这里是防御性跳过）。
+      if(value==null)continue;
+      var item=new LinkedHashMap<String,Object>();
+      boolean absent=row.get("absent") instanceof Number flag&&flag.intValue()==1;
       item.put("sourceCode",code);item.put("sourceKind",row.get("source_kind"));item.put("sourceId",number(row.get("source_id")));
       item.put("name",row.get("source_name"));item.put("scorePercent",value.scorePercent());item.put("weight",value.weight().setScale(2,RoundingMode.HALF_UP));
       item.put("contribution",value.contribution()==null?null:value.contribution().setScale(2,RoundingMode.HALF_UP));
-      item.put("status",value.weight().compareTo(BigDecimal.ZERO)==0?"IGNORED":value.scorePercent()==null?"PENDING":"READY");items.add(item);
+      item.put("status",absent?"ABSENT":value.weight().compareTo(BigDecimal.ZERO)==0?"IGNORED":value.scorePercent()==null?"PENDING":"READY");
+      if(absent)item.put("note","EXAM".equals(component)?"缺考，按 0 分计入":"未提交，按 0 分计入");
+      items.add(item);
     }
     BigDecimal percent=EvaluationRules.weightedSourceScore(weighted);
-    return new SourceAggregate(scalePercent(percent,maxScore(scheme,component)),items);
+    return new SourceAggregate(scalePercent(percent,maxScore(scheme,component)),items,!configured.isEmpty());
   }
 
   /** 明细来源编码：考试区分 PLAN/LEGACY，任务固定 TASK，保证不同来源的 id 撞号时不会互相覆盖权重。 */
@@ -669,33 +681,101 @@ public class EvaluationService {
     return rows.isEmpty()?null:rows.get(0);
   }
   private Map<String,Object> quarterDefenseItem(Map<String,Object> row){var value=new LinkedHashMap<String,Object>();value.put("sourceId",row.get("id"));value.put("sessionId",row.get("session_id"));value.put("stageNo",row.get("stage_no"));value.put("version",row.get("version"));value.put("score",row.get("score"));value.put("fullScore",row.get("full_score"));value.put("status","PUBLISHED");return value;}
-  private SourceAggregate examAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
+  /**
+   * 考试维度取数：只看方案快照 `score_scheme_source_weight` 里勾选了哪几场考试，**与考试落在哪个月无关**。
+   * 勾选的场次视为必须参加：员工没有有效成绩（无安排 / 无答卷 / 未交卷）且考试已结束的，按缺考记 0 分并在明细标注；
+   * 未勾选的考试即使有成绩也不参与，也不会产生缺考。
+   */
+  SourceAggregate examAggregate(Long employeeId,Map<String,Object> scheme,SourceMove move){
+    Long moved=move!=null&&"EXAM".equals(move.type())?move.resource():null;
+    LocalDateTime movedEnds=move==null?null:move.endsAt();
     var rows=new ArrayList<Map<String,Object>>(db.queryForList("""
-      select 'PLAN' source_kind,p.id source_id,p.name source_name,
-        coalesce((select max(a.total_score*100/nullif(coalesce(
-          (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
-          (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
-          from exam_attempt a where a.plan_id=p.id and a.employee_id=ea.employee_id and a.published=true),
-          case when coalesce(ea.window_ends_at,p.ends_at)<now() and not exists(select 1 from exam_attempt x where x.plan_id=p.id and x.employee_id=ea.employee_id) then 0 else null end) score_percent
-      from exam_assignment ea join exam_plan p on p.id=ea.plan_id
-      where ea.employee_id=? and p.status='PUBLISHED' and coalesce(ea.score_month,p.score_month) between ? and ?
-      order by p.starts_at,p.id
-      """,employeeId,from,to));
-    rows.addAll(legacyExamRows("x.score_month between ? and ?",List.of(employeeId,from,to)));
+      select source_kind,source_id,source_name,score_percent,case when attempt_count=0 and ended=1 then 1 else 0 end absent from (
+        select 'PLAN' source_kind,p.id source_id,p.name source_name,
+          coalesce((select max(a.total_score*100/nullif(coalesce(
+            (select sum(aq.score) from exam_attempt_question aq where aq.attempt_id=a.id),
+            (select sum(pq.score) from exam_paper_question pq where pq.paper_id=p.paper_id)),0))
+            from exam_attempt a where a.plan_id=p.id and a.employee_id=ea.employee_id and a.published=true),
+            case when (case when p.id=? then ? else coalesce(ea.window_ends_at,p.ends_at) end)<now() and not exists(select 1 from exam_attempt x where x.plan_id=p.id and x.employee_id=ea.employee_id) then 0 end) score_percent,
+          (select count(*) from exam_attempt a where a.plan_id=p.id and a.employee_id=ea.employee_id and a.published=true) attempt_count,
+          case when (case when p.id=? then ? else coalesce(ea.window_ends_at,p.ends_at) end)<now() then 1 else 0 end ended
+        from exam_plan p
+        join score_scheme_source_weight w on w.scheme_id=? and w.component_type='EXAM' and w.source_kind='PLAN' and w.source_id=p.id
+        left join exam_assignment ea on ea.plan_id=p.id and ea.employee_id=?
+        where p.status='PUBLISHED'
+      ) t order by source_id
+      """,moved,movedEnds,moved,movedEnds,scheme.get("id"),employeeId));
+    rows.addAll(legacyExamRows(employeeId,scheme));
     return automaticAggregate(rows,scheme,"EXAM");
   }
-  private SourceAggregate taskAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
-    var rows=db.queryForList("""
-      select 'TASK' source_kind,t.id source_id,t.title source_name,
-        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' then 0 else null end) score_percent,
-        a.status source_status
-      from task_assignment a join challenge_task t on t.id=a.task_id
-      where a.employee_id=? and coalesce(a.score_month,date(t.deadline)) between ? and ?
-      order by t.deadline,t.id
-      """,employeeId,from,to);
-    return automaticAggregate(rows,scheme,"TASK");
+
+  /** 方案（模板应用后的快照）为某个维度勾选的来源及其内部权重。 */
+  private Map<String,BigDecimal> configuredSources(Map<String,Object> scheme,String component){
+    Map<String,BigDecimal> configured=new LinkedHashMap<>();
+    for(var row:db.queryForList("select source_kind,source_id,weight from score_scheme_source_weight where scheme_id=? and component_type=?",scheme.get("id"),component))
+      configured.put(sourceCode(row),decimal(row,"weight"));
+    return configured;
   }
-  private BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase()+"_max_score");return value==null?new BigDecimal("100"):value;}
+
+  /**
+   * 历史导入考试没有参考人安排，成绩直接来自 legacy_exam_result；已撤销批次与撤销版本不参与计分。
+   * 勾选过但查无成绩且考试日期已过的场次按缺考记 0（未勾选的考试不会进入这里）。
+   */
+  private List<Map<String,Object>> legacyExamRows(Long employeeId,Map<String,Object> scheme){
+    return db.queryForList("""
+      select 'LEGACY' source_kind,x.id source_id,x.name source_name,
+        coalesce(max(case when b.status='PUBLISHED' then coalesce(r.score,0)*100/nullif(x.max_score,0) end),
+          case when x.exam_date<curdate() then 0 end) score_percent,
+        case when max(case when b.status='PUBLISHED' then r.id end) is null and x.exam_date<curdate() then 1 else 0 end absent
+      from legacy_exam x
+      join score_scheme_source_weight w on w.scheme_id=? and w.component_type='EXAM' and w.source_kind='LEGACY' and w.source_id=x.id
+      left join legacy_exam_result r on r.exam_id=x.id and r.employee_id=? and r.active=true
+      left join history_import_batch b on b.id=r.batch_id
+      where x.active=true
+      group by x.id,x.name,x.exam_date
+      order by x.id
+      """,scheme.get("id"),employeeId);
+  }
+  private static BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase(Locale.ROOT)+"_max_score");return value==null?new BigDecimal("100"):value;}
+
+  /**
+   * 定性维度的来源明细只放聚合口径（raw、板块均值、样本数、k、平衡后得分、提交进度），
+   * 各评分人的四维明细走 /evaluation/qualitative/detail 且默认只返回本人那一条。
+   */
+  private void putQualitativeDetail(Map<String,Object> item,QualitativeScoreService.PeriodScore score,BigDecimal finalScore,Map<String,Object> scheme){
+    if(score==null)return;
+    item.put("rawScore",score.raw());
+    item.put("classAverage",score.classAverage());
+    item.put("sampleCount",score.sampleCount());
+    item.put("adjustK",decimal(scheme,"qualitative_adjust_k"));
+    item.put("balancedScore",finalScore);
+    item.put("businessUnitId",score.businessUnitId());
+    item.put("businessUnitName",QualitativeScoreService.unitLabel(score));
+    item.put("submittedCount",score.submitted());
+    item.put("requiredCount",score.required());
+    item.put("pendingCount",Math.max(score.required()-score.submitted(),0));
+    if(score.raw()==null)item.put("missingReason",score.required()==0?"系统未匹配到定性评价评分人，请在“评分人例外”中补充评分人":"定性评价尚无评分人提交");
+  }
+
+  /** 单个维度的算分结果：取值只依赖 `<code>_enabled/_weight/_max_score` 命名约定，不为具体维度写特例。 */
+  record ComponentScore(String code,boolean enabled,BigDecimal weight,BigDecimal fullScore,BigDecimal score,BigDecimal normalized,BigDecimal contribution) {}
+
+  /** 维度算分（月度与季度共用）：只遍历传入的维度，未启用的维度既不产生贡献也不计入缺项。 */
+  static List<ComponentScore> componentScores(List<String> codes,Map<String,Object> scheme,Map<String,BigDecimal> scores,List<String> missing){
+    List<ComponentScore> result=new ArrayList<>();
+    for(String code:codes){
+      String prefix=code.toLowerCase(Locale.ROOT);
+      boolean enabled=bool(scheme.get(prefix+"_enabled"));
+      BigDecimal weight=decimal(scheme,prefix+"_weight");
+      BigDecimal fullScore=maxScore(scheme,code);
+      BigDecimal score=scores.get(code);
+      BigDecimal normalized=score==null?null:score.multiply(new BigDecimal("100")).divide(fullScore,8,RoundingMode.HALF_UP);
+      BigDecimal contribution=enabled&&normalized!=null?normalized.multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP):null;
+      if(enabled&&score==null)missing.add(code);
+      result.add(new ComponentScore(code,enabled,weight,fullScore,score,normalized,contribution));
+    }
+    return result;
+  }
   private BigDecimal scalePercent(BigDecimal percent,BigDecimal fullScore){return percent==null?null:percent.multiply(fullScore).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP);}
   static BigDecimal decimal(Map<String,Object> row, String key) { Object value = row.get(key); return value == null ? null : new BigDecimal(String.valueOf(value)); }
   private static Number number(Object value) { return (Number)value; }
@@ -704,7 +784,8 @@ public class EvaluationService {
 
   record StationPeriod(Long stationId,String name,long days) {}
   private record ReviewerPlan(boolean explicit,Map<Long,String> reviewers) {}
-  record SourceAggregate(BigDecimal score,List<Map<String,Object>> items) {}
+  /** configured 表示方案里为这个自动维度勾选了至少一个来源（如考试场次），用于区分“未配置”与“未出分”。 */
+  record SourceAggregate(BigDecimal score,List<Map<String,Object>> items,boolean configured) {}
   private record ManualAggregate(BigDecimal score,BigDecimal partialScore,List<Map<String,Object>> entries,int required,int submitted) {}
   private record StationAggregate(BigDecimal score,List<Map<String,Object>> entries,String mode,int required,int submitted) {}
   private record MonthlyCalculation(Long schemeId, Map<String,Object> detail, Map<String,BigDecimal> scores, BigDecimal bonus, BigDecimal deduction, BigDecimal finalScore, List<String> missing, String snapshot) {}

@@ -61,7 +61,7 @@ class EvaluationAutomationIntegrationTest {
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
   @Test void applyPublishesImmediatelyAndGeneratesDraftsAndTasksIdempotently(){
-    long schemeId=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true)).data();
+    long schemeId=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,null,null)).data();
     assertThat(db.queryForObject("select status from score_scheme where id=?",String.class,schemeId)).isEqualTo("PUBLISHED");
     assertThat(drafts("MONTH",month.toString())).isEqualTo(1);
     assertThat(tasks()).isEqualTo(1);
@@ -70,7 +70,7 @@ class EvaluationAutomationIntegrationTest {
     evaluation.generateMonth(month);
     assertThat(drafts("MONTH",month.toString())).isEqualTo(1);
     assertThat(tasks()).isEqualTo(1);
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,null,null));
     assertThat(drafts("MONTH",month.toString())).isEqualTo(1);
     assertThat(tasks()).isEqualTo(1);
   }

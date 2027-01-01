@@ -136,18 +136,23 @@ public class EmployeePortraitService {
   }
 
   public PageResult<Evaluation> evaluations(long employeeId,String type,int page,int size){return evaluations(employeeId,type,page,size,null,null);}
+  /** 画像评价记录：月度与季度共用同一套字段与可见性（本人只看已发布，管理端按数据范围看全部非作废）。 */
   public PageResult<Evaluation> evaluations(long employeeId,String type,int page,int size,LocalDate dateFrom,LocalDate dateTo){
-    requireDateRange(dateFrom,dateTo);int limit=limit(size),offset=offset(page,limit);String selected="MONTH";boolean manage=SecurityUtils.current().can(Permissions.EVALUATION_MANAGE);
+    requireDateRange(dateFrom,dateTo);int limit=limit(size),offset=offset(page,limit);String selected="QUARTER".equalsIgnoreCase(type)?"QUARTER":"MONTH";boolean quarter="QUARTER".equals(selected);boolean manage=SecurityUtils.current().can(Permissions.EVALUATION_MANAGE);
+    // 等级与「待修订」标记按周期类型读各自的结算表：季度等级由结果中心发布季度成绩时写入 quarterly_performance_member。
+    String memberTable=quarter?"quarterly_performance_member":"monthly_performance_member";
+    String groupTable=quarter?"quarterly_performance_group":"monthly_performance_group";
+    String periodColumn=quarter?"quarter_key":"period_month";
+    String gradeSql="(select m.grade from "+memberTable+" m join "+groupTable+" g on g.id=m.group_id where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1) performance_grade";
+    String gradeVersionSql="(select g.version from "+memberTable+" m join "+groupTable+" g on g.id=m.group_id where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1) performance_version";
+    String pendingPeriod=quarter?"g."+periodColumn+"=s.period_key":"g."+periodColumn+"=str_to_date(concat(s.period_key,'-01'),'%Y-%m-%d')";
+    String pendingSql="exists(select 1 from "+memberTable+" m join "+groupTable+" g on g.id=m.group_id where m.employee_id=s.employee_id and "+pendingPeriod+" and g.status='DRAFT' and g.version>1) performance_pending";
     String visibility=manage?" and status<>'REVOKED'":" and status='PUBLISHED'";var args=new ArrayList<Object>();args.add(employeeId);args.add(selected);visibility+=dateFilter("generated_at",dateFrom,dateTo,args);long total=query.count("select count(*) from score_summary where employee_id=? and summary_type=?"+visibility,args.toArray());args.add(limit);args.add(offset);
-    var rows=query.rows("""
-      select id,summary_type,period_key,version,status,source_type,read_only,exam_score,task_score,mentor_score,station_score,training_score,defense_score,
-        bonus,deduction,final_score,missing_items,cast(component_snapshot as char) component_snapshot,
-        cast(quarter_snapshot as char) quarter_snapshot,generated_at,published_at,
-        (select m.grade from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1) performance_grade,
-        (select g.version from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id where m.summary_id=s.id and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1) performance_version,
-        exists(select 1 from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id where m.employee_id=s.employee_id and g.period_month=str_to_date(concat(s.period_key,'-01'),'%Y-%m-%d') and g.status='DRAFT' and g.version>1) performance_pending
-      from score_summary s where employee_id=? and summary_type=?
-      """+visibility+" order by period_key desc,version desc limit ? offset ?",args.toArray());
+    String selectSql="select id,summary_type,period_key,version,status,source_type,read_only,exam_score,task_score,mentor_score,station_score,training_score,defense_score,"
+      +"bonus,deduction,final_score,missing_items,cast(component_snapshot as char) component_snapshot,cast(quarter_snapshot as char) quarter_snapshot,generated_at,published_at,"
+      +gradeSql+","+gradeVersionSql+","+pendingSql
+      +" from score_summary s where employee_id=? and summary_type=?"+visibility+" order by period_key desc,version desc limit ? offset ?";
+    var rows=query.rows(selectSql,args.toArray());
     var data=rows.stream().map(x->new Evaluation(nl(x,"id"),s(x,"summary_type"),s(x,"period_key"),integer(x,"version"),s(x,"status"),decimal(x,"exam_score"),decimal(x,"task_score"),decimal(x,"mentor_score"),decimal(x,"station_score"),decimal(x,"training_score"),decimal(x,"defense_score"),decimal(x,"bonus"),decimal(x,"deduction"),decimal(x,"final_score"),s(x,"missing_items"),s(x,"component_snapshot"),s(x,"quarter_snapshot"),dt(x,"generated_at"),dt(x,"published_at"),"DRAFT".equals(s(x,"status")),s(x,"source_type"),bool(x,"read_only"),s(x,"performance_grade"),integer(x,"performance_version"),bool(x,"performance_pending"))).toList();
     return new PageResult<>(data,total,page,limit);
   }

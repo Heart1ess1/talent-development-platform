@@ -1,0 +1,96 @@
+package com.talent.platform.evaluation;
+
+import com.talent.platform.common.BusinessException;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 定性评价（第九维）校验：模板侧只校验四维子权重（内层权重）与调整系数 k；
+ * 推送角色属于方案层配置，只在「生成方案」时校验（至少一个、只允许五类、不可重复），模板保存不校验角色。
+ * <p>外层「所选维度合计 100%」沿用 {@link EvaluationRules#validateComponentWeights}，这里只负责把定性项并入同一份清单；
+ * 内层四维子权重语义不同，独立校验。未勾选定性评价时全部跳过。
+ */
+final class QualitativeTemplateRules {
+  private QualitativeTemplateRules(){}
+
+  private static final Map<String,String> DIMENSION_LABELS;
+  static {
+    Map<String,String> labels=new LinkedHashMap<>();
+    labels.put("PROFESSIONAL","专业技术");
+    labels.put("SITE_SERVICE","现场服务");
+    labels.put("INNOVATION","改善创新");
+    labels.put("HSE","健康与安全管理");
+    DIMENSION_LABELS=Collections.unmodifiableMap(labels);
+  }
+
+  /** 推送角色：code 落库，label 用于中文报错，conflictComponent 为同一批评分人对应的既有维度。 */
+  record PushRole(String code,String label,String conflictComponent,String conflictComponentLabel){}
+
+  static final List<PushRole> PUSH_ROLES=List.of(
+    new PushRole("STATION_MANAGER","站长","STATION","站长评价"),
+    new PushRole("AREA_MANAGER","区域经理","AREA_MANAGER","区域经理评价"),
+    new PushRole("SKILL_MENTOR","技能导师","SKILL_MENTOR","技能导师评价"),
+    new PushRole("TECH_MANAGER","技管导师","TECH_MANAGER","技管老师评价"),
+    new PushRole("TRAINING_ADMIN","培训管理员","CLASS_TEACHER","班主任评价"));
+
+  record DimensionWeight(String code,BigDecimal weight){}
+
+  static List<String> dimensionCodes(){return List.of("PROFESSIONAL","SITE_SERVICE","INNOVATION","HSE");}
+  static List<String> pushRoleCodes(){return PUSH_ROLES.stream().map(PushRole::code).toList();}
+  static String dimensionLabel(String code){return DIMENSION_LABELS.getOrDefault(code,code);}
+  static PushRole pushRole(String code){return PUSH_ROLES.stream().filter(x->x.code().equals(code)).findFirst().orElse(null);}
+
+  static String normalizeDimensionCode(String value){return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
+  static String normalizeRoleCode(String value){return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
+
+  /** 外层权重：把定性评价并入八维同一份清单，仍由既有规则判定「启用项合计 100、关闭项权重为 0」。 */
+  static void validateWeights(List<EvaluationRules.WeightedItem> components,boolean qualitativeEnabled,BigDecimal qualitativeWeight){
+    List<EvaluationRules.WeightedItem> items=new ArrayList<>(components);
+    items.add(new EvaluationRules.WeightedItem(qualitativeEnabled,qualitativeWeight==null?BigDecimal.ZERO:qualitativeWeight));
+    EvaluationRules.validateComponentWeights(items);
+  }
+
+  static void validateAdjustK(BigDecimal adjustK){
+    if(adjustK==null)return;
+    if(adjustK.compareTo(BigDecimal.ZERO)<0||adjustK.compareTo(BigDecimal.ONE)>0)throw new BusinessException(400,"定性评价调整系数 k 必须在 0~1 之间，1 表示不做板块平衡修正");
+  }
+
+  /** 内层子权重：四维必须齐全、每项大于 0 且不超过 100、合计必须为 100。 */
+  static void validateDimensions(List<DimensionWeight> dimensions){
+    Map<String,BigDecimal> weights=new LinkedHashMap<>();
+    for(DimensionWeight item:dimensions==null?List.<DimensionWeight>of():dimensions){
+      String code=normalizeDimensionCode(item.code());
+      if(!DIMENSION_LABELS.containsKey(code))throw new BusinessException(400,"定性评价只支持专业技术、现场服务、改善创新、健康与安全管理四个子项");
+      if(weights.containsKey(code))throw new BusinessException(400,"定性评价「"+dimensionLabel(code)+"」子权重不能重复配置");
+      BigDecimal weight=item.weight()==null?BigDecimal.ZERO:item.weight();
+      if(weight.compareTo(BigDecimal.ZERO)<=0)throw new BusinessException(400,"定性评价「"+dimensionLabel(code)+"」子权重必须大于0");
+      if(weight.compareTo(new BigDecimal("100"))>0)throw new BusinessException(400,"定性评价「"+dimensionLabel(code)+"」子权重不能超过100%");
+      weights.put(code,weight);
+    }
+    for(String code:dimensionCodes())
+      if(!weights.containsKey(code))throw new BusinessException(400,"请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理");
+    BigDecimal total=weights.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+    if(total.compareTo(new BigDecimal("100"))!=0)
+      throw new BusinessException(400,"定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 "+total.stripTrailingZeros().toPlainString()+"%");
+  }
+
+  /** 推送角色：至少一个、只允许五类、不可重复。 */
+  static void validateRoles(List<String> roles){
+    Set<String> chosen=new LinkedHashSet<>();
+    for(String role:roles==null?List.<String>of():roles){
+      String code=normalizeRoleCode(role);
+      PushRole definition=pushRole(code);
+      if(definition==null)throw new BusinessException(400,"定性评价只支持站长、区域经理、技能导师、技管导师、培训管理员五类推送角色");
+      if(!chosen.add(code))throw new BusinessException(400,"定性评价推送角色「"+definition.label()+"」不能重复配置");
+    }
+    if(chosen.isEmpty())throw new BusinessException(400,"定性评价至少需要勾选一个推送角色，否则该维度没有评分人");
+  }
+}

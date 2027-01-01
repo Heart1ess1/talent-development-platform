@@ -13,23 +13,29 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 考试权重保存口径：来源前缀解析、旧数据向后兼容、历史导入考试按 active 校验、回显带来源前缀。 */
+/**
+ * 考试 / 任务明细权重只属于「生成方案」这一步：
+ * 模板不再校验、也不再落库这些明细（模板只有名称 + 周期类型 + 维度权重 + 四维子权重）；
+ * 方案侧仍按来源（PLAN / LEGACY）分别校验存在性，历史导入考试只认 active=true。
+ */
 class EvaluationSourceWeightTest {
+  private static final long TEMPLATE = 7L, SCHEME = 1L, BATCH = 3L;
+  private static final YearMonth MONTH = YearMonth.of(2027, 8);
+
   private JdbcTemplate db;
   private EvaluationController controller;
 
@@ -40,7 +46,7 @@ class EvaluationSourceWeightTest {
         new EvaluationService(db, new ObjectMapper()), mock(EvaluationAssignmentService.class), new ObjectMapper());
     SecurityContextHolder.getContext().setAuthentication(
         new UsernamePasswordAuthenticationToken(new CurrentUser(9L, "admin", "管理员", "ADMIN", false), null, List.of()));
-    when(db.queryForObject("select last_insert_id()", Long.class)).thenReturn(1L);
+    when(db.queryForObject("select last_insert_id()", Long.class)).thenReturn(SCHEME);
   }
 
   @AfterEach
@@ -49,110 +55,117 @@ class EvaluationSourceWeightTest {
   }
 
   @Test
-  void legacyPlainNumericIdStillResolvesToOnlineExamPlan() {
-    when(db.queryForObject("select count(*) from exam_plan where id=?", Integer.class, 16L)).thenReturn(1);
+  void templateNoLongerValidatesOrStoresSourceWeights() {
+    controller.createTemplate(template());
 
-    controller.createTemplate(examTemplate(List.of(examWeight(16L, null, "20")), List.of()));
-
-    // 保存校验与落库各解析一次，两次都只查 exam_plan，绝不落到 legacy_exam。
-    verify(db, times(2)).queryForObject("select count(*) from exam_plan where id=?", Integer.class, 16L);
+    verify(db, never()).update(startsWith("insert into evaluation_template_source_weight"), any(), any(), any(), any());
+    verify(db, never()).queryForObject(startsWith("select count(*) from exam_plan"), eq(Integer.class), any());
     verify(db, never()).queryForObject(startsWith("select count(*) from legacy_exam"), eq(Integer.class), any());
-    verify(db).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), eq("PLAN"), eq(16L), eq(new BigDecimal("20")));
+    verify(db, never()).queryForObject(startsWith("select count(*) from challenge_task"), eq(Integer.class), any());
+    // 模板侧只剩四维子权重：未勾选定性时清空子表，不再写角色表。
+    verify(db).update("delete from evaluation_template_qualitative_dimension where template_id=?", SCHEME);
+    verify(db, never()).update(startsWith("insert into evaluation_template_qualitative_role"), any(), any(), any(), any());
   }
 
   @Test
-  void legacyImportedExamIsAcceptedWithItsOwnKind() {
-    when(db.queryForObject("select count(*) from legacy_exam where id=? and active=true", Integer.class, 16L)).thenReturn(1);
-
-    controller.createTemplate(examTemplate(List.of(examWeight(null, "LEGACY:16", "20")), List.of()));
-
-    verify(db).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), eq("LEGACY"), eq(16L), eq(new BigDecimal("20")));
-  }
-
-  @Test
-  void sameIdFromBothSourcesCanCoexist() {
+  void applyKeepsResolvingPlainNumericIdToOnlineExamPlan() {
     when(db.queryForObject("select count(*) from exam_plan where id=?", Integer.class, 16L)).thenReturn(1);
-    when(db.queryForObject("select count(*) from legacy_exam where id=? and active=true", Integer.class, 16L)).thenReturn(1);
 
-    controller.createTemplate(examTemplate(List.of(examWeight(null, "PLAN:16", "20"), examWeight(null, "LEGACY:16", "20")), List.of()));
+    applyScheme(List.of(examWeight(16L, null, "20")), null);
 
-    verify(db).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), eq("PLAN"), eq(16L), eq(new BigDecimal("20")));
-    verify(db).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), eq("LEGACY"), eq(16L), eq(new BigDecimal("20")));
+    verify(db).queryForObject("select count(*) from exam_plan where id=?", Integer.class, 16L);
+    verify(db, never()).queryForObject(startsWith("select count(*) from legacy_exam"), eq(Integer.class), any());
+    verify(db).update(startsWith("insert into score_scheme_source_weight"), eq(SCHEME), eq("PLAN"), eq(16L), eq(new BigDecimal("20")));
   }
 
   @Test
-  void revokedLegacyExamIsRejected() {
+  void applyAcceptsLegacyImportedExamWithItsOwnKind() {
+    when(db.queryForObject("select count(*) from legacy_exam where id=? and active=true", Integer.class, 16L)).thenReturn(1);
+
+    applyScheme(List.of(examWeight(null, "LEGACY:16", "20")), null);
+
+    verify(db).update(startsWith("insert into score_scheme_source_weight"), eq(SCHEME), eq("LEGACY"), eq(16L), eq(new BigDecimal("20")));
+  }
+
+  @Test
+  void applyRejectsRevokedLegacyExam() {
     when(db.queryForObject("select count(*) from legacy_exam where id=? and active=true", Integer.class, 16L)).thenReturn(0);
 
-    assertThatThrownBy(() -> controller.createTemplate(examTemplate(List.of(examWeight(null, "LEGACY:16", "20")), List.of())))
+    assertThatThrownBy(() -> applyScheme(List.of(examWeight(null, "LEGACY:16", "20")), null))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("权重配置引用的任务或考试不存在");
-    verify(db, never()).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), any(), any(), any());
   }
 
   @Test
-  void sourceCodeMustMatchSourceIdWhenBothProvided() {
-    assertThatThrownBy(() -> controller.createTemplate(examTemplate(List.of(examWeight(17L, "LEGACY:16", "20")), List.of())))
+  void applyRejectsSourceCodeThatContradictsSourceId() {
+    assertThatThrownBy(() -> applyScheme(List.of(examWeight(17L, "LEGACY:16", "20")), null))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("考试来源与考试 id 不一致");
   }
 
   @Test
-  void duplicateSourceCodeIsRejected() {
+  void applyRejectsDuplicateSourceCode() {
     when(db.queryForObject("select count(*) from legacy_exam where id=? and active=true", Integer.class, 16L)).thenReturn(1);
 
-    assertThatThrownBy(() -> controller.createTemplate(examTemplate(List.of(examWeight(null, "LEGACY:16", "20"), examWeight(null, "LEGACY:16", "30")), List.of())))
+    assertThatThrownBy(() -> applyScheme(List.of(examWeight(null, "LEGACY:16", "20"), examWeight(null, "LEGACY:16", "30")), null))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("同一任务或考试不能重复配置权重");
   }
 
   @Test
-  void taskSourceWeightsKeepChallengeTaskValidation() {
+  void applyKeepsChallengeTaskValidation() {
     when(db.queryForObject("select count(*) from challenge_task where id=?", Integer.class, 5L)).thenReturn(1);
 
-    controller.createTemplate(examTemplate(List.of(), List.of(new EvaluationController.SourceWeightRequest(5L, null, new BigDecimal("50")))));
+    applyScheme(List.of(), List.of(new EvaluationController.SourceWeightRequest(5L, null, new BigDecimal("50"))));
 
-    verify(db).update(startsWith("insert into evaluation_template_source_weight"), eq(1L), eq("TASK"), eq(5L), eq(new BigDecimal("50")));
+    verify(db).update(startsWith("insert into score_scheme_source_weight"), eq(SCHEME), eq("TASK"), eq(5L), eq(new BigDecimal("50")));
   }
 
-  @Test
-  void savedWeightsAreReadBackWithSourcePrefixedCode() {
-    when(db.queryForList(startsWith("select t.*"), eq(3L))).thenReturn(List.of(Map.of("id", 3L, "name", "模板")));
-    var legacy = new LinkedHashMap<String, Object>();
-    legacy.put("sourceKind", "LEGACY");
-    legacy.put("sourceId", 16L);
-    legacy.put("weight", new BigDecimal("40"));
-    legacy.put("sourceName", "售后上岗资质证考试（图纸默写）");
-    when(db.queryForList(startsWith("select w.source_kind"), eq(3L), eq("EXAM"))).thenReturn(List.of(legacy));
-    when(db.queryForList(startsWith("select w.source_kind"), eq(3L), eq("TASK"))).thenReturn(List.of());
+  /** applyTemplate 的最小可运行桩：模板行、版本号、方案落库后的回读都按「只勾了考试」准备。 */
+  private void applyScheme(List<EvaluationController.SourceWeightRequest> exams, List<EvaluationController.SourceWeightRequest> tasks) {
+    when(db.queryForMap(startsWith("select * from evaluation_template"), eq(TEMPLATE))).thenReturn(templateRow());
+    when(db.queryForObject(startsWith("select coalesce(max(version),0)+1 from score_scheme"), eq(Integer.class), eq(BATCH))).thenReturn(1);
+    when(db.queryForMap(startsWith("select exam_enabled,task_enabled,qualitative_enabled"), eq(SCHEME))).thenReturn(schemeFlags());
+    when(db.queryForObject(startsWith("select count(*) from score_scheme_source_weight"), eq(Integer.class), eq(SCHEME))).thenReturn(1);
+    controller.applyTemplate(new EvaluationController.ApplyTemplateRequest(TEMPLATE, BATCH, MONTH, null, false, null, null, null,
+        exams, tasks, null, null, null, null, null, null, null));
+  }
 
-    Map<String, Object> detail = controller.template(3L).data();
+  private static Map<String, Object> templateRow() {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("id", TEMPLATE);
+    row.put("period_type", "MONTH");
+    row.put("dimension_version", 2);
+    return row;
+  }
 
-    @SuppressWarnings("unchecked") List<Map<String, Object>> weights = (List<Map<String, Object>>) detail.get("examSourceWeights");
-    assertThat(weights).hasSize(1);
-    assertThat(weights.get(0).get("sourceCode")).isEqualTo("LEGACY:16");
-    assertThat(weights.get(0).get("sourceName")).isEqualTo("售后上岗资质证考试（图纸默写）");
+  private static Map<String, Object> schemeFlags() {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("exam_enabled", true);
+    row.put("task_enabled", false);
+    row.put("qualitative_enabled", false);
+    return row;
   }
 
   private static EvaluationController.SourceWeightRequest examWeight(Long sourceId, String sourceCode, String weight) {
     return new EvaluationController.SourceWeightRequest(sourceId, sourceCode, new BigDecimal(weight));
   }
 
-  private static EvaluationController.TemplateRequest examTemplate(List<EvaluationController.SourceWeightRequest> examWeights,
-                                                                  List<EvaluationController.SourceWeightRequest> taskWeights) {
-    BigDecimal zero = new BigDecimal("0"), hundred = new BigDecimal("100"), ten = new BigDecimal("10");
-    return new EvaluationController.TemplateRequest("考试来源模板", null,
+  /** 模板请求只有「名称 + 周期类型 + 维度权重 + 四维子权重」。 */
+  private static EvaluationController.TemplateRequest template() {
+    BigDecimal hundred = new BigDecimal("100"), zero = BigDecimal.ZERO, ten = new BigDecimal("10");
+    return new EvaluationController.TemplateRequest("模板", null,
         true, hundred, hundred,
         false, zero, hundred,
         false, zero, hundred, "AUTO_BY_DAYS",
         false, zero, hundred,
         null, null, null,
+        ten, ten, "MONTH",
         ten, ten,
-        examWeights, taskWeights, "MONTH",
-        ten, ten,
         false, zero, hundred,
         false, zero, hundred,
         false, zero, hundred,
-        false, zero, hundred);
+        false, zero, hundred,
+        false, zero, hundred, BigDecimal.ONE, List.of(), List.of());
   }
 }

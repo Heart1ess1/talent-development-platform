@@ -96,12 +96,12 @@ class QuarterlyPerformanceIntegrationTest {
 
   @Test void publishingQuarterSummariesGeneratesGradesAndReopenSummaryUnlocks(){
     long id=performance.save(batch,key,new BigDecimal("20"),new BigDecimal("70"),new BigDecimal("10"));
-    var preview=performance.preview(id);
-    for(var member:(List<Map<String,Object>>)((List<Map<String,Object>>)preview.get("groups")).get(0).get("members")){
-      evaluations.publish(((Number)member.get("summary_id")).longValue(),new EvaluationController.PublishRequest(null,null));
-    }
+    performance.preview(id);
+    evaluations.publishBatch("QUARTER",null,key,batch,null,null,null,null,null);
     assertThat(db.queryForObject("select status from quarterly_performance_group where id=?",String.class,id)).isEqualTo("PUBLISHED");
     assertThat(db.queryForObject("select count(*) from quarterly_performance_member where group_id=? and grade is not null",Integer.class,id)).isEqualTo(2);
+    // 员工端「我的评价」也能读到季度等级（此前季度行没有等级字段）。
+    assertThat(evaluations.summaries(emp1).data()).filteredOn(row->"QUARTER".equals(row.get("summary_type"))).extracting(row->row.get("performance_grade")).doesNotContainNull();
     evaluations.reopen(summary(emp1),new EvaluationController.ReopenRequest("季度成绩修订"));
     assertThat(db.queryForObject("select status from quarterly_performance_group where id=?",String.class,id)).isEqualTo("DRAFT");
   }

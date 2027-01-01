@@ -23,17 +23,20 @@ describe('评价详情格式化',()=>{
     expect(rows.find(x=>x.code==='STATION')?.aggregation).toBe('主站计分')
   })
 
-  it('模板详情包含周期、上限与应用次数',()=>{
+  it('模板详情包含周期与应用次数，不再展示模板侧加扣分上限',()=>{
     const labels=templateDetailRows(quarterTemplate).map(x=>x.label)
-    expect(labels).toEqual(expect.arrayContaining(['周期类型','状态','已应用方案','加扣分上限','更新人']))
+    expect(labels).toEqual(expect.arrayContaining(['周期类型','状态','已应用方案','更新人']))
+    // 加减分上限属于本场方案配置，模板不再承载。
+    expect(labels).not.toContain('加扣分上限')
   })
 
-  it('方案详情包含生效周期、版本、发布人与发布时间',()=>{
+  it('方案详情包含加扣分上限、生效周期、版本、发布人与发布时间',()=>{
     const rows=schemeDetailRows({...quarterTemplate,effective_quarter:'2026-Q1',version:3,status:'PUBLISHED',template_name:'季度模板',batch_name:'2026届',publisher_name:'王五',published_at:'2026-01-02 09:30:00'})
     expect(rows).toEqual(expect.arrayContaining([
       {label:'生效周期',value:'2026-Q1'},
       {label:'版本',value:'V3'},
       {label:'状态',value:'当前生效'},
+      {label:'加扣分上限',value:'加分 8 分 / 扣分 6 分'},
       {label:'发布人',value:'王五'},
       {label:'发布时间',value:'2026-01-02 09:30:00'}
     ]))

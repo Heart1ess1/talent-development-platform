@@ -7,6 +7,7 @@ import PageHeader from '@/components/evaluation/PageHeader.vue'
 import SectionCard from '@/components/evaluation/SectionCard.vue'
 import StatusTag from '@/components/evaluation/StatusTag.vue'
 import {useAuthStore} from '@/stores/auth'
+import {peopleText} from '@/evaluation/adjustment'
 import {loadDictionaryValues,loadEnabledBusinessUnits} from '@/utils/masterData'
 import '@/styles/evaluation-center.css'
 
@@ -26,7 +27,6 @@ const scopeModeText:any={ALL:'全部员工',FILTER:'按条件筛选',MANUAL:'手
 const claimStatusText:any={SUBMITTED:'待评定',APPROVED:'已通过',REJECTED:'已驳回',WITHDRAWN:'已撤回',REVOKED:'已撤销'}
 const participants=computed(()=>detail.value?.participants||[])
 const pendingCount=computed(()=>claims.value.filter(row=>row.status==='SUBMITTED').length)
-const approvedCount=computed(()=>claims.value.filter(row=>row.status==='APPROVED').length)
 const drawerTitle=computed(()=>detail.value?`${detail.value.title} · 评定台`:'任务评定')
 
 async function loadCategories(){categories.value=(await api.get<any,Envelope<any[]>>('/evaluation/adjustment-categories')).data}
@@ -37,6 +37,12 @@ async function openTask(row:any){
     detail.value=(await api.get<any,Envelope<any>>(`/evaluation/adjustment-tasks/${row.id}`)).data
     await loadClaims()
   }finally{detailLoading.value=false}
+}
+/** 行内「直接加减分登记」：打开同一个评定台并直接切到「直接登记」页。 */
+async function openDirectEntry(row:any){
+  await openTask(row)
+  activeSection.value='entry'
+  resetEntry()
 }
 async function loadClaims(){if(!detail.value)return;claims.value=(await api.get<any,Envelope<any[]>>(`/evaluation/adjustment-tasks/${detail.value.id}/claims`,{params:{status:claimFilters.status||undefined,keyword:claimFilters.keyword||undefined}})).data}
 async function loadCandidates(){if(!taskForm.batchId){candidates.value=[];return}candidates.value=(await api.get<any,Envelope<any[]>>('/evaluation/adjustment-tasks/candidates',{params:{batchId:taskForm.batchId}})).data}
@@ -162,9 +168,9 @@ onMounted(async()=>{
       <el-table-column label="周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?'季度':'月度'}} {{s.row.period_key}}</template></el-table-column>
       <el-table-column prop="batch_name" label="批次" min-width="130"/>
       <el-table-column label="参与范围" width="130"><template #default="s">{{scopeModeText[s.row.scope_mode]||s.row.scope_mode||'手动挑选'}}</template></el-table-column>
-      <el-table-column label="参与 / 申报 / 待评" width="150"><template #default="s">{{s.row.participant_count}} / {{s.row.claim_count}} / {{s.row.pending_count}}</template></el-table-column>
+      <el-table-column label="参与人数 / 申报人数 / 待评人数" width="210"><template #default="s">{{peopleText(s.row.participant_count)}} / {{peopleText(s.row.claim_employee_count)}} / {{peopleText(s.row.pending_employee_count)}}</template></el-table-column>
       <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/></template></el-table-column>
-      <el-table-column label="操作" min-width="220" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看评定</el-button><el-button v-if="s.row.status==='DRAFT'" link @click="openTask(s.row).then(openEdit)">编辑</el-button><el-button v-if="s.row.status==='DRAFT'" link type="primary" @click="publishTask(s.row)">发布</el-button><el-button v-if="s.row.status==='PUBLISHED'" link @click="closeTask(s.row)">结束</el-button><el-button v-if="s.row.status==='DRAFT'" link type="danger" @click="removeTask(s.row)">删除</el-button></template></el-table-column>
+      <el-table-column label="操作" min-width="300" fixed="right"><template #default="s"><el-button link type="primary" @click="openTask(s.row)">查看评定</el-button><el-button link type="primary" :disabled="!['PUBLISHED','CLOSED'].includes(s.row.status)" :title="['PUBLISHED','CLOSED'].includes(s.row.status)?'直接登记加减分':'发布任务后才能直接登记'" @click="openDirectEntry(s.row)">直接加减分登记</el-button><el-button v-if="s.row.status==='DRAFT'" link @click="openTask(s.row).then(openEdit)">编辑</el-button><el-button v-if="s.row.status==='DRAFT'" link type="primary" @click="publishTask(s.row)">发布</el-button><el-button v-if="s.row.status==='PUBLISHED'" link @click="closeTask(s.row)">结束</el-button><el-button v-if="s.row.status==='DRAFT'" link type="danger" @click="removeTask(s.row)">删除</el-button></template></el-table-column>
     </el-table>
   </SectionCard>
 
@@ -176,9 +182,9 @@ onMounted(async()=>{
         <el-descriptions-item label="参与人数">{{participants.length}}</el-descriptions-item>
         <el-descriptions-item label="状态">{{detail.status==='PUBLISHED'?'已发布':detail.status==='CLOSED'?'已结束':'草稿'}}</el-descriptions-item>
       </el-descriptions>
-      <el-alert class="drawer-hint" :title="detail.status==='DRAFT'?'任务尚未发布，员工看不到也不可申报。':'待评定 '+pendingCount+' 条，已计分 '+approvedCount+' 条。'" :type="detail.status==='DRAFT'?'warning':'info'" :closable="false" show-icon/>
+      <el-alert class="drawer-hint" :title="detail.status==='DRAFT'?'任务尚未发布，员工看不到也不可申报。':`待评 ${pendingCount} 项，已评 ${claims.length-pendingCount} 项；员工行里的数字是项数，任务列表里的数字是人数。`" :type="detail.status==='DRAFT'?'warning':'info'" :closable="false" show-icon/>
       <el-tabs v-model="activeSection">
-        <el-tab-pane :label="`待评定（${pendingCount}）`" name="claims">
+        <el-tab-pane :label="`待评（${pendingCount} 项）`" name="claims">
           <div class="evaluation-head-actions drawer-filters">
             <el-select v-model="claimFilters.status" clearable filterable placeholder="全部状态" style="width:130px" @change="loadClaims"><el-option v-for="(label,key) in claimStatusText" :key="key" :label="label" :value="key"/></el-select>
             <el-input v-model="claimFilters.keyword" clearable placeholder="姓名／工号" style="width:160px" @keyup.enter="loadClaims"/>

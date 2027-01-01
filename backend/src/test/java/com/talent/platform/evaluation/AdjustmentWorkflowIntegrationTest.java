@@ -105,6 +105,41 @@ class AdjustmentWorkflowIntegrationTest {
     assertThatThrownBy(()->service.submit(task,employee,new AdjustmentService.ClaimSubmission(employee,bonusCategory,"再次提交",null),"EMPLOYEE",admin)).isInstanceOf(BusinessException.class);
   }
 
+  /**
+   * 反证用例：任务列表同时给出「项数」与「人数」两套口径。
+   * 一人两条申报只评一条时：申报项数=2、已评项数=1，但申报人数=1、待评人数仍=1；
+   * 两条都评完后待评人数才归零，避免界面把「项」当成「人」。
+   */
+  @Test void taskListSeparatesItemCountsFromEmployeeCounts(){
+    db.update("insert into evaluation_adjustment_category(adjust_type,name,suggested_points,max_points,created_by,updated_by) values('BONUS',?,2,5,?,?)",tag+"-协同贡献",admin,admin);
+    long second=db.queryForObject("select id from evaluation_adjustment_category where name=?",Long.class,tag+"-协同贡献");
+    scheme();
+    long task=service.create("季度突出贡献加分","BONUS","MONTH",period,batch,null,3,"说明",List.of(bonusCategory,second),AdjustmentService.Scope.manual(List.of(employee)),admin);
+    service.publish(task,0);
+    long first=service.submit(task,employee,new AdjustmentService.ClaimSubmission(employee,bonusCategory,"主导产线改造",null),"EMPLOYEE",admin);
+    long other=service.submit(task,employee,new AdjustmentService.ClaimSubmission(employee,second,"跨班组协同",null),"EMPLOYEE",admin);
+
+    var row=service.tasks(null,null,null,null).stream().filter(x->task==((Number)x.get("id")).longValue()).findFirst().orElseThrow();
+    assertThat(((Number)row.get("claim_count")).intValue()).isEqualTo(2);
+    assertThat(((Number)row.get("pending_count")).intValue()).isEqualTo(2);
+    assertThat(((Number)row.get("claim_employee_count")).intValue()).isEqualTo(1);
+    assertThat(((Number)row.get("pending_employee_count")).intValue()).isEqualTo(1);
+
+    service.review(first,"APPROVE",new BigDecimal("3"),"表现突出",admin);
+
+    row=service.tasks(null,null,null,null).stream().filter(x->task==((Number)x.get("id")).longValue()).findFirst().orElseThrow();
+    assertThat(((Number)row.get("claim_count")).intValue()).isEqualTo(2);
+    assertThat(((Number)row.get("pending_count")).intValue()).isEqualTo(1);
+    assertThat(((Number)row.get("claim_employee_count")).intValue()).isEqualTo(1);
+    assertThat(((Number)row.get("pending_employee_count")).intValue()).isEqualTo(1);
+
+    service.review(other,"APPROVE",new BigDecimal("2"),"协同有效",admin);
+
+    row=service.tasks(null,null,null,null).stream().filter(x->task==((Number)x.get("id")).longValue()).findFirst().orElseThrow();
+    assertThat(((Number)row.get("pending_count")).intValue()).isZero();
+    assertThat(((Number)row.get("pending_employee_count")).intValue()).isZero();
+  }
+
   @Test void legacySixDimensionSchemeCannotPublishAdjustmentTask(){
     db.update("insert into score_scheme(batch_id,period_type,dimension_version,version,status,effective_month,exam_enabled,exam_weight,task_enabled,task_weight,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,training_enabled,training_weight,defense_enabled,defense_weight,defense_scope,created_by) values(?,'MONTH',1,1,'PUBLISHED',?,false,0,false,0,true,100,100,false,0,false,0,false,0,'MONTH',?)",batch,YearMonth.parse(period).atDay(1),admin);
     long task=task("BONUS",bonusCategory);

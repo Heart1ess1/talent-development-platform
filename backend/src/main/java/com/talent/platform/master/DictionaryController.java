@@ -194,7 +194,6 @@ public class DictionaryController {
 
   private static Map<String, TypeDefinition> types() {
     var values = new LinkedHashMap<String, TypeDefinition>();
-    register(values, new TypeDefinition("BATCH", "培养批次", "用于人员、任务、考试与评价范围", "talent_batch"));
     register(values, new TypeDefinition("CLASS", "班级", "用于人员归班和各业务场景的人员筛选", null));
     register(values, new TypeDefinition("CLASS_POSITION", "班级职务", "用于人员班级职责和各业务场景的人员筛选", null));
     register(values, new TypeDefinition("TRAINING_CYCLE", "培养周期", "用于人员培养周期选择", null));
@@ -204,6 +203,9 @@ public class DictionaryController {
     register(values, new TypeDefinition("POLITICAL_STATUS", "政治面貌", "用于人员档案", null));
     register(values, new TypeDefinition("SESSION_NAME", "场次名称", "用于培训场次名称选择", null));
     register(values, new TypeDefinition("TRAINING_LOCATION", "培训地点", "用于线下培训地点选择", null));
+    // 定性评价画像标签：数据落 dictionary_item，由 evaluate 侧专用接口（evaluation:manage）维护。
+    register(values, new TypeDefinition(QualitativeTagDictionary.POSITIVE_TYPE, "定性评价正向标签", "个人画像正向标签，定性评价评分人可选", null));
+    register(values, new TypeDefinition(QualitativeTagDictionary.NEGATIVE_TYPE, "定性评价反向标签", "个人画像反向标签，定性评价评分人可选", null));
     return Collections.unmodifiableMap(values);
   }
 

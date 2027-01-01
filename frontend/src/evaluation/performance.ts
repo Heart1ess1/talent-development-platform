@@ -2,7 +2,7 @@ export interface PerformanceMember {
   employee_id:number;employee_no:string;employee_name:string;participating:boolean|number
   exclusion_reason?:string;summary_id?:number;summary_version?:number;final_score:number|null
   rank_no?:number;grade?:string;old_score?:number|null;old_grade?:string;error?:string
-  missing_items?:string;waiver_reason?:string;revision_override_score?:number;revision_group_id?:number
+  missing_items?:string;waiver_reason?:string;waiver_score?:number|null;waived?:boolean;revision_override_score?:number;revision_group_id?:number
 }
 export interface PerformanceGroup {
   id:number;talent_batch_id:number;batch_name:string;period_month?:string;quarter_key?:string;version:number;status:string

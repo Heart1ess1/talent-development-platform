@@ -35,8 +35,15 @@ class EvaluationAssignmentControllerTest {
     YearMonth month=YearMonth.of(2026,8);
     when(service.list(month,"MENTOR","PENDING",17L,null)).thenReturn(List.of());
 
-    assertEquals(0,controller.mine(month,"PENDING","MENTOR").data().size());
+    assertEquals(0,controller.mine(month,null,"MONTH","PENDING","MENTOR").data().size());
     verify(service).list(month,"MENTOR","PENDING",17L,null);
+  }
+
+  @Test void myQuarterTasksUseTheQuarterList() {
+    when(service.quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null)).thenReturn(List.of());
+
+    assertEquals(0,controller.mine(null,"2026-Q3","QUARTER","PENDING","QUALITATIVE").data().size());
+    verify(service).quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null);
   }
 
   @Test void generateDelegatesMonthAndDeadline() {

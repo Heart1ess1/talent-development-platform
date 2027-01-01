@@ -50,11 +50,12 @@
 | 课程 / 场次 / 签到 / 课件 | `course`、`course_session`、`course_enrollment`、`attendance`、`course_material`、`course_material_view_session` | 课件只出水印预览，不提供原件下载 |
 | 培养计划 / 任务 | `training_plan`、`training_plan_task`、`challenge_task`、`task_assignment`、`task_submission`、`task_attachment`、`task_reviewer`、`task_reviewer_scope(_member)` | 任务评分按批次/板块/班级范围匹配评分人，多评分人取平均 |
 | 考试 / 题库 / 每日练习 | `exam_question_bank`、`exam_paper`、`exam_plan`、`exam_assignment`、`exam_attempt`、`exam_answer`、`exam_proctor_event`、`exam_daily_*` | 客观题自动判分；整场结束才对员工发布成绩；每日练习独立于考试计划 |
-| 评价模板 / 方案 | `evaluation_template`、`score_scheme`、`evaluation_template_source_weight`、`score_scheme_source_weight` | 均有 `period_type`（MONTH/QUARTER）与 `dimension_version`（1=旧六维，2=八维） |
-| 评价任务 / 结果 | `evaluation_rating_task`、`evaluation_rating_reviewer`、`evaluation_reviewer_scope_rule(_member)`、`monthly_evaluation`、`quarter_evaluation`、`score_summary`、`monthly_station_weight` | 月评快照发布后锁定，重开才可改 |
+| 评价模板 / 方案 | `evaluation_template`、`score_scheme`、`evaluation_template_source_weight`、`score_scheme_source_weight`、`evaluation_template_qualitative_dimension/role`、`score_scheme_qualitative_dimension/role` | 均有 `period_type`（MONTH/QUARTER）与 `dimension_version`（1=旧六维，2=八维+可选定性第九维） |
+| 评价任务 / 结果 | `evaluation_rating_task`、`evaluation_rating_reviewer`、`evaluation_reviewer_scope_rule(_member)`、`monthly_evaluation`、`quarter_evaluation`、`score_summary`、`monthly_station_weight` | 月评快照发布后锁定，重开才可改；`score_summary.qualitative_score` 是定性维度得分 |
+| 定性评价（第九维） | `qualitative_review`、`qualitative_review_score`、`qualitative_review_tag` | 打分与标签明细；`task_type=MONTH|QUARTER` 区分 task_id 指向两张任务表。画像标签的字典值是 `dictionary_item` 的 `QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG` |
 | 答辩 | `defense_task`、`defense_session`、`defense_result` | 月度答辩任务与季度答辩场次 |
 | 加扣分 | `evaluation_adjustment_category`、`adjustment_task`、`adjustment_claim`、`score_adjustment` | 也是按月/季度分层（`period_type` + `period_key`） |
-| 绩效 ABC | `monthly_performance_group/scope/member`、`quarterly_performance_group/member` | 月度与季度互不影响，整组统一发布 |
+| 绩效 ABC | `monthly_performance_group/scope/member`、`quarterly_performance_group/member`、`performance_ratio_config` | 组表降级为「内部结算表」：由结果中心发布成绩时自动建组结算，月度与季度同构；比例配置按周期类型全局默认 + 批次覆盖 |
 | 请假 | `leave_request`、`leave_request_version`、`leave_action`、`leave_approval_stage`、`leave_reminder`、`leave_draft` | 半天制 + 多级审批 + 销假 |
 | 位置报备 / 调站 | `employee_location_report`、`station_change_request` | 报备不改归属；调站审批通过才改 |
 | 文件中心 | `managed_file`、`managed_file_scope`、`file_download_request`、`file_download_token`、`file_download_log`、`stored_file`、`object_upload_ticket` | 私有存储 + 一次性下载链接 |
@@ -193,7 +194,7 @@ dotnet build launcher/TalentPlatformLauncher.csproj -c Release   # 启动器
 - **排名口径**：画像考试成绩名次按 `plan_id + employee.business_unit_id`（同场同**板块**）分区，按百分制降序、同分并列占位；板块为空归入同一"未分配板块"组；板块内只有 1 人时前端显示"暂无排名"。见 `EmployeePortraitQuery.publishedExamRanking/legacyExamRanking`。
 - **评分人默认指派**：站长取当期实际在站站点的启用站长；技能导师/技管老师取员工档案字段；区域经理取覆盖在站站点的区域经理；班主任取 `class_id` 绑定的培训管理员；`EXAM/TASK/DEFENSE` 自动汇总不产生评分任务。显式任务优先于默认推导。
 - **多评分人**：同一评分项多人全部提交后取平均；未齐不形成正式分。
-- **绩效 ABC**：同月同批次独立划分，综合分两位小数降序；目标人数按比例取整后按余数分配；同分同档、零名额档跳过；全组缺分则禁止发布。
+- **绩效 ABC**：等级在结果中心发布成绩时同一事务结算（`PerformanceSettlementService`），月度/季度同构；参评范围＝本批次在培且本期已有汇总的人，任一人成绩未发布就整批回滚。比例命中「批次覆盖 → 周期类型全局默认 → 20/70/10」（`performance_ratio_config`，配置页 `/evaluation/config/performance-ratios`），只影响之后新建的组，已发布期间以 `distribution_snapshot` 为准。排名口径：同期间同批次综合分两位小数降序，目标人数按比例取整后按余数分配，同分同档进入较高档、零名额档跳过，`tieExpanded=true` 表示并列扩档。只发成绩不发等级需管理员显式勾选并填原因（`PUBLISH_SCORE_WITHOUT_GRADE` 审计）；历史「有成绩没等级」标「无等级（历史）」，由管理员逐期间补算（`BACKFILL_PERFORMANCE_GRADE` 审计）。
 
 ## 5. 权限模型
 
@@ -352,14 +353,18 @@ AUTOMATION_TEST_DB_URL        评价自动化
 ABC_TEST_DB_URL               月度绩效 ABC
 QUARTER_TEST_DB_URL           季度评价
 QUARTER_PERFORMANCE_TEST_DB_URL 季度绩效
-DEFENSE_TEST_DB_URL           月度答辩
+DEFENSE_TEST_DB_URL           月度答辩、季度答辩按场次一键发布
 LEAVE_TEST_DB_URL             请假、账号删除
 ROLE_TEST_DB_URL              多角色、人员台账
 PORTRAIT_TEST_DB_URL          画像考试名次
 ASSIGNMENT_TEST_DB_URL        课程场次安排
 STATION_IMPORT_TEST_DB_URL    站长/区域经理批量导入
 EXAM_DELETE_TEST_DB_URL       考试删除的跨来源（PLAN/LEGACY）校验
+QUALITATIVE_TEST_DB_URL       定性评价（第九维）：模板配置、推送解析、四维打分、板块平衡算分、画像标签、结果导出
+EVALUATION_BATCH_TEST_DB_URL  结果中心一键发布（EvaluationBatchPublishIntegrationTest）
 ```
+
+定性评价相关文件（都在 `evaluation/`）：`QualitativeEvaluationService/Controller`（打分、标签、画像、明细）、`QualitativeScoreService`（raw → 板块均值 → k 平衡）、`QualitativeTemplateRules`（四维/角色/冲突矩阵校验）、`QualitativeTagController`（标签字典维护，`evaluation:manage`）、`QualitativeAssignmentService`（多角色推送解析）、`QualitativeBalanceRules` 口径集中在方案 `outputs/定性评价方案.md`。前端在 `src/evaluation/qualitative.ts`（口径与请求）、`views/evaluation/MyEvaluationTasksView.vue`（四维打分 + 标签）、`views/evaluation/QualitativeTagSettingsView.vue`（标签维护）、`components/employeePortrait/PortraitEvaluationPanel.vue`（画像定性区块）。
 
 示例（务必用一次性库，不要指向生产或本地开发库）：
 
@@ -399,6 +404,30 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 13. **首页待办状态文案**：`frontend/src/views/DashboardView.vue` 的 `statusLabel` 是请假文案优先的映射，`PENDING` 显示为"待返回／销假"。每日练习的 `PENDING` 也套用这张表，因此首页标签文案是错的（见第 10 节待办）。
 14. **`TRAINING_DIRECTOR`**：仍在 `KNOWN_ROLES`，但前端只放行少数页面、后端无管理权限；`permissions-matrix.md` 未列该角色，遇到它时以代码为准并补文档。
 15. **文档漂移**：`docs/codebase-guide.md`、`README.md` 仍写 Vite 5173 与旧页面结构；以代码和本交接文档为准。
+16. **定性评价的字典白名单**：两个标签 `type_code`（`QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG`）必须注册在 `DictionaryController.types()` 里，否则 `definition()` 直接抛 404；培训管理员没有 `master:manage`，标签维护只能走 `/api/v1/evaluation/qualitative/tags`（`evaluation:manage`），**不要放开 `master:manage`**。
+17. **定性评价月/季两条链路靠 `task_type` 区分**：`qualitative_review.task_id` 指向 `evaluation_rating_task`（月度）或 `evaluation_quarter_rating_task`（季度），两张表自增 id 会撞号，任何读 `qualitative_review` 的 SQL 都必须带 `task_type` 条件；月度与季度分互不复用。
+18. **定性评价不影响既有八维口径**：标签只写 `qualitative_review_tag`，不改 `total_score` 与四维明细；`qualitative_review.score` 维度按"只算已提交的人"聚合（`raw`），**不能复用 `completedAverage`**（那是"必须交齐"的口径）。
+19. **区域经理路由白名单**：`routerAccess.ts` 里区域经理只放行 `/evaluation`、`/evaluation/run/scoring`、`/evaluation/my-tasks`；新增评价页面（如 `/evaluation/config/qualitative-tags`）默认会被重定向回 `/dashboard`，属预期行为，别误判为路由 bug。
+20. **整场统一截止时间（V81）**：`score_scheme.due_at`（DATETIME，可空）是「整场」口径——同一方案本期生成的**所有**评分任务（含定性评价）共用一个 `due_at`，取的是**具体年月日时分**，不再有「当月第 N 日 / 季末月第 N 日」的相对语义。优先级：接口显式传参（日历窗口）> 方案 `due_at` > 本周期最后一天 `23:59:59` 兜底。落点是 `EvaluationAssignmentService.dueOf(scheme,month,explicit)`（按员工方案在循环内算，不要退回循环外的一次性 `effectiveDue`）。
+21. **模板不保存默认截止时间**：`evaluation_template` 不再写 `qualitative_due_day`，截止时刻只在 `POST /evaluation/templates/apply` 传 `dueAt` 落到方案上；草稿改截止时刻走 `PUT /evaluation/schemes/{id}/deadline`（仅 `DRAFT`，已发布返回 400 引导去「调整时限／个人补评分」）。`evaluation_template.qualitative_due_day`、`score_scheme.qualitative_due_day` 与 `score_scheme.due_day` 都是**停用列**：停止读写、保留不 DROP，任何新代码不要再引用。
+22. **`due_at` 只影响新任务**：改方案截止时刻不会追溯更新已生成任务的 `due_at`，也不触发重算；`EvaluationAutomationService` 生成任务时传 `null`，让方案 `due_at` 生效，显式窗口仍由调用方传入。
+23. **过期 `due_at` 的两条路径**：`dueOf` 现在区分自动/手动（第 4 个参数 `automatic`）。自动生成（`EvaluationAutomationService` 的两处调用）遇到已过期方案 `due_at` 回落到周期末并写 `operation_log` 告警（`DUE_AT_EXPIRED_FALLBACK`，一次生成一份方案只写一条）；手动生成（`EvaluationAssignmentController`）直接抛 400 要求重设截止时间，不要给它加兜底——否则又回到「静默改期」。
+24. **豁免核定的统一判定**在 `EvaluationWaiverRules`，权限是 `evaluation:manage`（管理员 / 培训管理员），不要退回 `requireAdmin()`；预览（`MonthlyPerformanceService` / `QuarterlyPerformanceService`）、逐份发布、结果页 `waived`、导出「豁免」列全部调用同一套方法。
+25. **季度明细的正式口径固定读快照**：`quarterDetailView` / `qualitativeDetail` 对已发布周期只读 `quarter_snapshot`，重开期间（存在草稿版本）仍是 `SNAPSHOT`，靠 `draftExists` + `notice` 提示「当前存在草稿，以下为上次发布口径」；不要再按「是否存在更新草稿」切回实时口径。
+26. **`sourceScore` 的历史兼容边界**：只有 V4 及更早快照的组件对象缺 `sourceScore` 键时才回退 `effectiveScore`（判断依据是键是否存在，不是值是否为空）；新快照有键就严格用值，导出不做其它兜底。
+27. **月度明细也固定读快照**：`monthlyDetailView`（`/monthly/detail` 与 `/period/detail` 的 MONTH 分支）与月度定性明细都走「已发布读 `component_snapshot` + 汇总行 bonus/deduction」、否则实时算；返回 `scoreSource` / `draftExists` / `notice`，与季度同口径。发布后补录的加减分不再影响明细展示。
+28. **手工登记加减分的两道写前校验**：`EvaluationController.requireAdjustmentEditable` 拦已发布/待修订周期（409，提示走「修订与重开」），`requireAdjustmentWithinCap` 校验类别 `max_points` 与方案加分/扣分上限（400，中文提示含已登记与本次分值），审计写入 `registeredBefore`；读分侧 `min(合计, 上限)` 截断只是脏数据兜底，不要把它当主校验。
+29. **综合评价菜单权限档必须与接口一致**：`加减分明细` 页面接口要求 `evaluation:manage`，菜单项也放在 manage 档（`menuSupport.ts`），否则站长/导师点进去 403；打分角色的菜单收敛为「评价打分」「我的评分（待办）」（站长加只读「结果中心」），断言在 `menuSupport.test.ts`，改权限档时同步测试。
+30. **考试维度按「勾选」取数，不按月份**：`ExamSourceSelectionIntegrationTest` 锁死四条口径——别的月份的考试照样算分、没勾选的考试有成绩也不计入、勾选但缺考按 0 分并标注 `ABSENT`／`note=缺考，按 0 分计入`、一场未选时 `missingReason=方案未选择考试场次…` 而不是静默 0 分。旧的「按 `score_month` 过滤」写法会把整场静默剔除，改回去测试立刻失败。
+31. **任务成果维度（TASK）已与考试完全同口径**：`taskAggregate` 只认方案勾选的任务（`source_kind='TASK'`），不再按 `score_month`/`deadline` 落在周期过滤；未勾选任务既不计分也不参与权重兜底（`EvaluationRules.allocateSourceWeights` 的均分兜底已删除，改为 `weightedConfiguredSources` 按勾选合计归一）；勾选但未提交且 `deadline` 已过按 0 分计入并标 `ABSENT`/`note=未提交，按 0 分计入`，未到期保持 `PENDING`；一项未勾时 `missingReason=方案未选择任务成果…`。反证用例 `TaskSourceSelectionIntegrationTest`（5 条）+ `EvaluationRulesTest`。已发布快照不变，草稿重算会变。
+32. **方案板块（V83 `score_scheme.business_unit_id`）**：模板不绑定板块，生成方案时按次指定；匹配时板块方案优先、回退不限板块；发布只退役同板块旧方案；同批次+同期间+同板块重复生成 409。老方案为空字段行为不变、不回填。过滤落点在方案匹配、草稿/任务生成（`schemeFor` 按员工所属板块）、结果列表、导出与定性板块均值取样。
+33. **模板与方案职责拆分（V84 `score_scheme.name`）**：模板只决定「名称 + 周期类型 + 勾选维度与维度权重 + 定性四维子权重」，考试场次/任务成果/推送角色/k/加减分上限/板块/整场截止时刻都在「生成方案」（原「应用模板」，`POST /evaluation/templates/apply`）这一步按本场配置落到方案快照。**模板侧不做旧版兼容**（评价模板在生产库从未实际使用）：模板接口不再接收/保存/返回考试场次与任务成果，也不再保存推送角色；模板侧遗留列与子表（`evaluation_template_source_weight`、`evaluation_template_qualitative_role`、模板加扣分上限与 `qualitative_adjust_k`）停止读写但不 DROP（前者仍被考试删除引用检查使用）。方案侧与已发布快照结构、字段、算分口径一律不动。`score_scheme.name` 只做展示检索、允许重名，唯一性仍由「批次+期间+板块」保证。勾选才要求配置：前端按已启用维度分别提交本场配置，某一类传了空列表而对应维度已启用时 `requireGeneratedSchemeConfig` 返回 400 中文提示，没传的类不做要求也不产生缺项；一个本场配置都不传的老调用跳过校验且不从模板拷贝明细。反证用例 `SchemeGenerationIntegrationTest`（5 条：未勾选不要求配置/空配置被拒/方案名与同名/模板明细不被拷贝且老快照可用/本场配置决定一切）。
+
+34. **两个「一键发布」都是整批一个事务**：结果中心 `POST /evaluation/summaries/publish-batch` 按 `/summaries/roster` 的同一批筛选（`rosterParams()` 一处生成，浏览/导出/发布共用）逐个草稿调用单份发布的完整链路 `publishOne`（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效全部复用，没有第二套判定）；答辩场次 `POST /evaluation/defenses/sessions/{id}/publish` 按场次发布本场已录未发布成绩。两者都**先全员校验、任一条不通过就抛 `BusinessException` 整批回滚**，阻断文案首行「以下 N 人不可发布，本批次整批未发布：」，后面每行「序号. 姓名（工号）：原因」，前端按 `\n` 拆行渲染；已发布跳过不算失败（`skipped`），答辩未录入不算失败（`notEntered`）。反证用例：`EvaluationBatchPublishIntegrationTest` / `QuarterDefenseBatchPublishIntegrationTest`，改成逐条提交后「有一人缺项」的用例会立刻失败（前面的可发布行会留在 `PUBLISHED`）。
+
+35. **等级随发布一起结算，不再有独立发布步骤**：`publish` / `publish-batch` 在成绩落地后调用 `PerformanceSettlementService.settleMonth/settleQuarter` 自动建组并结算 A/B/C，任一人本期成绩未发布就整批回滚（成绩也不发），返回中文清单与 `gradeSettlements[]`（`targets`/`actual`/`tieExpanded`）。比例命中「批次覆盖 → 周期类型全局默认 → 20/70/10」（`performance_ratio_config` / `V85`，配置页 `/evaluation/config/performance-ratios`）；`scoreOnly=true` 仅管理员可传且原因必填（`PUBLISH_SCORE_WITHOUT_GRADE`）；历史「有成绩没等级」标「无等级（历史）」，只由管理员逐期间 `POST /evaluation/summaries/backfill-grades` 补算（`BACKFILL_PERFORMANCE_GRADE`）。绩效组接口与前端「绩效结果（只读）」页只保留查看/导出/重开。
+
+36. **画像「综合评价」月度与季度共用一条读路径**：`GET /employees/{id}/portrait/evaluations?type=MONTH|QUARTER`（默认 `MONTH`）。季度行读 `score_summary.summary_type='QUARTER'` 与 `quarter_snapshot`，等级按 `type` 切到 `quarterly_performance_member`（月度仍是 `monthly_performance_member`），`performance_pending` 同理；可见性沿用画像规则（本人 `SELF` 只看到已发布，未发布返回空页，管理端按数据范围看到草稿并标「未发布」）。前端 `components/employeePortrait/PortraitEvaluationPanel.vue` 顶部切换周期，展开后的九维分/权重/贡献、定性 raw/板块均值/k/平衡后得分、缺项与季度答辩口径与结果中心一致。
 
 ## 10. 当前未完成 / 待办
 
@@ -477,7 +506,7 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 | [pending-tasks.md](pending-tasks.md) | 未完成任务、历史部署证据、阻塞项 |
 | [task-board.md](task-board.md) | 轻量任务表 |
 | [leave-management-guide.md](leave-management-guide.md) | 请假半天制、多级审批、销假与导出 |
-| [monthly-performance.md](monthly-performance.md) | 月度 ABC 绩效设置、预览、发布、修订 |
+| [monthly-performance.md](monthly-performance.md) | 绩效等级（A/B/C）口径：发布即结算、比例配置、只发成绩、历史补算 |
 | [exam-daily-push-design.md](exam-daily-push-design.md) | 每日练习设计与表结构 |
 | [docs/releases/](releases/) | 每次生产发布的提交、哈希、备份、验收、回退 |
 | [deploy/aliyun/README.md](../deploy/aliyun/README.md) | 每个部署脚本的职责 |
