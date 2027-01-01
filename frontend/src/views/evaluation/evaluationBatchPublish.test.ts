@@ -46,6 +46,15 @@ describe('结果中心发布即结算等级', () => {
   })
 })
 
+describe('历史期间补算等级', () => {
+  it('只在结果中心把「有成绩没等级」标成历史，并提供逐期间补算入口', () => {
+    expect(results).toContain('无等级（历史）')
+    expect(results).toContain('/evaluation/summaries/backfill-grades')
+    expect(results).toContain('补算等级（')
+    expect(results).toContain('板块/班级/姓名筛选不参与补算')
+  })
+})
+
 describe('绩效划分页收敛为只读', () => {
   const panel = readFileSync(fileURLToPath(new URL('../../components/MonthlyPerformancePanel.vue', import.meta.url)), 'utf-8')
 

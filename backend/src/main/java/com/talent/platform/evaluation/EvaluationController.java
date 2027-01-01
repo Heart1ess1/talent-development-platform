@@ -997,6 +997,36 @@ public class EvaluationController {
     return ApiResponse.ok(result);
   }
 
+  /**
+   * 历史期间「补算等级」：给已发布但当年没有等级的期间补出 A/B/C。
+   * <p>按「培养批次 + 期间」整批结算（板块/班级/姓名筛选不参与），任一人成绩未发布则整批不补算；
+   * 只补这一次指定期间，不做批量静默回填，每个批次留一条 BACKFILL_PERFORMANCE_GRADE 审计。
+   */
+  @PostMapping("/summaries/backfill-grades")
+  @Transactional
+  public ApiResponse<Map<String,Object>> backfillGrades(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId){
+    permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireNonEmployee();
+    if(!Set.of("ADMIN","SUPER_ADMIN").contains(SecurityUtils.current().role()))throw new BusinessException(403,"仅管理员可补算历史等级");
+    boolean isQuarter="QUARTER".equals(period);
+    if(isQuarter&&quarter==null)throw new BusinessException(400,"请选择季度");
+    if(!isQuarter&&month==null)throw new BusinessException(400,"请选择月份");
+    String periodKey=isQuarter?quarter:month.toString();
+    String memberTable=isQuarter?"quarterly_performance_member":"monthly_performance_member";
+    var sql=new StringBuilder("select distinct e.batch_id from score_summary s join employee e on e.id=s.employee_id where s.summary_type=? and s.period_key=? and s.status='PUBLISHED' and e.status='ACTIVE' and e.batch_id is not null and not exists (select 1 from "+memberTable+" m where m.summary_id=s.id and m.grade is not null)");
+    var args=new ArrayList<Object>();args.add(isQuarter?"QUARTER":"MONTH");args.add(periodKey);
+    if(batchId!=null){sql.append(" and e.batch_id=?");args.add(batchId);}
+    var targets=db.queryForList(sql.append(" order by e.batch_id").toString(),Long.class,args.toArray());
+    if(targets.isEmpty())throw new BusinessException(400,"所选期间没有待补算等级的已发布成绩");
+    var settled=new ArrayList<Map<String,Object>>();
+    for(long target:targets){
+      Map<String,Object> result=isQuarter?settlement.settleQuarter(target,quarter,false,null):settlement.settleMonth(target,month,false,null);
+      settled.add(result);
+      audit.log("BACKFILL_PERFORMANCE_GRADE","TALENT_BATCH",target,null,Map.of("periodType",period,"period",periodKey,"participantCount",result.get("participantCount")));
+    }
+    Map<String,Object> response=new LinkedHashMap<>();response.put("backfilled",settled.size());response.put("gradeSettlements",settled);
+    return ApiResponse.ok(response);
+  }
+
   /** 成绩发布后在同一事务里结算该批次该周期的绩效等级（月度、季度同一口径）；无批次时返回空。 */
   private Map<String,Object> settleGrades(Long summaryId,boolean scoreOnly,String scoreOnlyReason){
     var batches=summaryBatches(summaryId);

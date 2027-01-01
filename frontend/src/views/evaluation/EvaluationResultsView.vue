@@ -94,6 +94,19 @@ function switchRosterPeriod(value:string|number|boolean|undefined){
   rosterPeriod.value=value==='month'?'month':'quarter'
   router.replace({query:rosterQuery()});void loadRoster()
 }
+/**
+ * 历史期间补算等级：只补当前期间的已发布成绩，按培养批次整批结算，
+ * 任一人成绩未发布就整批不补算（后端返回「姓名（工号）：原因」清单），每个批次留一条审计。
+ */
+const missingGrades=computed(()=>rosterRows.value.filter(row=>row.status==='PUBLISHED'&&!row.grade).length)
+async function backfillGrades(){
+  await ElMessageBox.confirm(`将为 ${rosterPeriodKey.value} 的 ${missingGrades.value} 条已发布成绩补算 A/B/C 等级；按培养批次整批结算，任一人本期成绩未发布则整批不补算。板块/班级/姓名筛选不参与补算。`,'补算等级',{type:'warning',confirmButtonText:'开始补算'})
+  try{
+    const result=(await api.post<any,Envelope<any>>('/evaluation/summaries/backfill-grades',null,{params:{period:rosterPeriod.value==='quarter'?'QUARTER':'MONTH',month:rosterPeriod.value==='month'?rosterMonth.value:undefined,quarter:rosterPeriod.value==='quarter'?quarterKey(rosterQuarter):undefined,batchId:rosterBatchId.value||undefined}})).data
+    ElMessage.success(`已补算 ${result.backfilled} 个批次`)
+    showSettlements(result.gradeSettlements);await loadRoster()
+  }catch(error:any){showBatchFailure(error?.response?.data?.message||'补算等级失败，请稍后重试')}
+}
 /** 结果导出：与按场次浏览同口径同筛选，Excel 里带九维得分/权重与定性 raw、板块均值、k、正反向标签。 */
 async function exportRoster(){
   const blob=await api.get<any,Blob>('/evaluation/summaries/roster/export',{params:rosterParams(),responseType:'blob'})
@@ -198,7 +211,7 @@ onMounted(async()=>{
       </FilterBar>
       <ErrorState v-if="rosterError" :message="rosterError" @retry="loadRoster"/>
       <SectionCard :title="`${rosterPeriod==='quarter'?'季度':'月度'}评价 · ${rosterPeriodKey}`" :description="rosterPeriod==='quarter'?'季度评价按季度方案独立计分：季度评分项 + 季度答辩 + 季度加减分。':'月度评价按当月方案独立计分，只读取当月数据。'">
-        <template #actions><el-button v-if="canManage" @click="exportRoster">导出结果</el-button></template>
+        <template #actions><el-button v-if="canManage&&isAdmin&&missingGrades" @click="backfillGrades">补算等级（{{missingGrades}}）</el-button><el-button v-if="canManage" @click="exportRoster">导出结果</el-button></template>
         <el-table v-loading="rosterLoading" :data="rosterRows" row-key="employeeId" empty-text="该周期范围内暂无员工" @row-click="openEmployee">
           <el-table-column label="姓名" min-width="100" fixed><template #default="s"><el-button link type="primary" @click.stop="openEmployee(s.row)">{{s.row.employeeName}}</el-button></template></el-table-column>
           <el-table-column prop="employeeNo" label="工号" min-width="140"/>
@@ -206,7 +219,7 @@ onMounted(async()=>{
           <el-table-column prop="className" label="班级" min-width="110"/>
           <el-table-column v-for="definition in rosterDims" :key="definition.code" :label="definition.shortLabel" min-width="92" sortable :sort-method="scoreSort(definition.code)"><template #default="s">{{scoreText(rosterScore(s.row,definition.code))}}</template></el-table-column>
           <el-table-column label="综合分" width="100" sortable :sort-method="(a:any,b:any)=>Number(a.finalScore??-1)-Number(b.finalScore??-1)"><template #default="s"><strong>{{scoreText(s.row.finalScore)}}</strong></template></el-table-column>
-          <el-table-column label="等级" width="90"><template #default="s">{{s.row.grade||'未划分'}}</template></el-table-column>
+          <el-table-column label="等级" width="120"><template #default="s"><el-tag v-if="s.row.grade" effect="plain">{{s.row.grade}}</el-tag><el-tag v-else-if="s.row.status==='PUBLISHED'" size="small" type="warning" effect="plain">无等级（历史）</el-tag><span v-else class="evaluation-muted">未划分</span></template></el-table-column>
           <el-table-column label="豁免" width="130"><template #default="s"><el-tooltip v-if="s.row.waived" :content="s.row.waiverReason||''"><el-tag size="small" type="success" effect="plain">豁免 {{scoreText(s.row.waiverScore)}}</el-tag></el-tooltip><span v-else class="evaluation-muted">—</span></template></el-table-column>
           <el-table-column label="状态" width="100" sortable :sort-method="(a:any,b:any)=>(statusOrder[rosterState(a)]??9)-(statusOrder[rosterState(b)]??9)"><template #default="s"><StatusTag :status="rosterState(s.row)" :label="rosterStatusLabels[rosterState(s.row)]"/></template></el-table-column>
         </el-table>
@@ -228,7 +241,7 @@ onMounted(async()=>{
       <SectionCard v-if="periodFilter!=='QUARTER'" title="月度评价">
         <el-table :data="monthRows" empty-text="暂无月度评价结果">
           <el-table-column type="expand"><template #default="s"><div v-if="snapshot(s.row)" class="evaluation-snapshot"><div v-for="item in snapshot(s.row)" :key="item.code"><b>{{componentLabels[item.code as ComponentCode]||item.code}}</b><span>得分 {{scoreText(item.effectiveScore)}} / {{scoreText(item.fullScore||100)}}</span><span>权重 {{item.weight}}%</span><span>贡献 {{scoreText(item.weightedScore)}}</span><span v-if="item.code==='QUALITATIVE'">{{qualitativeBreakdownText(item)}}</span></div></div><EmptyState v-else inline title="历史记录没有分项快照"/></template></el-table-column>
-          <el-table-column prop="period_key" label="月份" width="135"><template #default="s"><span>{{s.row.period_key}}</span><el-tag v-if="s.row.source_type==='HISTORICAL'" size="small" type="warning" effect="plain" class="history-tag">历史导入</el-tag></template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="综合分" width="100"><template #default="s"><strong>{{scoreText(s.row.final_score)}}</strong></template></el-table-column><el-table-column label="绩效等级" width="120"><template #default="s"><el-tag v-if="s.row.performance_grade" effect="plain">{{performanceGradeText(s.row)}}</el-tag><span v-else>未划分</span><el-tag v-if="s.row.performance_pending" size="small" type="warning">绩效待修订</el-tag></template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/><el-tag v-if="s.row.pending_revision" size="small" type="warning">待修订</el-tag></template></el-table-column><el-table-column prop="missing_items" label="缺失项"><template #default="s"><span v-if="s.row.missing_items" class="evaluation-warning">{{String(s.row.missing_items).split(',').map((x:string)=>componentLabels[x as ComponentCode]||x).join('、')}}</span><span v-else class="evaluation-good">无</span><el-tooltip v-if="s.row.waiver_score!=null" :content="s.row.waiver_reason||''"><el-tag size="small" type="success" effect="plain" style="margin-left:6px">豁免核定 {{scoreText(s.row.waiver_score)}}</el-tag></el-tooltip></template></el-table-column><el-table-column v-if="canManage" label="操作" width="130"><template #default="s"><el-button v-if="s.row.performance_managed" link type="primary" @click="openPerformance(s.row)">绩效结果</el-button><el-button v-else-if="s.row.status==='DRAFT'" link type="primary" @click="publish(s.row)">发布</el-button><el-button v-if="isAdmin&&!s.row.performance_managed&&s.row.status==='PUBLISHED'&&s.row.source_type!=='HISTORICAL'" link @click="reopen(s.row)">重开</el-button></template></el-table-column>
+          <el-table-column prop="period_key" label="月份" width="135"><template #default="s"><span>{{s.row.period_key}}</span><el-tag v-if="s.row.source_type==='HISTORICAL'" size="small" type="warning" effect="plain" class="history-tag">历史导入</el-tag></template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="综合分" width="100"><template #default="s"><strong>{{scoreText(s.row.final_score)}}</strong></template></el-table-column><el-table-column label="绩效等级" width="130"><template #default="s"><el-tag v-if="s.row.performance_grade" effect="plain">{{performanceGradeText(s.row)}}</el-tag><el-tag v-else-if="s.row.status==='PUBLISHED'" size="small" type="warning" effect="plain">无等级（历史）</el-tag><span v-else>未划分</span><el-tag v-if="s.row.performance_pending" size="small" type="warning">绩效待修订</el-tag></template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/><el-tag v-if="s.row.pending_revision" size="small" type="warning">待修订</el-tag></template></el-table-column><el-table-column prop="missing_items" label="缺失项"><template #default="s"><span v-if="s.row.missing_items" class="evaluation-warning">{{String(s.row.missing_items).split(',').map((x:string)=>componentLabels[x as ComponentCode]||x).join('、')}}</span><span v-else class="evaluation-good">无</span><el-tooltip v-if="s.row.waiver_score!=null" :content="s.row.waiver_reason||''"><el-tag size="small" type="success" effect="plain" style="margin-left:6px">豁免核定 {{scoreText(s.row.waiver_score)}}</el-tag></el-tooltip></template></el-table-column><el-table-column v-if="canManage" label="操作" width="130"><template #default="s"><el-button v-if="s.row.performance_managed" link type="primary" @click="openPerformance(s.row)">绩效结果</el-button><el-button v-else-if="s.row.status==='DRAFT'" link type="primary" @click="publish(s.row)">发布</el-button><el-button v-if="isAdmin&&!s.row.performance_managed&&s.row.status==='PUBLISHED'&&s.row.source_type!=='HISTORICAL'" link @click="reopen(s.row)">重开</el-button></template></el-table-column>
         </el-table>
       </SectionCard>
 
