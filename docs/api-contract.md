@@ -348,7 +348,7 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/evaluation/period/candidates` | `evaluation:view`，按数据范围过滤 | 月度/季度共用评分面板的员工队列 | `period=MONTH|QUARTER`；月度传 `month`、季度传 `quarter`；可选 `classId`、`classPositionId`、`keyword`、`status` | 员工、完成进度、待办状态与预览分，口径与月度一致 |
 | `GET` | `/api/v1/evaluation/period/detail` | `evaluation:view`，非 `EMPLOYEE`，按数据范围或评分任务指派校验 | 月度/季度共用评分面板的评分明细 | `employeeId`、`period`，以及 `month` 或 `quarter` | 统一结构的评分项、明细、加扣分与周期键 |
 | `PUT` | `/api/v1/evaluation/period/components/{component}` | `evaluation:submit`，按角色与评分任务指派校验 | 月度/季度共用评分面板的评分提交 | `employeeId`、`period`、`month` 或 `quarter`、可选 `scopeId`、`score`、`comment` | 空；委派既有月度/季度提交逻辑，不改变算分口径 |
-| `POST` | `/api/v1/evaluation/period/adjustments` | `evaluation:manage` | 月度/季度共用加扣分登记 | `employeeId`、`period`、`month` 或 `quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
+| `POST` | `/api/v1/evaluation/period/adjustments` | `evaluation:manage` | 月度/季度共用加扣分登记 | `employeeId`、`period`、`month` 或 `quarter`、`type`、`points`、`reason`、可选 `evidenceFileId`、可选 `categoryId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/templates` | `evaluation:view`（排除 `EMPLOYEE`） | 查询可复用评价模板（只读详情入口共用） | 无 | 模板规则、维护人和应用次数 |
 | `GET` | `/api/v1/evaluation/templates/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询模板完整明细 | 路径 `id` | 周期类型、评分项/权重/满分、任务与考试重点、加扣分上限、维护人与应用次数 |
 | `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度）；周期专属字段不跨周期落库：月度模板忽略季度月份权重与季度加扣分上限（按 0 保存），季度模板忽略月度加扣分上限（按 0 保存）；模板固定为八维（`dimension_version=2`） | 名称、说明、`periodType=MONTH|QUARTER`、八维评分项启停/本项满分/综合权重（启用项合计 100%）、任务/考试来源权重（考试用 `sourceCode=PLAN:id|LEGACY:id` 区分在线考试与历史导入考试，只传纯数字 `sourceCode`/`sourceId` 时按 `PLAN` 解析）、站点汇总方式、当前周期适用的加扣分上限 | 模板 ID |
@@ -365,7 +365,7 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/evaluation/schemes/{id}/publish` | `evaluation:manage` | 发布草稿方案，只替换同批次同周期类型的生效方案；`dimension_version<2` 的旧方案拒绝发布；发布后自动补齐当期草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人（幂等） | 路径 `id` | 空 |
 | `GET` | `/api/v1/evaluation/quarter/detail` | `evaluation:view`，按数据范围校验，`EMPLOYEE` 不可用 | 查询季度评价明细（分项、答辩、加减分） | `employeeId`、`quarter=2026-Q1` | 季度明细 |
 | `PUT` | `/api/v1/evaluation/quarter/components/{component}` | `evaluation:submit`，按评分项角色限制（`MENTOR`：旧导师/技能导师/技管老师；`STATION_MANAGER`：站长；`TRAINING_ADMIN`：旧培训；`AREA_MANAGER`：区域经理） | 提交季度评分项；站点必须指定本季度实际站点；已生成季度评分任务时只有被指派（含就地补人）的评分人可提交；未生成任务时按关系推导，站长还必须本人负责该站点（管理员除外） | `employeeId`、`quarter`、可选 `scopeId`、`score`、`comment` | 空 |
-| `POST` | `/api/v1/evaluation/quarter/adjustments` | `evaluation:manage` | 登记季度加扣分（写入 `period_type='QUARTER'` 流水） | `employeeId`、`quarter`、`type`、`points`、`reason`、可选 `evidenceFileId` | 调整 ID |
+| `POST` | `/api/v1/evaluation/quarter/adjustments` | `evaluation:manage` | 登记季度加扣分（写入 `period_type='QUARTER'` 流水） | `employeeId`、`quarter`、`type`、`points`、`reason`、可选 `evidenceFileId`、可选 `categoryId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/monthly/detail` | `evaluation:view`，非 `EMPLOYEE`，按数据范围校验 | 查询月度评分明细 | `employeeId`、`month` | 月度明细 |
 | `GET` | `/api/v1/evaluation/monthly/candidates` | `evaluation:view`，按数据范围及当月历史站点过滤 | 查询月度评价员工队列 | `month`；可选 `keyword`、`status` | 员工、完成进度、待办状态和预览分 |
 | `PUT` | `/api/v1/evaluation/monthly/components/{component}` | `evaluation:submit`，按评分项角色限制（`MENTOR`：旧导师/技能导师/技管老师；`STATION_MANAGER`：站长；`TRAINING_ADMIN`：旧培训；`AREA_MANAGER`：区域经理） | 提交指定评分项；站点评价必须指定当月实际站点；八维的技能导师/技管老师还需与员工档案对应字段一致 | `employeeId`、`month`、可选 `scopeId`、`score`、`comment` | 空 |
@@ -375,7 +375,7 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/monthly/overrides/{component}` | `ADMIN` 或 `SUPER_ADMIN` | 覆盖评分项 | `employeeId`、`month`、`score`、`reason` | 空 |
 | `DELETE` | `/api/v1/evaluation/monthly/overrides/{component}` | `ADMIN` 或 `SUPER_ADMIN` | 删除评分项覆盖 | `employeeId`、`month` | 空 |
 | `GET` | `/api/v1/evaluation/monthly` | `evaluation:view`，按数据范围过滤 | 查询月度评价记录 | `employeeId` | 月评列表 |
-| `POST` | `/api/v1/evaluation/adjustments` | `evaluation:manage` | 新增加扣分（按月度流水，兼容旧入口） | `employeeId`、`month`、`type=BONUS|DEDUCTION`、`points`、`reason`、`evidenceFileId` | 调整 ID |
+| `POST` | `/api/v1/evaluation/adjustments` | `evaluation:manage` | 新增加扣分（按月度流水，兼容旧入口） | `employeeId`、`month`、`type=BONUS|DEDUCTION`、`points`、`reason`、`evidenceFileId`、可选 `categoryId` | 调整 ID |
 | `POST` | `/api/v1/evaluation/summaries/generate-month` | `evaluation:manage` | 生成月度汇总 | `month` | 生成数量 |
 | `POST` | `/api/v1/evaluation/summaries/generate-quarter` | `evaluation:manage` | 按已发布季度方案生成季度汇总草稿 | `year`、`quarter` | 生成数量 |
 | `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
@@ -483,7 +483,8 @@ Authorization: Bearer <token>
 - 定性评价分项另有 `rawScore` / `classAverage` / `adjustK` / `balancedScore`，其中 `sourceScore` 等于平衡后得分。
 - 月度人工核定的组件分不体现在分项字段里，请读汇总的 `finalScore` 与分项的 `overrideScore` / `overrideReason`；导出把它们写进「核定标注」列。
 - **历史兼容只针对 V4 及更早的快照**：那批行的组件对象没有 `sourceScore` 键，只有 `effectiveScore`（见 `V4__evaluation_components.sql` 回填的 `{'legacy':true,components:[{code,weight,effectiveScore}]}`）。判断方式就是「组件对象是否含 `sourceScore` 键」：键存在就严格用它的值（哪怕为 `null`，导出留空），键缺失才回退读 `effectiveScore`。新数据一律不回退。
-- 季度明细与定性明细对已发布周期始终读 `score_summary.quarter_snapshot`，并返回 `scoreSource='SNAPSHOT'|'LIVE'`；重开期间（存在更新的草稿版本）仍是 `SNAPSHOT`，另返回 `draftExists=true` 与 `notice='当前存在草稿，以下为上次发布口径'`，不会切回实时口径。
+- 月度、季度与定性明细对已发布周期都读快照（月度 `score_summary.component_snapshot`、季度 `quarter_snapshot`），并返回 `scoreSource='SNAPSHOT'|'LIVE'`；重开期间（存在更新的草稿版本）仍是 `SNAPSHOT`，另返回 `draftExists=true` 与 `notice='当前存在草稿，以下为上次发布口径'`，不会切回实时口径。
+- 从未发布过、或只有草稿时按实时口径返回 `scoreSource='LIVE'`：此时明细里的加分/扣分按当前流水实时求和，并仍按方案上限截断（`min(合计, 上限)`）。也就是说已发布周期不会因为事后补录加减分而变分，草稿才会跟着变。
 
 ### 月度 / 季度模板分层（V64）
 
@@ -541,6 +542,15 @@ Authorization: Bearer <token>
 ## 加分减分任务（V65）
 
 管理端接口要求 `evaluation:manage`；员工端要求 `evaluation:view`、角色 `EMPLOYEE` 且只能操作本人记录。旧手工登记 `POST /evaluation/adjustments` 保留。
+
+手工登记（`POST /evaluation/adjustments`、`/period/adjustments`、`/quarter/adjustments`）写入前统一做两段校验，任一不满足直接 `400` 中文提示，不再依赖读分时截断：
+
+1. **单类上限**：传 `categoryId` 时校验 `evaluation_adjustment_category.max_points`，超出提示「本次 X 分超过类别「Y」的单项上限 Z 分」。
+2. **本期上限**：按方案 `bonus_cap` / `deduction_cap`（季度用 `quarter_bonus_cap` / `quarter_deduction_cap`）校验「已登记 + 本次」，超出提示「本期加分/扣分合计不能超过上限 X 分（已登记 Y 分，本次 Z 分）；如需更高额度请先调整方案上限」。
+
+写入成功后 `operation_log` 的 `CREATE_SCORE_ADJUSTMENT` / `CREATE_QUARTER_ADJUSTMENT` 记录请求体与写入前已登记合计（`registeredBefore`）。读分侧仍保留 `min(合计, 上限)` 截断，用于兜住历史脏数据或绕过接口直接改库的情况。
+
+已发布周期（含月度存在待处理修订、季度已锁定）不允许再登记加减分，直接 `409` 并提示「…无法再登记加减分；如需变更请走「修订与重开」」，避免出现「登记成功但已发布成绩不重算」的假象；任务化申报路径的评定同样受该限制。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |

@@ -414,6 +414,9 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 24. **豁免核定的统一判定**在 `EvaluationWaiverRules`，权限是 `evaluation:manage`（管理员 / 培训管理员），不要退回 `requireAdmin()`；预览（`MonthlyPerformanceService` / `QuarterlyPerformanceService`）、逐份发布、结果页 `waived`、导出「豁免」列全部调用同一套方法。
 25. **季度明细的正式口径固定读快照**：`quarterDetailView` / `qualitativeDetail` 对已发布周期只读 `quarter_snapshot`，重开期间（存在草稿版本）仍是 `SNAPSHOT`，靠 `draftExists` + `notice` 提示「当前存在草稿，以下为上次发布口径」；不要再按「是否存在更新草稿」切回实时口径。
 26. **`sourceScore` 的历史兼容边界**：只有 V4 及更早快照的组件对象缺 `sourceScore` 键时才回退 `effectiveScore`（判断依据是键是否存在，不是值是否为空）；新快照有键就严格用值，导出不做其它兜底。
+27. **月度明细也固定读快照**：`monthlyDetailView`（`/monthly/detail` 与 `/period/detail` 的 MONTH 分支）与月度定性明细都走「已发布读 `component_snapshot` + 汇总行 bonus/deduction」、否则实时算；返回 `scoreSource` / `draftExists` / `notice`，与季度同口径。发布后补录的加减分不再影响明细展示。
+28. **手工登记加减分的两道写前校验**：`EvaluationController.requireAdjustmentEditable` 拦已发布/待修订周期（409，提示走「修订与重开」），`requireAdjustmentWithinCap` 校验类别 `max_points` 与方案加分/扣分上限（400，中文提示含已登记与本次分值），审计写入 `registeredBefore`；读分侧 `min(合计, 上限)` 截断只是脏数据兜底，不要把它当主校验。
+29. **综合评价菜单权限档必须与接口一致**：`加减分明细` 页面接口要求 `evaluation:manage`，菜单项也放在 manage 档（`menuSupport.ts`），否则站长/导师点进去 403；打分角色的菜单收敛为「评价打分」「我的评分（待办）」（站长加只读「结果中心」），断言在 `menuSupport.test.ts`，改权限档时同步测试。
 
 ## 10. 当前未完成 / 待办
 
