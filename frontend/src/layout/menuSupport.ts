@@ -11,21 +11,29 @@ export const EVALUATION_GROUP_RUN='执行'
 export const EVALUATION_GROUP_RESULT='结果'
 export const EVALUATION_GROUP_MINE='我的'
 
+/** 只做打分的角色：区域经理、站长、技能导师，菜单收敛为打分相关入口。 */
+const EVALUATOR_ROLES=['AREA_MANAGER','STATION_MANAGER','MENTOR']
+
 /**
  * 综合评价菜单：一个入口只承担一类活动。
  * 配置＝搭一次（模板、加减分类别）；执行＝每期处理（本期任务、打分、加减分、例外、答辩）；
  * 结果＝回看（结果中心、加减分明细、修订重开）；我的＝个人待办。
- * 评分人由发布方案时自动预填，因此不单独提供“评分任务”入口。
+ * 评分人由发布方案时自动预填，因此「评分人例外」只给管理角色。
  */
 export function evaluationMenuItems(can:MenuPermission,employee:boolean,role?:string):MenuItem[]{
   if(employee)return [
     {to:'/evaluation/results',label:'我的评价'},
     {to:'/evaluation/my-adjustments',label:'我的加分申报'}
   ]
-  // 区域经理只做区域范围内的打分与本人待办，不暴露配置、加减分、答辩、结果中心等管理入口。
-  if(role==='AREA_MANAGER')return [
+  // 评分人（区域经理 / 站长 / 技能导师）只保留打分入口，不暴露配置、任务、加减分、答辩等管理项。
+  // 「评价打分」是按人检索的打分工作台（可选批次/班级找人、月度与季度切换）；
+  // 「我的评分（待办）」只列分配给我、带截止与逾期状态的任务清单（定性评价可原地打分，其余跳到打分页）。
+  // 两者共用同一批评分任务与提交接口，但一个是“按人找”、一个是“按待办处理”，因此都保留。
+  if(EVALUATOR_ROLES.includes(role||''))return [
     {to:'/evaluation/run/scoring',label:'评价打分',group:EVALUATION_GROUP_RUN},
-    {to:'/evaluation/my-tasks',label:'我的评分（待办）',group:EVALUATION_GROUP_MINE}
+    {to:'/evaluation/my-tasks',label:'我的评分（待办）',group:EVALUATION_GROUP_MINE},
+    // 站长需要随时核对本站得分：只给只读结果中心，数据仍按站点范围过滤。
+    ...(role==='STATION_MANAGER'?[{to:'/evaluation/results',label:'结果中心（本站只读）',group:EVALUATION_GROUP_RESULT}]:[])
   ]
   const children:MenuItem[]=[]
   if(can('evaluation:view'))children.push(
@@ -45,10 +53,11 @@ export function evaluationMenuItems(can:MenuPermission,employee:boolean,role?:st
     {to:'/evaluation/run/defenses',label:'答辩',group:EVALUATION_GROUP_RUN}
   )
   if(can('evaluation:view'))children.push(
-    {to:'/evaluation/results',label:'结果中心',group:EVALUATION_GROUP_RESULT},
-    {to:'/evaluation/results/adjustments',label:'加减分明细',group:EVALUATION_GROUP_RESULT}
+    {to:'/evaluation/results',label:'结果中心',group:EVALUATION_GROUP_RESULT}
   )
+  // 加减分明细的数据接口要求 evaluation:manage，菜单必须同档，否则点进去 403。
   if(can('evaluation:manage'))children.push(
+    {to:'/evaluation/results/adjustments',label:'加减分明细',group:EVALUATION_GROUP_RESULT},
     {to:'/evaluation/results/revisions',label:'修订与重开',group:EVALUATION_GROUP_RESULT}
   )
   if(can('evaluation:submit'))children.push({to:'/evaluation/my-tasks',label:'我的评分（待办）',group:EVALUATION_GROUP_MINE})

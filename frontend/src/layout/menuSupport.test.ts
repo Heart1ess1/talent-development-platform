@@ -28,10 +28,18 @@ describe('综合评价菜单分组',()=>{
 
   it('只有查看权限时不出现管理项，评分人只看到待办',()=>{
     const viewer=evaluationMenuItems(perms('evaluation:view'),false)
-    expect(viewer.map(item=>item.label)).toEqual(['评价模板与方案','本期任务','评价打分','结果中心','加减分明细'])
+    expect(viewer.map(item=>item.label)).toEqual(['评价模板与方案','本期任务','评价打分','结果中心'])
     const reviewer=evaluationMenuItems(perms('evaluation:view','evaluation:submit'),false)
     expect(reviewer.map(item=>item.label)).toContain('我的评分（待办）')
     expect(reviewer.every(item=>item.group!==EVALUATION_GROUP_MINE||item.to==='/evaluation/my-tasks')).toBe(true)
+  })
+
+  it('加减分明细只在管理档出现，与接口要求的 evaluation:manage 一致',()=>{
+    // 反证：把它放回 view 档会让站长/导师看到菜单、点进去 403。
+    expect(evaluationMenuItems(perms('evaluation:view'),false).map(item=>item.to)).not.toContain('/evaluation/results/adjustments')
+    expect(evaluationMenuItems(perms('evaluation:view','evaluation:submit'),false,'STATION_MANAGER').map(item=>item.to)).not.toContain('/evaluation/results/adjustments')
+    expect(evaluationMenuItems(perms('evaluation:view','evaluation:manage'),false).map(item=>item.to)).toContain('/evaluation/results/adjustments')
+    expect(evaluationMenuItems(perms('evaluation:view','evaluation:manage'),false).filter(item=>item.group===EVALUATION_GROUP_RESULT).map(item=>item.label)).toEqual(['结果中心','加减分明细','修订与重开'])
   })
 
   it('员工只有我的评价和我的加分申报，且不带分组标题',()=>{
@@ -47,12 +55,35 @@ describe('综合评价菜单分组',()=>{
     expect(items.some(item=>['/evaluation/config/templates','/evaluation/results','/evaluation/run/defenses','/evaluation/run/adjustments'].includes(item.to||''))).toBe(false)
   })
 
-  it('各评分角色都有评价打分入口与本人待办',()=>{
-    const permissions:Record<string,string[]>={MENTOR:['evaluation:view','evaluation:submit'],STATION_MANAGER:['evaluation:view','evaluation:submit'],TRAINING_ADMIN:['evaluation:view','evaluation:submit','evaluation:manage']}
-    for(const [role,codes] of Object.entries(permissions)){
-      const items=evaluationMenuItems(perms(...codes),false,role)
-      expect(items.map(item=>item.to)).toContain('/evaluation/run/scoring')
-      expect(items.map(item=>item.to)).toContain('/evaluation/my-tasks')
+  it('技能导师收敛为打分两项，站长多一个只读结果中心，区域经理保持两项',()=>{
+    const codes=['evaluation:view','evaluation:submit']
+    expect(evaluationMenuItems(perms(...codes),false,'MENTOR').map(item=>item.label)).toEqual(['评价打分','我的评分（待办）'])
+    expect(evaluationMenuItems(perms(...codes),false,'STATION_MANAGER').map(item=>item.label)).toEqual(['评价打分','我的评分（待办）','结果中心（本站只读）'])
+    expect(evaluationMenuItems(perms(...codes),false,'STATION_MANAGER').map(item=>item.to)).toEqual(['/evaluation/run/scoring','/evaluation/my-tasks','/evaluation/results'])
+    expect(evaluationMenuItems(perms(...codes),false,'AREA_MANAGER').map(item=>item.label)).toEqual(['评价打分','我的评分（待办）'])
+    // 反证：三个评分角色都不应再出现配置/本期任务/加减分/答辩/修订等只读或管理入口。
+    for(const role of ['MENTOR','STATION_MANAGER','AREA_MANAGER']){
+      const paths=evaluationMenuItems(perms(...codes),false,role).map(item=>item.to)
+      expect(paths).not.toContain('/evaluation/config/templates')
+      expect(paths).not.toContain('/evaluation/run')
+      expect(paths).not.toContain('/evaluation/run/adjustments')
+      expect(paths).not.toContain('/evaluation/run/defenses')
+      expect(paths).not.toContain('/evaluation/results/adjustments')
+      expect(paths).not.toContain('/evaluation/results/revisions')
+    }
+    // 两个打分入口职责不同：一个按人检索、一个按待办处理，因此都保留。
+    const mentorPaths=evaluationMenuItems(perms(...codes),false,'MENTOR').map(item=>item.to)
+    expect(mentorPaths).toContain('/evaluation/run/scoring')
+    expect(mentorPaths).toContain('/evaluation/my-tasks')
+  })
+
+  it('培训管理员/管理员/超管保持全量入口',()=>{
+    for(const role of ['TRAINING_ADMIN','ADMIN','SUPER_ADMIN']){
+      const items=evaluationMenuItems(perms('evaluation:view','evaluation:submit','evaluation:manage'),false,role)
+      expect(items).toHaveLength(12)
+      expect(items.map(item=>item.to)).toContain('/evaluation/config/templates')
+      expect(items.map(item=>item.to)).toContain('/evaluation/results/adjustments')
+      expect(items.map(item=>item.to)).toContain('/evaluation/results/revisions')
     }
   })
 })
