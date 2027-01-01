@@ -580,13 +580,13 @@ Authorization: Bearer <token>
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET / POST / PUT / DELETE | `/api/v1/evaluation/adjustment-categories[/{id}]` | 加分/减分类别维护；被任务或申报引用时只能停用 |
-| GET | `/api/v1/evaluation/adjustment-tasks` | 任务列表，支持 periodType/periodKey/status/batchId |
+| GET | `/api/v1/evaluation/adjustment-tasks` | 任务列表，支持 periodType/periodKey/status/batchId。列表同时返回两套统计口径：`claim_count`／`pending_count`／`approved_count` 是**项数**（申报条数），`claim_employee_count`／`pending_employee_count` 是**人数**（有申报的员工数／仍有未评完申报的员工数，只要有一条未评就算待评）；`participant_count` 是任务名单人数 |
 | POST / PUT | `/api/v1/evaluation/adjustment-tasks[/{id}]` | 建/改草稿：title、adjustType、periodType、periodKey、batchId、deadline、maxClaimsPerEmployee、categoryIds、note、scope、version。`scope` 结构见下方说明 |
 | GET | `/api/v1/evaluation/adjustment-tasks/{id}` | 详情：类别、参与人快照与应评/已评统计，并返回解析后的 `scope` 与 `scope_mode` |
 | POST | `/{id}/publish`、`/{id}/close` | 发布（重新解析范围并固化参与人快照、校验参与人所在批次已有目标周期方案）/ 结束申报 |
 | GET | `/api/v1/evaluation/adjustment-tasks/candidates?batchId=&businessUnitIds=&classIds=&keyword=` | 手动挑选参与员工，多值用逗号分隔 |
 | GET | `/api/v1/evaluation/adjustment-tasks/scope-preview?batchId=&all=&batchIds=&businessUnitIds=&classIds=&employeeIds=&limit=` | 预览当前范围人数与样例员工，用于发起页实时显示已选人数 |
-| GET | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 申报队列，支持 status、keyword |
+| GET | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 申报队列（按申报项平铺，供二级明细展开用），支持 status、keyword；前端「加减分明细」按 `employee_id` 聚合成员工行：行内 `申报数／已评数` 是项数，外层 `申报人数／待评人数` 用任务列表的人数口径 |
 | POST | `/api/v1/evaluation/adjustment-tasks/{id}/claims` | 管理员直接登记（可多选员工，减分主入口） |
 | POST | `/api/v1/evaluation/adjustment-claims/{id}/review` | 评定：`action=APPROVE` 或 `REJECT`、`awardedPoints`、`comment` |
 | POST | `/api/v1/evaluation/adjustment-claims/{id}/revoke` | 仅 `ADMIN`/`SUPER_ADMIN` 撤销已计分 |

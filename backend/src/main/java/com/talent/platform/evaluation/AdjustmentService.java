@@ -50,7 +50,9 @@ public class AdjustmentService {
 
   public List<Map<String,Object>> tasks(String periodType,String periodKey,String status,Long batchId){
     var args=new ArrayList<Object>();
-    String sql="select t.*,b.name batch_name,(select count(*) from adjustment_task_participant p where p.task_id=t.id) participant_count,(select count(*) from adjustment_claim c where c.task_id=t.id) claim_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='APPROVED') approved_count from adjustment_task t join talent_batch b on b.id=t.talent_batch_id where 1=1";
+    // claim_count / pending_count 是「申报项数」，claim_employee_count / pending_employee_count 是「人数」口径：
+    // 有申报的员工数、仍有未评申报的员工数（只要有一条没评完就算待评）。
+    String sql="select t.*,b.name batch_name,(select count(*) from adjustment_task_participant p where p.task_id=t.id) participant_count,(select count(*) from adjustment_claim c where c.task_id=t.id) claim_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_count,(select count(*) from adjustment_claim c where c.task_id=t.id and c.status='APPROVED') approved_count,(select count(distinct c.employee_id) from adjustment_claim c where c.task_id=t.id) claim_employee_count,(select count(distinct c.employee_id) from adjustment_claim c where c.task_id=t.id and c.status='SUBMITTED') pending_employee_count from adjustment_task t join talent_batch b on b.id=t.talent_batch_id where 1=1";
     if(periodType!=null&&!periodType.isBlank()){sql+=" and t.period_type=?";args.add(periodType);}
     if(periodKey!=null&&!periodKey.isBlank()){sql+=" and t.period_key=?";args.add(periodKey);}
     if(status!=null&&!status.isBlank()){sql+=" and t.status=?";args.add(status);}
