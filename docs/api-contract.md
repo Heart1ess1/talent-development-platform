@@ -350,12 +350,12 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/period/components/{component}` | `evaluation:submit`，按角色与评分任务指派校验 | 月度/季度共用评分面板的评分提交 | `employeeId`、`period`、`month` 或 `quarter`、可选 `scopeId`、`score`、`comment` | 空；委派既有月度/季度提交逻辑，不改变算分口径 |
 | `POST` | `/api/v1/evaluation/period/adjustments` | `evaluation:manage` | 月度/季度共用加扣分登记 | `employeeId`、`period`、`month` 或 `quarter`、`type`、`points`、`reason`、可选 `evidenceFileId`、可选 `categoryId` | 调整 ID |
 | `GET` | `/api/v1/evaluation/templates` | `evaluation:view`（排除 `EMPLOYEE`） | 查询可复用评价模板（只读详情入口共用） | 无 | 模板规则、维护人和应用次数 |
-| `GET` | `/api/v1/evaluation/templates/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询模板完整明细 | 路径 `id` | 周期类型、评分项/权重/满分、任务与考试重点、加扣分上限、维护人与应用次数 |
-| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度）；周期专属字段不跨周期落库：月度模板忽略季度月份权重与季度加扣分上限（按 0 保存），季度模板忽略月度加扣分上限（按 0 保存）；模板固定为八维（`dimension_version=2`） | 名称、说明、`periodType=MONTH|QUARTER`、八维评分项启停/本项满分/综合权重（启用项合计 100%）、任务/考试来源权重（考试用 `sourceCode=PLAN:id|LEGACY:id` 区分在线考试与历史导入考试，只传纯数字 `sourceCode`/`sourceId` 时按 `PLAN` 解析）、站点汇总方式、当前周期适用的加扣分上限 | 模板 ID |
+| `GET` | `/api/v1/evaluation/templates/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询模板完整明细 | 路径 `id` | 周期类型、评分项/权重/满分、定性四维子权重（`qualitativeDimensions`）、维护人与应用次数；模板不返回考试场次、任务成果与推送角色 |
+| `POST` | `/api/v1/evaluation/templates` | `evaluation:manage` | 新建评价模板（月度或季度）；周期专属字段不跨周期落库：月度模板忽略季度月份权重与季度加扣分上限（按 0 保存），季度模板忽略月度加扣分上限（按 0 保存）；模板固定为八维（`dimension_version=2`） | 名称、说明、`periodType=MONTH|QUARTER`、八维评分项启停/本项满分/综合权重（启用项合计 100%）、定性四维子权重（合计 100%）、站点汇总方式；**不再接收考试场次 / 任务成果 / 推送角色**（本场配置，见生成方案接口） | 模板 ID |
 | `PUT` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 编辑评价模板，不回写已应用方案 | 同创建模板 | 空 |
 | `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板（含周期类型） | 路径 `id` | 新模板 ID |
 | `DELETE` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 停止模板后续使用，保留已应用历史 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 应用模板：生成方案后可直接发布；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueAt` 是本次方案的整场截止时刻，模板本身不保存默认截止时间；`businessUnitId` 是本次方案所属板块（模板本身不绑定板块） | `templateId`、`batchId`、`effectiveMonth`、可选 `publish=true`、可选 `dueAt=2026-03-20T18:00:00`（具体年月日时分；留空按本周期最后一天 23:59:59 兜底；不得早于本周期开始）、可选 `businessUnitId`（留空=不限板块；同一批次+同期间+同板块重复应用返回 409 中文提示，不同板块可各应用一次）；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
+| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 生成方案（原「应用模板」）：模板只提供「启用哪些维度 + 维度权重 + 周期类型」，考试场次/任务成果/定性设置/加减分上限/板块/整场截止时刻都在这一步按本场配置并落到方案快照；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueAt` 是本次方案的整场截止时刻，模板本身不保存默认截止时间；`businessUnitId` 是本次方案所属板块（模板本身不绑定板块） | `templateId`、`batchId`、`effectiveMonth`、可选 `name`（方案名，≤128，允许重名）、可选 `publish=true`、可选 `dueAt=2026-03-20T18:00:00`（留空按本周期最后一天 23:59:59 兜底；不得早于本周期开始）、可选 `businessUnitId`（留空=不限板块；同一批次+同期间+同板块重复生成返回 409 中文提示，不同板块可各生成一次）、可选 `examSourceWeights`/`taskSourceWeights`（本场勾选的考试场次与任务成果，考试用 `sourceCode=PLAN:id|LEGACY:id`）、可选 `qualitativeDimensions`/`qualitativeRoles`/`qualitativeAdjustK`、可选 `bonusCap`/`deductionCap`/`quarterBonusCap`/`quarterDeductionCap`；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
 | `GET` | `/api/v1/evaluation/templates/apply-units` | `evaluation:manage` | 应用模板时的板块下拉：只返回该批次下实际有在职员工的 `business_unit`（含人数，按人数倒序） | `batchId` | `id`、`name`、`enabled`、`employees` |
 | `GET` | `/api/v1/evaluation/source-options` | `evaluation:manage` | 查询可配置内部权重的任务和考试；考试合并在线考试计划（`status=PUBLISHED`）与历史导入考试（`active=true` 且导入批次已发布），每条带 `sourceCode`（`PLAN:id` / `LEGACY:id`）与 `monthBucket`（`1-3`/`4-6`/`7-9`/`10-12`） | 无 | `tasks`、`exams`、`examMonthBuckets` |
 | `GET` | `/api/v1/evaluation/schemes` | `evaluation:view`（排除 `EMPLOYEE`） | 查询评分方案 | 可选 `batchId` | 方案列表 |
@@ -403,11 +403,27 @@ Authorization: Bearer <token>
    - **手动生成**（`generate` / `generate-quarter` / 汇总生成）直接返回 400「方案截止时间 {原时刻} 已过期，请先重设整场截止时间后再生成」，不产生任何任务。
    - 接口显式传入截止时刻时不参与过期判定，按操作人指定值生成。
 
+#### 模板与方案职责拆分（V84 `score_scheme.name`）
+
+| 内容 | 模板 `evaluation_template*` | 方案 `score_scheme*`（生成方案时确定） |
+| --- | --- | --- |
+| 名称、周期类型（MONTH / QUARTER）、启用哪些维度 + 维度权重 | 是 | 快照复制 |
+| 定性四维子权重 | 是（作为生成方案时的默认值，可在生成时调整） | 是（`score_scheme_qualitative_dimension`） |
+| 具体考试场次 / 任务成果 | 否（模板不接收、不保存、不返回） | 是（按本场选择，`score_scheme_source_weight`） |
+| 定性推送角色 / 调整系数 k / 画像标签能力 | 否 | 是（`score_scheme_qualitative_role` + `score_scheme.qualitative_adjust_k`） |
+| 加减分上限、板块、整场截止时刻 | 否 | 是（`score_scheme.*` / `business_unit_id` / `due_at`） |
+
+- 「应用模板」前端改称「生成方案」，可给方案命名（如「2026届新员工城轨板块2026年第四季度评价方案」）。
+- `score_scheme.name` 只用于展示与检索，**允许重名**（同批次同期间同板块的重复生成仍由 409 拦截，跨板块可同名）；老方案该列为 `NULL`，回显为「未命名方案」。
+- 提交哪类就校验哪类：生成方案时前端按已启用维度分别提交本场配置（`examSourceWeights` / `taskSourceWeights` / `qualitativeDimensions` + `qualitativeRoles`），某一类传了却是空列表、而对应维度已启用时返回 400 中文提示（「请选择参与的考试场次…」/「请选择参与的任务成果…」/「请填写四维子权重与推送角色…」）；没传的类不做要求，也不产生缺项。
+- 模板侧不做旧版兼容：评价模板在生产库从未实际使用，模板不再为老调用预填旧配置；模板侧遗留列/子表（`evaluation_template_source_weight`、`evaluation_template_qualitative_role`、模板加扣分上限/`qualitative_adjust_k`）停止读写但**不 DROP**（`evaluation_template_source_weight` 仍被考试删除引用检查使用）。方案侧与已发布快照结构、字段、算分口径一律不变。
+- 兼容保留：一个本场配置都不传的生成调用（历史测试与脚本）跳过上述校验，不报错也不从模板拷贝明细；老方案仍可照常算分与发布。
+
 #### 方案所属板块（V83 `score_scheme.business_unit_id`）
 
-- 模板仍然只是规则，不绑定板块；板块在「应用模板」时按次指定，落到方案上。老方案该字段为空 = 不限板块，行为与改造前逐字不变，不回填。
+- 模板仍然只是规则，不绑定板块；板块在「生成方案」时按次指定，落到方案上。老方案该字段为空 = 不限板块，行为与改造前逐字不变，不回填。
 - 方案匹配（`schemeFor` / 季度同口径）按「板块方案优先」：员工先取 `business_unit_id = 员工所属板块` 的方案，没有时才回退到 `business_unit_id IS NULL` 的历史方案。
-- 唯一性：同一批次 + 同期间 + 同板块只允许应用一次（返回 409，中文提示；留空板块不做该校验，保持既有可重复应用行为）；发布只退役**同板块**的旧方案，不同板块各应用一次互不影响。
+- 唯一性：同一批次 + 同期间 + 同板块只允许生成一次（返回 409，中文提示；留空板块不做该校验，保持既有可重复生成行为）；发布只退役**同板块**的旧方案，不同板块各生成一次互不影响。
 - 过滤落点：评价草稿与评分任务生成、评分候选、结果列表（`/evaluation/summaries/roster`）、导出（`exportRoster`）都按员工所属板块与方案板块对齐；结果/导出也可继续用 `businessUnitId` 参数显式过滤。定性评价的「板块均值」样本仍是员工所属 `business_unit`，方案限定板块时该样本自然就是该板块。
 
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。

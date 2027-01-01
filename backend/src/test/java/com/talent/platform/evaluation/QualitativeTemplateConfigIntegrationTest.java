@@ -53,17 +53,25 @@ class QualitativeTemplateConfigIntegrationTest {
   }
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
+  /** 模板只定规则：勾了定性评价但一个推送角色都没勾，模板保存照常成功（角色属于方案层）。 */
+  @Test void templateSaveDoesNotRequirePushRoles(){
+    long template=evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),List.of())).data();
+    assertThat(db.queryForObject("select qualitative_enabled from evaluation_template where id=?",Boolean.class,template)).isTrue();
+    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,template)).isEqualTo(4);
+    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,template)).isZero();
+  }
+
   @Test void qualitativeConfigSurvivesCreateReadUpdateCopyAndApply(){
     long template=evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER","AREA_MANAGER"},new boolean[]{true,false}))).data();
     assertThat(db.queryForObject("select qualitative_enabled from evaluation_template where id=?",Boolean.class,template)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("40");
-    assertThat(db.queryForObject("select qualitative_adjust_k from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("1.00");
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,template)).isEqualTo(4);
-    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=? and tag_enabled=true",Integer.class,template)).isEqualTo(1);
+    // 模板只保存四维子权重：推送角色属于本场配置，模板不再落库。
+    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,template)).isZero();
 
     Map<String,Object> detail=evaluations.template(template).data();
     assertThat((List<?>)detail.get("qualitativeDimensions")).hasSize(4);
-    assertThat((List<?>)detail.get("qualitativeRoles")).hasSize(2);
+    assertThat((List<?>)detail.get("qualitativeRoles")).isEmpty();
     assertThat((List<?>)evaluations.templates().data().stream().filter(x->template==((Number)x.get("id")).longValue()).findFirst().orElseThrow().get("qualitativeDimensions")).hasSize(4);
 
     // 编辑为关闭：权重归零、子表清空（"未勾选必须留空"）。
@@ -73,15 +81,18 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,template)).isZero();
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,template)).isZero();
 
-    // 重新启用后复制模板：子表必须连带复制。
+    // 重新启用后复制模板：四维子权重必须连带复制；角色本来就不在模板上。
     evaluations.updateTemplate(template,request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER","AREA_MANAGER"},new boolean[]{true,false})));
     long copy=evaluations.copyTemplate(template).data();
     assertThat(db.queryForObject("select qualitative_weight from evaluation_template where id=?",BigDecimal.class,copy)).isEqualByComparingTo("40");
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_dimension where template_id=?",Integer.class,copy)).isEqualTo(4);
-    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,copy)).isEqualTo(2);
+    assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,copy)).isZero();
 
-    // 应用成方案：方案快照与方案子表都要带上定性配置；整场截止时刻只在应用时落到方案上。
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,java.time.LocalDateTime.of(2027,5,20,18,0,0),null));
+    // 应用成方案：四维子权重与推送角色都按本场配置写到方案上；整场截止时刻只在应用时落到方案上。
+    long exam=exam();
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,java.time.LocalDateTime.of(2027,5,20,18,0,0),null,null,
+      List.of(new EvaluationController.SourceWeightRequest(exam,"PLAN:"+exam,new BigDecimal("100"))),null,null,null,null,null,
+      dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER","AREA_MANAGER"},new boolean[]{true,false}),null));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,copy);
     assertThat(db.queryForObject("select qualitative_enabled from score_scheme where id=?",Boolean.class,scheme)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("40");
@@ -92,9 +103,15 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(EvaluationService.componentsOf(evaluations.scheme(scheme).data())).contains("QUALITATIVE");
   }
 
-  @Test void conflictedOrBadWeightTemplatesAreRejectedBeforeAnyWrite(){
-    assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","20"),roles(new String[]{"STATION_MANAGER"},new boolean[]{false}),true,new BigDecimal("50")))).getMessage())
-      .contains("站长 → 站长评价");
+  /** 生成方案时考试维度要求本场选场次：造一场已发布考试即可。 */
+  private long exam(){
+    db.update("insert into exam_paper(name,created_by) values(?,?)",tag+"-试卷",admin);long paper=last();
+    db.update("insert into exam_plan(paper_id,name,starts_at,ends_at,duration_minutes,score_month,status,created_by) values(?,?,'2027-05-01 09:00:00','2027-05-02 09:00:00',60,'2027-05-01','PUBLISHED',?)",paper,tag+"-考试",admin);
+    return last();
+  }
+
+  @Test void badWeightsAreRejectedBeforeAnyWrite(){
+    // 角色冲突不再拦模板保存（角色属于方案层），模板侧只拦四维子权重与维度权重本身。
     assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("40"),dims("30","30","20","19"),roles(new String[]{"AREA_MANAGER"},new boolean[]{false})))).getMessage())
       .contains("定性评价四项子权重合计必须为100%");
     assertThat(assertThrows(BusinessException.class,()->evaluations.createTemplate(request(tag,true,new BigDecimal("41"),dims("30","30","20","20"),roles(new String[]{"AREA_MANAGER"},new boolean[]{false})))).getMessage())
@@ -118,7 +135,7 @@ class QualitativeTemplateConfigIntegrationTest {
       true,examWeight,hundred,false,zero,hundred,
       stationEnabled,stationEnabled?new BigDecimal("10"):zero,hundred,"AUTO_BY_DAYS",
       false,zero,hundred,
-      null,null,null,hundred,hundred,null,null,"MONTH",hundred,hundred,
+      null,null,null,hundred,hundred,"MONTH",hundred,hundred,
       false,zero,hundred,false,zero,hundred,false,zero,hundred,false,zero,hundred,
       qualitativeEnabled,qualitativeWeight,hundred,BigDecimal.ONE,dimensions,roles);
   }

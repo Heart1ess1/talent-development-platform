@@ -72,45 +72,7 @@ class QualitativeTemplateRulesTest {
     assertTrue(assertThrows(BusinessException.class,()->QualitativeTemplateRules.validateDimensions(duplicated)).getMessage().contains("不能重复配置"));
   }
 
-  // ---------- 未勾选：一律不校验 ----------
-
-  @Test void disabledQualitativeSkipsEveryInnerCheck(){
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(false,List.of(),List.of(),Map.of("STATION",true),new BigDecimal("9")));
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(false,dims("1","1","1","1"),List.of("UNKNOWN"),Map.of("STATION",true),null));
-  }
-
-  // ---------- 冲突矩阵 ----------
-
-  @Test void conflictIsRejectedWhenRoleAndItsComponentAreBothEnabled(){
-    BusinessException error=assertThrows(BusinessException.class,()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("STATION_MANAGER"),Map.of("STATION",true),BigDecimal.ONE));
-    assertTrue(error.getMessage().contains("无法保存"),error.getMessage());
-    assertTrue(error.getMessage().contains("站长 → 站长评价"),error.getMessage());
-    assertTrue(error.getMessage().contains("请二选一"),error.getMessage());
-  }
-
-  @Test void everyConflictIsListedInOneMessage(){
-    Map<String,Boolean> components=new LinkedHashMap<>();
-    components.put("STATION",true);components.put("CLASS_TEACHER",true);
-    BusinessException error=assertThrows(BusinessException.class,()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("STATION_MANAGER","AREA_MANAGER","TRAINING_ADMIN"),components,BigDecimal.ONE));
-    assertTrue(error.getMessage().contains("站长 → 站长评价"),error.getMessage());
-    assertTrue(error.getMessage().contains("培训管理员 → 班主任评价"),error.getMessage());
-    assertFalse(error.getMessage().contains("区域经理 → 区域经理评价"),"未启用对应维度的角色不应报冲突");
-  }
-
-  @Test void legalCrossCombinationsAreNotBlocked(){
-    // 八维启用站长评价，但定性没勾站长：允许。
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("AREA_MANAGER"),Map.of("STATION",true),BigDecimal.ONE));
-    // 定性勾了站长，但站长评价关闭：允许。
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("STATION_MANAGER"),Map.of("STATION",false),BigDecimal.ONE));
-    // 定性勾了站长，启用的是别的角色维度：允许。
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("STATION_MANAGER"),Map.of("STATION",false,"AREA_MANAGER",true),BigDecimal.ONE));
-    // 启用的维度与勾选的角色错位：允许。
-    Map<String,Boolean> components=new LinkedHashMap<>();
-    components.put("STATION",true);components.put("CLASS_TEACHER",true);
-    assertDoesNotThrow(()->QualitativeTemplateRules.validate(true,dims("25","25","25","25"),List.of("SKILL_MENTOR","TECH_MANAGER"),components,BigDecimal.ONE));
-  }
-
-  // ---------- 角色与标量 ----------
+  // ---------- 角色与标量（角色只在方案侧校验，模板保存不校验） ----------
 
   @Test void rolesMustBeOneOfTheFivePushRoles(){
     assertTrue(assertThrows(BusinessException.class,()->QualitativeTemplateRules.validateRoles(List.of())).getMessage().contains("至少需要勾选一个推送角色"));

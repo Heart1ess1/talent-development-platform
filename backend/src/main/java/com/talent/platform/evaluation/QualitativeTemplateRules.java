@@ -13,9 +13,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 定性评价（第九维）模板侧校验：两级权重 + 推送角色冲突矩阵。
+ * 定性评价（第九维）校验：模板侧只校验四维子权重（内层权重）与调整系数 k；
+ * 推送角色属于方案层配置，只在「生成方案」时校验（至少一个、只允许五类、不可重复），模板保存不校验角色。
  * <p>外层「所选维度合计 100%」沿用 {@link EvaluationRules#validateComponentWeights}，这里只负责把定性项并入同一份清单；
- * 内层四维子权重语义不同，独立校验。未勾选定性评价时全部跳过，旧模板的保存行为与报错文案逐字不变。
+ * 内层四维子权重语义不同，独立校验。未勾选定性评价时全部跳过。
  */
 final class QualitativeTemplateRules {
   private QualitativeTemplateRules(){}
@@ -57,15 +58,6 @@ final class QualitativeTemplateRules {
     EvaluationRules.validateComponentWeights(items);
   }
 
-  /** 单次完整校验：未勾选定性评价时直接放行（旧模板行为不变）。 */
-  static void validate(boolean qualitativeEnabled,List<DimensionWeight> dimensions,List<String> roles,Map<String,Boolean> componentEnabled,BigDecimal adjustK){
-    if(!qualitativeEnabled)return;
-    validateAdjustK(adjustK);
-    validateDimensions(dimensions);
-    validateRoles(roles);
-    validateConflicts(roles,componentEnabled);
-  }
-
   static void validateAdjustK(BigDecimal adjustK){
     if(adjustK==null)return;
     if(adjustK.compareTo(BigDecimal.ZERO)<0||adjustK.compareTo(BigDecimal.ONE)>0)throw new BusinessException(400,"定性评价调整系数 k 必须在 0~1 之间，1 表示不做板块平衡修正");
@@ -100,21 +92,5 @@ final class QualitativeTemplateRules {
       if(!chosen.add(code))throw new BusinessException(400,"定性评价推送角色「"+definition.label()+"」不能重复配置");
     }
     if(chosen.isEmpty())throw new BusinessException(400,"定性评价至少需要勾选一个推送角色，否则该维度没有评分人");
-  }
-
-  /** 冲突矩阵：定性勾选的角色不能与同一批评分人的既有维度同时启用；一次列出全部冲突。 */
-  static void validateConflicts(List<String> roles,Map<String,Boolean> componentEnabled){
-    Set<String> chosen=new LinkedHashSet<>();
-    for(String role:roles==null?List.<String>of():roles)chosen.add(normalizeRoleCode(role));
-    List<String> conflicts=new ArrayList<>();
-    for(PushRole role:PUSH_ROLES){
-      if(!chosen.contains(role.code()))continue;
-      if(!Boolean.TRUE.equals(componentEnabled.get(role.conflictComponent())))continue;
-      conflicts.add(role.label()+" → "+role.conflictComponentLabel());
-    }
-    if(conflicts.isEmpty())return;
-    throw new BusinessException(400,"无法保存：定性评价勾选的推送角色与模板中同一批评分人的既有维度同时启用，同一名员工会被重复打分。\n"
-      +"请二选一：① 关闭对应的既有维度；② 在定性评价中取消勾选对应角色。\n"
-      +"当前冲突："+String.join("；",conflicts)+"。");
   }
 }

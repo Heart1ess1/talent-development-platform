@@ -43,7 +43,7 @@ class QualitativeAssignmentIntegrationTest {
   @Autowired PermissionService permissions;
 
   String tag;
-  long admin,stationManager,areaManager,batch,employee,station;
+  long admin,stationManager,areaManager,batch,employee,station,exam;
   final YearMonth month=YearMonth.of(2027,11);
   final String quarterKey="2027-Q4";
 
@@ -74,13 +74,17 @@ class QualitativeAssignmentIntegrationTest {
     extraRole(stationManager,"MENTOR");
     db.update("insert into employee(employee_no,name,batch_id,status,station_id,mentor_user_id,skill_mentor_user_id) values(?,?,?,'ACTIVE',?,?,?)",tag+"-01",tag+"-01",batch,station,areaManager,stationManager);
     employee=last();
+    // 生成方案时考试维度要求本场选场次：造一场已发布考试即可。
+    db.update("insert into exam_paper(name,created_by) values(?,?)",tag+"-试卷",admin);long paper=last();
+    db.update("insert into exam_plan(paper_id,name,starts_at,ends_at,duration_minutes,score_month,status,created_by) values(?,?,'2027-11-01 09:00:00','2027-11-02 09:00:00',60,'2027-11-01','PUBLISHED',?)",paper,tag+"-考试",admin);
+    exam=last();
   }
 
   @AfterEach void clear(){SecurityContextHolder.clearContext();RequestContextHolder.resetRequestAttributes();}
 
   @Test void pushesOnlyCheckedRolesAndMergesMultiRoleReviewer(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue(),null));
+    evaluations.applyTemplate(schemeRequest(template,month,null,true,monthDue()));
     assignments.generateMonth(month,null,admin);
 
     Map<String,Object> task=db.queryForMap("select id,due_at from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",employee);
@@ -144,14 +148,14 @@ class QualitativeAssignmentIntegrationTest {
 
   private long generate(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue(),null));
+    evaluations.applyTemplate(schemeRequest(template,month,null,true,monthDue()));
     assignments.generateMonth(month,null,admin);
     return db.queryForObject("select id from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
   }
 
   private long generateQuarter(){
     long template=evaluations.createTemplate(request(tag+"-q","QUARTER",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,quarterDue(),null));
+    evaluations.applyTemplate(schemeRequest(template,YearMonth.of(2027,10),quarterKey,true,quarterDue()));
     assignments.generateQuarter(quarterKey,null,admin);
     long task=db.queryForObject("select id from evaluation_quarter_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
     // 整场截止时刻就是方案 due_at：2027-12-10 17:30:00，逐秒相等。
@@ -159,8 +163,15 @@ class QualitativeAssignmentIntegrationTest {
     return task;
   }
 
-  private static java.time.LocalDateTime monthDue(){return java.time.LocalDateTime.of(2027,11,10,18,30,0);}
-  private static java.time.LocalDateTime quarterDue(){return java.time.LocalDateTime.of(2027,12,10,17,30,0);}
+  /** 生成方案：模板只带维度权重，考试场次 / 四维子权重 / 推送角色都按本场显式提交。 */
+  private EvaluationController.ApplyTemplateRequest schemeRequest(long template,YearMonth effectiveMonth,String quarter,boolean publish,java.time.LocalDateTime due){
+    return new EvaluationController.ApplyTemplateRequest(template,batch,effectiveMonth,quarter,publish,due,null,null,
+      List.of(new EvaluationController.SourceWeightRequest(exam,"PLAN:"+exam,new BigDecimal("100"))),null,
+      null,null,null,null,dims(),List.of(
+        new EvaluationController.QualitativeRoleRequest("STATION_MANAGER",false),
+        new EvaluationController.QualitativeRoleRequest("SKILL_MENTOR",true)),null);
+  }
+  private static java.time.LocalDateTime monthDue(){return java.time.LocalDateTime.of(2027,11,10,18,30,0);}  private static java.time.LocalDateTime quarterDue(){return java.time.LocalDateTime.of(2027,12,10,17,30,0);}
 
   private static List<QualitativeEvaluationService.DimensionScoreInput> scores(String... values){
     List<QualitativeEvaluationService.DimensionScoreInput> rows=new ArrayList<>();
@@ -187,7 +198,7 @@ class QualitativeAssignmentIntegrationTest {
       true,new BigDecimal("60"),hundred,false,zero,hundred,
       false,zero,hundred,"AUTO_BY_DAYS",
       false,zero,hundred,
-      null,null,null,hundred,hundred,null,null,periodType,hundred,hundred,
+      null,null,null,hundred,hundred,periodType,hundred,hundred,
       false,zero,hundred,false,zero,hundred,false,zero,hundred,false,zero,hundred,
       qualitativeEnabled,qualitativeWeight,hundred,BigDecimal.ONE,dims(),roles);
   }

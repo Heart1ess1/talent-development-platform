@@ -49,7 +49,6 @@ public class EvaluationController {
     BigDecimal quarterMonth2Weight,
     BigDecimal quarterMonth3Weight,
     @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal bonusCap, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal deductionCap,
-    List<@Valid SourceWeightRequest> examSourceWeights,List<@Valid SourceWeightRequest> taskSourceWeights,
     @Pattern(regexp="MONTH|QUARTER") String periodType,
     @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterBonusCap,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterDeductionCap,
     Boolean skillMentorEnabled,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal skillMentorWeight,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal skillMentorMaxScore,
@@ -77,8 +76,23 @@ public class EvaluationController {
   public record QualitativeRoleRequest(@NotBlank String roleCode,Boolean tagEnabled) {}
   /** sourceCode 采用“来源:考试 id”（PLAN:16 / LEGACY:16）；旧客户端只传 sourceId 时按 exam_plan 处理。 */
   public record SourceWeightRequest(Long sourceId,String sourceCode,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal weight) {}
-  /** dueAt 是「整场截止时刻」（具体年月日时分）：应用模板时一次性落到方案上，模板本身不保存默认截止时间。 */
-  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, java.time.LocalDateTime dueAt, Long businessUnitId) {}
+  /**
+   * 生成方案：模板只提供「启用哪些维度 + 维度权重 + 四维子权重默认值 + 周期类型」，
+   * 具体考试场次 / 任务成果 / 定性设置 / 加减分上限 / 板块 / 整场截止时刻都在这一步由本场配置。
+   * 未传具体配置时回退到模板里的旧配置（老模板兼容），仍为空且维度已启用则拒绝。
+   */
+  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, java.time.LocalDateTime dueAt, Long businessUnitId,
+    @Size(max=128) String name,
+    List<@Valid SourceWeightRequest> examSourceWeights,List<@Valid SourceWeightRequest> taskSourceWeights,
+    @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal bonusCap,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal deductionCap,
+    @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterBonusCap,@DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal quarterDeductionCap,
+    List<@Valid QualitativeDimensionRequest> qualitativeDimensions,List<@Valid QualitativeRoleRequest> qualitativeRoles,
+    @Digits(integer=1,fraction=2) BigDecimal qualitativeAdjustK) {
+    /** 兼容旧调用方（历史测试与脚本）：不传本场配置时沿用模板里的旧配置。 */
+    public ApplyTemplateRequest(Long templateId,Long batchId,YearMonth effectiveMonth,String effectiveQuarter,Boolean publish,java.time.LocalDateTime dueAt,Long businessUnitId){
+      this(templateId,batchId,effectiveMonth,effectiveQuarter,publish,dueAt,businessUnitId,null,null,null,null,null,null,null,null,null,null);
+    }
+  }
   /** 草稿方案改整场截止时刻；null 表示恢复按周期最后一天 23:59:59 兜底。 */
   public record SchemeDeadlineRequest(java.time.LocalDateTime dueAt) {}
   /** 缺项豁免：管理员为草稿写明豁免原因与人工核定总分，预览与发布共用同一结果。 */
@@ -107,7 +121,7 @@ public class EvaluationController {
       where t.status<>'DELETED'
       order by t.status='ACTIVE' desc,t.updated_at desc,t.id desc
       """);
-    for(var template:templates){Long id=((Number)template.get("id")).longValue();template.put("examSourceWeights",sourceWeights("evaluation_template_source_weight","template_id",id,"EXAM"));template.put("taskSourceWeights",sourceWeights("evaluation_template_source_weight","template_id",id,"TASK"));putQualitativeConfig(template,TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id);}
+    for(var template:templates){Long id=((Number)template.get("id")).longValue();putQualitativeConfig(template,TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id);}
     return ApiResponse.ok(templates);
   }
 
@@ -124,8 +138,7 @@ public class EvaluationController {
       """,id);
     if(rows.isEmpty())throw new BusinessException(404,"评价模板不存在");
     Map<String,Object> template=new LinkedHashMap<>(rows.get(0));
-    template.put("examSourceWeights",sourceWeightDetails("evaluation_template_source_weight","template_id",id,"EXAM"));
-    template.put("taskSourceWeights",sourceWeightDetails("evaluation_template_source_weight","template_id",id,"TASK"));
+    // 模板不再携带考试场次/任务成果/推送角色：这些是本场配置，只在生成方案时落到方案上。
     putQualitativeConfig(template,TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id);
     return ApiResponse.ok(template);
   }
@@ -138,7 +151,7 @@ public class EvaluationController {
     db.update("insert into evaluation_template(name,description,period_type,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,created_by,updated_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       q.name().trim(),blankToNull(q.description()),q.periodType(),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),false,BigDecimal.ZERO,new BigDecimal("100"),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),false,BigDecimal.ZERO,new BigDecimal("100"),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),defenseScope(q.periodType()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.quarterBonusCap(),q.quarterDeductionCap(),q.deductionCap(),
       2,q.skillMentorEnabled(),q.skillMentorWeight(),q.skillMentorMaxScore(),q.techManagerEnabled(),q.techManagerWeight(),q.techManagerMaxScore(),q.areaManagerEnabled(),q.areaManagerWeight(),q.areaManagerMaxScore(),q.classTeacherEnabled(),q.classTeacherWeight(),q.classTeacherMaxScore(),q.qualitativeEnabled(),q.qualitativeWeight(),q.qualitativeMaxScore(),q.qualitativeAdjustK(),userId,userId);
-    Long id=db.queryForObject("select last_insert_id()",Long.class);replaceSourceWeights("evaluation_template_source_weight","template_id",id,q.examSourceWeights(),q.taskSourceWeights());replaceQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id,q.qualitativeDimensions(),q.qualitativeRoles());audit.log("CREATE_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",id,null,q);return ApiResponse.ok(id);
+    Long id=db.queryForObject("select last_insert_id()",Long.class);replaceQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id,q.qualitativeDimensions(),List.of());audit.log("CREATE_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",id,null,q);return ApiResponse.ok(id);
   }
 
   @PutMapping("/templates/{id}")
@@ -149,8 +162,7 @@ public class EvaluationController {
     db.update("update evaluation_template set name=?,description=?,period_type=?,exam_enabled=?,exam_weight=?,exam_max_score=?,task_enabled=?,task_weight=?,task_max_score=?,mentor_enabled=?,mentor_weight=?,mentor_max_score=?,station_enabled=?,station_weight=?,station_max_score=?,station_aggregation_mode=?,training_enabled=?,training_weight=?,training_max_score=?,defense_enabled=?,defense_weight=?,defense_max_score=?,defense_scope=?,quarter_month1_weight=?,quarter_month2_weight=?,quarter_month3_weight=?,bonus_cap=?,quarter_bonus_cap=?,quarter_deduction_cap=?,deduction_cap=?,dimension_version=?,skill_mentor_enabled=?,skill_mentor_weight=?,skill_mentor_max_score=?,tech_manager_enabled=?,tech_manager_weight=?,tech_manager_max_score=?,area_manager_enabled=?,area_manager_weight=?,area_manager_max_score=?,class_teacher_enabled=?,class_teacher_weight=?,class_teacher_max_score=?,qualitative_enabled=?,qualitative_weight=?,qualitative_max_score=?,qualitative_adjust_k=?,updated_by=? where id=? and status<>'DELETED'",
       q.name().trim(),blankToNull(q.description()),q.periodType(),q.examEnabled(),q.examWeight(),q.examMaxScore(),q.taskEnabled(),q.taskWeight(),q.taskMaxScore(),false,BigDecimal.ZERO,new BigDecimal("100"),q.stationEnabled(),q.stationWeight(),q.stationMaxScore(),stationMode(q.stationAggregationMode()),false,BigDecimal.ZERO,new BigDecimal("100"),q.defenseEnabled(),zero(q.defenseWeight()),maxScore(q.defenseMaxScore()),defenseScope(q.periodType()),q.quarterMonth1Weight(),q.quarterMonth2Weight(),q.quarterMonth3Weight(),q.bonusCap(),q.quarterBonusCap(),q.quarterDeductionCap(),q.deductionCap(),
       2,q.skillMentorEnabled(),q.skillMentorWeight(),q.skillMentorMaxScore(),q.techManagerEnabled(),q.techManagerWeight(),q.techManagerMaxScore(),q.areaManagerEnabled(),q.areaManagerWeight(),q.areaManagerMaxScore(),q.classTeacherEnabled(),q.classTeacherWeight(),q.classTeacherMaxScore(),q.qualitativeEnabled(),q.qualitativeWeight(),q.qualitativeMaxScore(),q.qualitativeAdjustK(),SecurityUtils.current().id(),id);
-    replaceSourceWeights("evaluation_template_source_weight","template_id",id,q.examSourceWeights(),q.taskSourceWeights());
-    replaceQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id,q.qualitativeDimensions(),q.qualitativeRoles());
+    replaceQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id,q.qualitativeDimensions(),List.of());
     audit.log("UPDATE_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",id,before,q);return ApiResponse.ok(null);
   }
 
@@ -161,7 +173,7 @@ public class EvaluationController {
     Map<String,Object> source=db.queryForMap("select * from evaluation_template where id=? and status<>'DELETED'",id);
     Long userId=SecurityUtils.current().id();
     db.update("insert into evaluation_template(name,description,period_type,status,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,created_by,updated_by) select concat(name,' - 副本'),description,period_type,'ACTIVE',exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",userId,userId,id);
-    Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into evaluation_template_source_weight(template_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from evaluation_template_source_weight where template_id=?",created,id);copyQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",id,TEMPLATE_QUALITATIVE_DIMENSION,"template_id",created);audit.log("COPY_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",created,source,null);return ApiResponse.ok(created);
+    Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into evaluation_template_qualitative_dimension(template_id,dimension_code,label,weight,sort_order) select ?,dimension_code,label,weight,sort_order from evaluation_template_qualitative_dimension where template_id=?",created,id);audit.log("COPY_EVALUATION_TEMPLATE","EVALUATION_TEMPLATE",created,source,null);return ApiResponse.ok(created);
   }
 
   @DeleteMapping("/templates/{id}")
@@ -189,13 +201,45 @@ public class EvaluationController {
     validateDueAt(q.dueAt(),effectiveMonth);
     requireApplicableBusinessUnit(q.batchId(),q.businessUnitId(),periodType,effectiveMonth);
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
-    db.update("insert into score_scheme(batch_id,business_unit_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",
-      q.batchId(),q.businessUnitId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
-    Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());
-    copyQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",q.templateId(),SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id);
+    db.update("insert into score_scheme(batch_id,name,business_unit_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,?,?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,case when period_type='QUARTER' then 0 else 10 end,case when period_type='QUARTER' then 10 else 0 end,case when period_type='QUARTER' then 10 else 0 end,case when period_type='QUARTER' then 0 else 10 end,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,1.00,?,? from evaluation_template where id=?",
+      q.batchId(),schemeName(q.name()),q.businessUnitId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
+    Long id=db.queryForObject("select last_insert_id()",Long.class);
+    // 模板只带四维子权重这类规则；考试场次、任务成果、推送角色、加减分上限一律由本场配置决定。
+    db.update("insert into score_scheme_qualitative_dimension(scheme_id,dimension_code,label,weight,sort_order) select ?,dimension_code,label,weight,sort_order from evaluation_template_qualitative_dimension where template_id=?",id,q.templateId());
+    // 考试场次 / 任务成果 / 定性推送角色只认本场配置；模板里的旧配置不再参与生成方案。
+    if(q.examSourceWeights()!=null||q.taskSourceWeights()!=null)replaceSourceWeights("score_scheme_source_weight","scheme_id",id,q.examSourceWeights(),q.taskSourceWeights());
+    if(q.qualitativeDimensions()!=null||q.qualitativeRoles()!=null)replaceQualitativeConfig(SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id,q.qualitativeDimensions(),q.qualitativeRoles());
+    if(q.qualitativeAdjustK()!=null)db.update("update score_scheme set qualitative_adjust_k=? where id=?",q.qualitativeAdjustK(),id);
+    if(q.bonusCap()!=null||q.deductionCap()!=null||q.quarterBonusCap()!=null||q.quarterDeductionCap()!=null)
+      db.update("update score_scheme set bonus_cap=coalesce(?,bonus_cap),deduction_cap=coalesce(?,deduction_cap),quarter_bonus_cap=coalesce(?,quarter_bonus_cap),quarter_deduction_cap=coalesce(?,quarter_deduction_cap) where id=?",q.bonusCap(),q.deductionCap(),q.quarterBonusCap(),q.quarterDeductionCap(),id);
+    requireGeneratedSchemeConfig(id,q);
+    // 推送角色属于方案层：只在生成方案时校验（五类之内、不可重复），模板保存不校验角色。
+    if(q.qualitativeRoles()!=null&&!q.qualitativeRoles().isEmpty())QualitativeTemplateRules.validateRoles(q.qualitativeRoles().stream().map(QualitativeRoleRequest::roleCode).toList());
     if(Boolean.TRUE.equals(q.publish()))publishScheme(id);
-    audit.log("APPLY_EVALUATION_TEMPLATE","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
+    audit.log("GENERATE_SCORE_SCHEME","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
   }
+  /** 方案名允许重名（只用于展示与检索），空白按未命名处理。 */
+  private static String schemeName(String name){return name==null||name.isBlank()?null:name.trim();}
+  /**
+   * 「提交了哪一类就校验哪一类」：前端在生成方案时按已启用维度分别提交本场配置（考试/任务/定性），
+   * 提交了某类且该维度已启用、却一条配置都没有时拒绝生成并给出中文提示；未提交的类不做要求，也不产生缺项。
+   * 一个本场配置都不传的老调用保持历史行为（不从模板拷贝明细，也不报错）。
+   */
+  private void requireGeneratedSchemeConfig(Long schemeId,ApplyTemplateRequest q){
+    boolean examSubmitted=q.examSourceWeights()!=null,taskSubmitted=q.taskSourceWeights()!=null;
+    boolean qualitativeSubmitted=q.qualitativeDimensions()!=null||q.qualitativeRoles()!=null;
+    if(!examSubmitted&&!taskSubmitted&&!qualitativeSubmitted)return;
+    var scheme=db.queryForMap("select exam_enabled,task_enabled,qualitative_enabled from score_scheme where id=?",schemeId);
+    if(examSubmitted&&flag(scheme.get("exam_enabled"))&&db.queryForObject("select count(*) from score_scheme_source_weight where scheme_id=? and component_type='EXAM'",Integer.class,schemeId)==0)
+      throw new BusinessException(400,"方案启用了考试维度，请选择参与的考试场次后再生成方案");
+    if(taskSubmitted&&flag(scheme.get("task_enabled"))&&db.queryForObject("select count(*) from score_scheme_source_weight where scheme_id=? and component_type='TASK'",Integer.class,schemeId)==0)
+      throw new BusinessException(400,"方案启用了任务成果维度，请选择参与的任务成果后再生成方案");
+    if(qualitativeSubmitted&&flag(scheme.get("qualitative_enabled"))&&db.queryForObject("select count(*) from score_scheme_qualitative_dimension where scheme_id=?",Integer.class,schemeId)==0)
+      throw new BusinessException(400,"方案启用了定性评价，请填写四维子权重与推送角色后再生成方案");
+    if(qualitativeSubmitted&&flag(scheme.get("qualitative_enabled"))&&db.queryForObject("select count(*) from score_scheme_qualitative_role where scheme_id=?",Integer.class,schemeId)==0)
+      throw new BusinessException(400,"方案启用了定性评价，请勾选至少一个推送角色后再生成方案");
+  }
+  private static boolean flag(Object value){return Boolean.TRUE.equals(value)||value instanceof Number number&&number.intValue()!=0;}
   static String quarterKey(YearMonth month){return month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1);}
 
   /**
@@ -297,7 +341,7 @@ public class EvaluationController {
     Long batch=((Number)source.get("batch_id")).longValue();
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,batch);
     db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select batch_id,template_id,period_type,?,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,case when period_type='MONTH' and defense_scope='QUARTER' then false else defense_enabled end,case when period_type='MONTH' and defense_scope='QUARTER' then 0 else defense_weight end,defense_max_score,case when period_type='QUARTER' then 'QUARTER' else 'MONTH' end,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,? from score_scheme where id=?",version,SecurityUtils.current().id(),id);
-    Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from score_scheme_source_weight where scheme_id=?",created,id);copyQualitativeConfig(SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id,SCHEME_QUALITATIVE_DIMENSION,"scheme_id",created);audit.log("COPY_SCORE_SCHEME_TO_DRAFT","SCORE_SCHEME",created,source,null);return ApiResponse.ok(created);
+    Long created=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from score_scheme_source_weight where scheme_id=?",created,id);copySchemeQualitativeConfig(id,created);audit.log("COPY_SCORE_SCHEME_TO_DRAFT","SCORE_SCHEME",created,source,null);return ApiResponse.ok(created);
   }
 
   /**
@@ -963,20 +1007,12 @@ public class EvaluationController {
   private void validateTemplate(TemplateRequest q){validateMaxScores(List.of(q.examMaxScore(),q.taskMaxScore(),q.stationMaxScore(),maxScore(q.defenseMaxScore()),q.skillMentorMaxScore(),q.techManagerMaxScore(),q.areaManagerMaxScore(),q.classTeacherMaxScore(),q.qualitativeMaxScore()));
     // 外层：所选维度（八维 + 可选第九维定性评价）启用项权重必须合计 100%。
     QualitativeTemplateRules.validateWeights(List.of(weighted(q.examEnabled(),q.examWeight()),weighted(q.taskEnabled(),q.taskWeight()),weighted(q.stationEnabled(),q.stationWeight()),weighted(q.skillMentorEnabled(),q.skillMentorWeight()),weighted(q.techManagerEnabled(),q.techManagerWeight()),weighted(q.areaManagerEnabled(),q.areaManagerWeight()),weighted(q.classTeacherEnabled(),q.classTeacherWeight()),weighted(q.defenseEnabled(),q.defenseWeight())),q.qualitativeEnabled(),q.qualitativeWeight());
-    stationMode(q.stationAggregationMode());resolveSourceWeights(q.examSourceWeights(),"EXAM");resolveSourceWeights(q.taskSourceWeights(),"TASK");
-    // 内层：四维子权重合计 100%，且定性勾选的角色不得与同一批评分人的既有维度同时启用；未勾选定性时全部跳过，旧模板行为不变。
-    QualitativeTemplateRules.validate(q.qualitativeEnabled(),dimensionsOf(q),roleCodesOf(q),conflictComponents(q),q.qualitativeAdjustK());}
-  /** 冲突矩阵只关心这五对「定性推送角色 → 既有维度」，其余维度与定性评价无关。 */
-  private static Map<String,Boolean> conflictComponents(TemplateRequest q){
-    Map<String,Boolean> enabled=new LinkedHashMap<>();
-    enabled.put("STATION",q.stationEnabled());enabled.put("AREA_MANAGER",q.areaManagerEnabled());
-    enabled.put("SKILL_MENTOR",q.skillMentorEnabled());enabled.put("TECH_MANAGER",q.techManagerEnabled());enabled.put("CLASS_TEACHER",q.classTeacherEnabled());
-    return enabled;
-  }
+    stationMode(q.stationAggregationMode());
+    // 内层：四维子权重合计 100%；未勾选定性时跳过。推送角色属于方案层配置，模板保存不校验角色。
+    if(q.qualitativeEnabled())QualitativeTemplateRules.validateDimensions(dimensionsOf(q));}
   private static List<QualitativeTemplateRules.DimensionWeight> dimensionsOf(TemplateRequest q){
     return q.qualitativeDimensions().stream().map(x->new QualitativeTemplateRules.DimensionWeight(x.dimensionCode(),x.weight())).toList();
   }
-  private static List<String> roleCodesOf(TemplateRequest q){return q.qualitativeRoles().stream().map(QualitativeRoleRequest::roleCode).toList();}
   private static EvaluationRules.WeightedItem weighted(boolean enabled,BigDecimal weight){return new EvaluationRules.WeightedItem(enabled,weight==null?BigDecimal.ZERO:weight);}
   private String periodType(Object value){String type=value==null||String.valueOf(value).isBlank()?"MONTH":String.valueOf(value);if(!Set.of("MONTH","QUARTER").contains(type))throw new BusinessException(400,"不支持的模板周期");return type;}
   private String defenseScope(String periodType){return "QUARTER".equals(periodType)?"QUARTER":"MONTH";}
@@ -1051,6 +1087,12 @@ public class EvaluationController {
     row.put("qualitativeDimensions",qualitativeDimensions(dimensionTable,ownerColumn,ownerId));
     row.put("qualitativeRoles",qualitativeRoles(qualitativeRoleTable(dimensionTable),ownerColumn,ownerId));
   }
+  /** 方案复制成草稿：方案侧定性子表整表复制（模板侧已不承载这些配置）。 */
+  private void copySchemeQualitativeConfig(Long sourceId,Long targetId){
+    db.update("insert into "+SCHEME_QUALITATIVE_DIMENSION+"(scheme_id,dimension_code,label,weight,sort_order) select ?,dimension_code,label,weight,sort_order from "+SCHEME_QUALITATIVE_DIMENSION+" where scheme_id=?",targetId,sourceId);
+    String roleTable=qualitativeRoleTable(SCHEME_QUALITATIVE_DIMENSION);
+    db.update("insert into "+roleTable+"(scheme_id,role_code,tag_enabled,sort_order) select ?,role_code,tag_enabled,sort_order from "+roleTable+" where scheme_id=?",targetId,sourceId);
+  }
   /** 整体覆盖写入：勾选定性评价时写四维子权重与角色能力，未勾选时清空子表（"未勾选必须留空"）。 */
   private void replaceQualitativeConfig(String dimensionTable,String ownerColumn,Long ownerId,List<QualitativeDimensionRequest> dimensions,List<QualitativeRoleRequest> roles){
     String roleTable=qualitativeRoleTable(dimensionTable);
@@ -1065,11 +1107,6 @@ public class EvaluationController {
     order=0;
     for(QualitativeRoleRequest item:roles==null?List.<QualitativeRoleRequest>of():roles)
       db.update("insert into "+roleTable+"("+ownerColumn+",role_code,tag_enabled,sort_order) values(?,?,?,?)",ownerId,QualitativeTemplateRules.normalizeRoleCode(item.roleCode()),Boolean.TRUE.equals(item.tagEnabled()),order++);
-  }
-  /** 模板→模板副本、模板→方案快照、方案→新草稿三条复制链路共用，子表必须一起复制。 */
-  private void copyQualitativeConfig(String sourceDimensionTable,String sourceOwnerColumn,Long sourceOwnerId,String targetDimensionTable,String targetOwnerColumn,Long targetOwnerId){
-    db.update("insert into "+targetDimensionTable+"("+targetOwnerColumn+",dimension_code,label,weight,sort_order) select ?,dimension_code,label,weight,sort_order from "+sourceDimensionTable+" where "+sourceOwnerColumn+"=?",targetOwnerId,sourceOwnerId);
-    db.update("insert into "+qualitativeRoleTable(targetDimensionTable)+"("+targetOwnerColumn+",role_code,tag_enabled,sort_order) select ?,role_code,tag_enabled,sort_order from "+qualitativeRoleTable(sourceDimensionTable)+" where "+sourceOwnerColumn+"=?",targetOwnerId,sourceOwnerId);
   }
   private boolean managesHistoricalStation(Long employeeId,YearMonth month,Long userId){for(var period:service.stationPeriods(employeeId,month)){Integer count=db.queryForObject("select count(*) from station_manager_scope where station_id=? and user_id=?",Integer.class,period.stationId(),userId);if(count!=null&&count>0)return true;}return false;}
   /** 区域经理数据范围：管辖范围覆盖员工当期（或当季任一在站）站点即可查看与评分。 */

@@ -59,7 +59,7 @@ class EightDimensionEvaluationIntegrationTest {
     BigDecimal hundred=new BigDecimal("100"),zero=new BigDecimal("0");
     return new EvaluationController.TemplateRequest(name,null,
       false,zero,hundred,false,zero,hundred,false,zero,hundred,"AUTO_BY_DAYS",false,zero,hundred,
-      null,null,null,new BigDecimal("10"),new BigDecimal("10"),null,null,"MONTH",new BigDecimal("10"),new BigDecimal("10"),
+      null,null,null,new BigDecimal("10"),new BigDecimal("10"),"MONTH",new BigDecimal("10"),new BigDecimal("10"),
       skillMentor,new BigDecimal(skillWeight),hundred,techManager,new BigDecimal(techWeight),hundred,areaManager,areaManager?hundred:zero,hundred,classTeacher,new BigDecimal(classWeight),hundred,
       false,zero,hundred,new BigDecimal("1.00"),List.of(),List.of());
   }

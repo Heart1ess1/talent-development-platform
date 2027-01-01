@@ -24,6 +24,14 @@ describe('模板配置按周期严格分开',()=>{
     expect(payload).not.toHaveProperty('deductionCap')
   })
 
+  it('模板提交只含维度权重与四维子权重，不再携带考试场次/任务成果明细',()=>{
+    const payload=templatePayload('MONTH',emptyTemplate())
+    expect(payload).not.toHaveProperty('examSourceWeights')
+    expect(payload).not.toHaveProperty('taskSourceWeights')
+    expect(Object.keys(payload)).not.toContain('examSourceWeights')
+    expect(Object.keys(payload)).not.toContain('taskSourceWeights')
+  })
+
   it('表单可见字段不跨周期混显',()=>{
     const month=visibleTemplateFields('MONTH')
     expect(month).toContain('monthCaps')

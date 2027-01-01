@@ -50,17 +50,14 @@ describe('定性评价模板配置',()=>{
     expect(qualitativeValidationError(hundredOne)).toBe('定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 101%')
   })
 
-  it('至少需要一个推送角色',()=>{
-    expect(qualitativeValidationError(editor({qualitativeRoles:[]}))).toContain('至少需要勾选一个推送角色')
+  it('模板保存不因缺少推送角色而失败（推送角色属于方案层）',()=>{
+    expect(qualitativeValidationError(editor({qualitativeRoles:[]}))).toBeNull()
   })
 
-  it('角色与同一批评分人的既有维度同时启用时报冲突且一次列全',()=>{
+  it('冲突矩阵仍可计算用于展示，但模板保存不再因角色拦截',()=>{
     const value=editor({stationEnabled:true,classTeacherEnabled:true,qualitativeRoles:[{roleCode:'STATION_MANAGER',tagEnabled:false},{roleCode:'AREA_MANAGER',tagEnabled:true},{roleCode:'TRAINING_ADMIN',tagEnabled:false}]})
     expect(qualitativeConflicts(value).map(x=>`${x.roleLabel} → ${x.componentLabel}`)).toEqual(['站长 → 站长评价','培训管理员 → 班主任评价'])
-    const message=qualitativeValidationError(value)||''
-    expect(message).toContain('无法保存')
-    expect(message).toContain('站长 → 站长评价')
-    expect(message).toContain('培训管理员 → 班主任评价')
+    expect(qualitativeValidationError(value)).toBeNull()
   })
 
   it('合法交叉组合不误拦',()=>{

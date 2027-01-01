@@ -44,7 +44,6 @@ export function templateDetailRows(row:any):DetailRow[]{
     {label:'评分维度',value:dimensionText(row)},
     {label:'状态',value:row?.status==='ACTIVE'?'可用':'停用'},
     {label:'已应用方案',value:`${row?.applied_count||0} 次`},
-    {label:'加扣分上限',value:detailCapText(row)},
     {label:'创建人',value:row?.creator_name||'—'},
     {label:'更新人',value:row?.updater_name||'—'},
     {label:'更新时间',value:row?.updated_at||'—'}
@@ -53,6 +52,7 @@ export function templateDetailRows(row:any):DetailRow[]{
 
 export function schemeDetailRows(row:any):DetailRow[]{
   return [
+    {label:'方案名称',value:row?.name||'未命名方案'},
     {label:'周期类型',value:detailPeriodLabel(row)},
     {label:'评分维度',value:dimensionText(row)},
     {label:'生效周期',value:detailEffectiveText(row)},

@@ -63,16 +63,13 @@ export function roleBlockedByComponent(editor:any,roleCode:string){
   return Boolean(role&&editor?.[role.enabledKey])
 }
 
-/** 前端保存前提示；不替代后端校验，文案与后端保持一致。未启用定性评价时一律返回 null。 */
+/** 前端保存前提示（仅模板层）：只校验四维子权重与 k；推送角色属于方案层，生成方案时才校验。 */
 export function qualitativeValidationError(editor:any){  if(!editor?.qualitativeEnabled)return null
   const rows:Array<{weight:number|string}>=(editor.qualitativeDimensions||[]).filter((x:any)=>x&&x.dimensionCode)
   if(rows.length!==qualitativeDimensionDefinitions.length)return '请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理'
   if(rows.some(row=>Number(row.weight||0)<=0))return '定性评价各子项权重必须大于0'
   const total=qualitativeDimensionTotal(rows)
   if(total!==100)return `定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 ${total}%`
-  if(!(editor.qualitativeRoles||[]).length)return '定性评价至少需要勾选一个推送角色，否则该维度没有评分人'
-  const conflicts=qualitativeConflicts(editor)
-  if(conflicts.length)return `无法保存：定性评价勾选的推送角色与模板中同一批评分人的既有维度同时启用，同一名员工会被重复打分。请二选一：① 关闭对应的既有维度；② 在定性评价中取消勾选对应角色。当前冲突：${conflicts.map(x=>`${x.roleLabel} → ${x.componentLabel}`).join('；')}。`
   const k=editor.qualitativeAdjustK
   if(k!==null&&k!==undefined&&(Number(k)<0||Number(k)>1))return '定性评价调整系数 k 必须在 0~1 之间'
   return null

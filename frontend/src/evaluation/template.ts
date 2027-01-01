@@ -23,9 +23,9 @@ export function templatesOfPeriod(templates:Array<Record<string,any>>,period:Tem
   return templates.filter(row=>periodOfRow(row)===period)
 }
 
-/** 编辑器表单可见字段：用于保证月度不渲染季度字段、季度不渲染月度字段。 */
+/** 编辑器表单可见字段：用于保证月度不渲染季度字段、季度不渲染月度字段（考试场次/任务成果只在生成方案时选）。 */
 export function visibleTemplateFields(period:TemplatePeriod){
-  const shared=['name','description','periodType','exam','task','station','skillMentor','techManager','areaManager','classTeacher','defense','sourceWeights']
+  const shared=['name','description','periodType','exam','task','station','skillMentor','techManager','areaManager','classTeacher','defense']
   return period==='QUARTER'?[...shared,'quarterCaps','quarterMonthWeights']:[...shared,'monthCaps','stationAggregationMode']
 }
 

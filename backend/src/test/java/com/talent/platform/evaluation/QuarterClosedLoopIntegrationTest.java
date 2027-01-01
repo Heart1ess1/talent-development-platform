@@ -158,23 +158,30 @@ class QuarterClosedLoopIntegrationTest {
       extra,extra?new BigDecimal("20"):zero,hundred,
       false,zero,hundred,"AUTO_BY_DAYS",
       extra,extra?new BigDecimal("20"):zero,hundred,
-      null,null,null,new BigDecimal("0"),new BigDecimal("0"),null,null,
+      null,null,null,new BigDecimal("0"),new BigDecimal("0"),
       periodType,new BigDecimal("0"),new BigDecimal("0"),
       false,zero,hundred,false,zero,hundred,false,zero,hundred,false,zero,hundred,
       true,new BigDecimal(qualitativeWeight),hundred,new BigDecimal(k),dimensions(),pushRoles);
   }
 
-  /** 季度四维方案（考试/任务/答辩/定性），应用时一次性写入整场截止时刻。 */
+  /** 季度四维方案（考试/任务/答辩/定性），生成方案时一次性写入本场考试/任务、四维子权重、推送角色、k 与整场截止时刻。 */
   private long applyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",true,"40",k,roles())).data();
-    // 考试/任务成果都按方案勾选取数：先把造数里的考试与任务勾进去，再发布，草稿才带得上这两维的分。
-    long scheme=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,false,dueAt,null)).data();
-    selectBatchSources(scheme);
+    long scheme=evaluations.applyTemplate(schemeRequest(template,YearMonth.of(2027,10),quarterKey,true,false,dueAt,k,roles())).data();
     evaluations.publishScheme(scheme);
     return scheme;
   }
 
-  /** 把造数时导入的历史考试与任务勾进方案（各自内部权重 100），对应「按勾选而非月份」的取数口径。 */
+  /** 本场配置：模板只带维度权重，考试/任务/四维子权重/推送角色/k 都在生成方案时提交。 */
+  private EvaluationController.ApplyTemplateRequest schemeRequest(long template,YearMonth effectiveMonth,String quarter,boolean extra,boolean publish,LocalDateTime dueAt,String k,List<EvaluationController.QualitativeRoleRequest> pushRoles){
+    boolean withSources=extra&&seededExam!=0&&seededTask!=0;
+    return new EvaluationController.ApplyTemplateRequest(template,batch,effectiveMonth,quarter,publish,dueAt,null,null,
+      withSources?List.of(new EvaluationController.SourceWeightRequest(seededExam,"LEGACY:"+seededExam,new BigDecimal("100"))):null,
+      withSources?List.of(new EvaluationController.SourceWeightRequest(seededTask,null,new BigDecimal("100"))):null,
+      null,null,null,null,dimensions(),pushRoles,new BigDecimal(k));
+  }
+
+  /** 造数晚于方案的场景：把考试/任务补勾进已生成的方案（对应「按勾选而非月份」的取数口径）。 */
   private void selectBatchSources(long schemeId){
     if(seededExam!=0)db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'EXAM','LEGACY',?,100)",schemeId,seededExam);
     if(seededTask!=0)db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'TASK','TASK',?,100)",schemeId,seededTask);
@@ -183,13 +190,14 @@ class QuarterClosedLoopIntegrationTest {
   /** 只有定性评价的季度方案（权重 100），综合分等于平衡后的定性得分，便于逐位核对。 */
   private long applyQualitativeOnlyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",false,"100",k,roles())).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt,null)).data();
+    return evaluations.applyTemplate(schemeRequest(template,YearMonth.of(2027,10),quarterKey,false,true,dueAt,k,roles())).data();
   }
 
   private long applyQualitativeOnlyMonthScheme(String suffix,String k,YearMonth effective,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"MONTH",false,"100",k,
       List.of(new EvaluationController.QualitativeRoleRequest("STATION_MANAGER",true)))).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,effective,null,true,dueAt,null)).data();
+    return evaluations.applyTemplate(schemeRequest(template,effective,null,false,true,dueAt,k,
+      List.of(new EvaluationController.QualitativeRoleRequest("STATION_MANAGER",true)))).data();
   }
 
   // ---------------------------------------------------------------- 外部来源数据（考试/任务/答辩）

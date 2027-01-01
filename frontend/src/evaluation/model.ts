@@ -75,9 +75,7 @@ export function emptyTemplate(){return {
   qualitativeDimensions:[] as Array<{dimensionCode:string;label:string;weight:number}>,
   qualitativeRoles:[] as Array<{roleCode:string;tagEnabled:boolean}>,
   quarterMonth1Weight:33.33,quarterMonth2Weight:33.33,quarterMonth3Weight:33.34,
-  bonusCap:10,deductionCap:10,quarterBonusCap:10,quarterDeductionCap:10,
-  examSourceWeights:[] as Array<{sourceCode:string|null;weight:number}>,
-  taskSourceWeights:[] as Array<{sourceId:number|null;weight:number}>
+  bonusCap:10,deductionCap:10,quarterBonusCap:10,quarterDeductionCap:10
 }}
 
 export function periodTypeText(value:unknown){return value==='QUARTER'?'季度模板':'月度模板'}
