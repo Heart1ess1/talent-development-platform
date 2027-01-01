@@ -417,6 +417,9 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 27. **月度明细也固定读快照**：`monthlyDetailView`（`/monthly/detail` 与 `/period/detail` 的 MONTH 分支）与月度定性明细都走「已发布读 `component_snapshot` + 汇总行 bonus/deduction」、否则实时算；返回 `scoreSource` / `draftExists` / `notice`，与季度同口径。发布后补录的加减分不再影响明细展示。
 28. **手工登记加减分的两道写前校验**：`EvaluationController.requireAdjustmentEditable` 拦已发布/待修订周期（409，提示走「修订与重开」），`requireAdjustmentWithinCap` 校验类别 `max_points` 与方案加分/扣分上限（400，中文提示含已登记与本次分值），审计写入 `registeredBefore`；读分侧 `min(合计, 上限)` 截断只是脏数据兜底，不要把它当主校验。
 29. **综合评价菜单权限档必须与接口一致**：`加减分明细` 页面接口要求 `evaluation:manage`，菜单项也放在 manage 档（`menuSupport.ts`），否则站长/导师点进去 403；打分角色的菜单收敛为「评价打分」「我的评分（待办）」（站长加只读「结果中心」），断言在 `menuSupport.test.ts`，改权限档时同步测试。
+30. **考试维度按「勾选」取数，不按月份**：`ExamSourceSelectionIntegrationTest` 锁死四条口径——别的月份的考试照样算分、没勾选的考试有成绩也不计入、勾选但缺考按 0 分并标注 `ABSENT`／`note=缺考，按 0 分计入`、一场未选时 `missingReason=方案未选择考试场次…` 而不是静默 0 分。旧的「按 `score_month` 过滤」写法会把整场静默剔除，改回去测试立刻失败。
+31. **任务成果维度（TASK）仍按期间过滤**：`taskAggregate` 用 `coalesce(a.score_month, date(t.deadline))` 落在周期内取数，且未勾选的任务仍会以「未配置来源」参与权重兜底。与考试口径不一致，属已知差异，改动前需要产品确认，不要顺手一起改。
+32. **方案板块（V83 `score_scheme.business_unit_id`）**：模板不绑定板块，应用模板时按次指定；匹配时板块方案优先、回退不限板块；发布只退役同板块旧方案；同批次+同期间+同板块重复应用 409。老方案为空字段行为不变、不回填。过滤落点在方案匹配、草稿/任务生成（`schemeFor` 按员工所属板块）、结果列表、导出与定性板块均值取样。
 
 ## 10. 当前未完成 / 待办
 

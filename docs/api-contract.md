@@ -355,7 +355,8 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 编辑评价模板，不回写已应用方案 | 同创建模板 | 空 |
 | `POST` | `/api/v1/evaluation/templates/{id}/copy` | `evaluation:manage` | 复制为独立模板（含周期类型） | 路径 `id` | 新模板 ID |
 | `DELETE` | `/api/v1/evaluation/templates/{id}` | `evaluation:manage` | 停止模板后续使用，保留已应用历史 | 路径 `id` | 空 |
-| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 应用模板：生成方案后可直接发布；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueAt` 是本次方案的整场截止时刻，模板本身不保存默认截止时间 | `templateId`、`batchId`、`effectiveMonth`、可选 `publish=true`、可选 `dueAt=2026-03-20T18:00:00`（具体年月日时分；留空按本周期最后一天 23:59:59 兜底；不得早于本周期开始）；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
+| `POST` | `/api/v1/evaluation/templates/apply` | `evaluation:manage` | 应用模板：生成方案后可直接发布；`publish=true` 时立即发布并自动生成当期评价草稿与评分任务（幂等）；`dueAt` 是本次方案的整场截止时刻，模板本身不保存默认截止时间；`businessUnitId` 是本次方案所属板块（模板本身不绑定板块） | `templateId`、`batchId`、`effectiveMonth`、可选 `publish=true`、可选 `dueAt=2026-03-20T18:00:00`（具体年月日时分；留空按本周期最后一天 23:59:59 兜底；不得早于本周期开始）、可选 `businessUnitId`（留空=不限板块；同一批次+同期间+同板块重复应用返回 409 中文提示，不同板块可各应用一次）；季度模板另传 `effectiveQuarter=2026-Q1`，且 `effectiveMonth` 必须是该季度首月 | 方案 ID |
+| `GET` | `/api/v1/evaluation/templates/apply-units` | `evaluation:manage` | 应用模板时的板块下拉：只返回该批次下实际有在职员工的 `business_unit`（含人数，按人数倒序） | `batchId` | `id`、`name`、`enabled`、`employees` |
 | `GET` | `/api/v1/evaluation/source-options` | `evaluation:manage` | 查询可配置内部权重的任务和考试；考试合并在线考试计划（`status=PUBLISHED`）与历史导入考试（`active=true` 且导入批次已发布），每条带 `sourceCode`（`PLAN:id` / `LEGACY:id`）与 `monthBucket`（`1-3`/`4-6`/`7-9`/`10-12`） | 无 | `tasks`、`exams`、`examMonthBuckets` |
 | `GET` | `/api/v1/evaluation/schemes` | `evaluation:view`（排除 `EMPLOYEE`） | 查询评分方案 | 可选 `batchId` | 方案列表 |
 | `GET` | `/api/v1/evaluation/schemes/{id}` | `evaluation:view`（排除 `EMPLOYEE`） | 只读查询方案完整明细（已发布/历史方案不可编辑） | 路径 `id` | 周期类型、生效周期、版本、评分项/权重、加扣分上限、创建人、发布人、发布时间 |
@@ -402,6 +403,13 @@ Authorization: Bearer <token>
    - **手动生成**（`generate` / `generate-quarter` / 汇总生成）直接返回 400「方案截止时间 {原时刻} 已过期，请先重设整场截止时间后再生成」，不产生任何任务。
    - 接口显式传入截止时刻时不参与过期判定，按操作人指定值生成。
 
+#### 方案所属板块（V83 `score_scheme.business_unit_id`）
+
+- 模板仍然只是规则，不绑定板块；板块在「应用模板」时按次指定，落到方案上。老方案该字段为空 = 不限板块，行为与改造前逐字不变，不回填。
+- 方案匹配（`schemeFor` / 季度同口径）按「板块方案优先」：员工先取 `business_unit_id = 员工所属板块` 的方案，没有时才回退到 `business_unit_id IS NULL` 的历史方案。
+- 唯一性：同一批次 + 同期间 + 同板块只允许应用一次（返回 409，中文提示；留空板块不做该校验，保持既有可重复应用行为）；发布只退役**同板块**的旧方案，不同板块各应用一次互不影响。
+- 过滤落点：评价草稿与评分任务生成、评分候选、结果列表（`/evaluation/summaries/roster`）、导出（`exportRoster`）都按员工所属板块与方案板块对齐；结果/导出也可继续用 `businessUnitId` 参数显式过滤。定性评价的「板块均值」样本仍是员工所属 `business_unit`，方案限定板块时该样本自然就是该板块。
+
 月度评分项包括 `EXAM`、`TASK`、`MENTOR`、`STATION`、`TRAINING`、`DEFENSE`；关闭项权重必须为零。答辩只从对应任务当前已发布成绩取分，不能通过月度录分或覆盖接口修改；启用但缺少正式成绩时禁止发布月评，零分有效。每项原始得分允许使用自己的满分口径（最高 `999.99`），计算时换算为百分比后再乘综合权重，因此启用项权重之和必须为 `100%`。人工评分任务未全部提交时返回 `averageScore` 供过程查看，但 `finalAverageScore` 为空；全部当前评分人提交后才返回正式平均分。已发布月度汇总会锁定对应月份，除管理员重开外不可继续修改。
 
 ### 八维评价维度（V70 / V71）
@@ -410,7 +418,7 @@ Authorization: Bearer <token>
 
 | 顺序 | code | 维度 | 类型 | 评分人来源 | 聚合方式 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `EXAM` | 考试成绩 | 自动 | 已发布考试成绩 | 按考试内部权重归一 |
+| 1 | `EXAM` | 考试成绩 | 自动 | 方案勾选的考试场次（`score_scheme_source_weight`，`source_kind=PLAN|LEGACY`） | 按考试内部权重归一；勾选但缺考按 0 分 |
 | 2 | `TASK` | 任务成果 | 自动 | 任务审核得分 | 按任务内部权重归一 |
 | 3 | `STATION` | 站长评价 | 人工 | 员工当期在站站点的 `STATION_MANAGER` | 按在站天数加权或主站 |
 | 4 | `SKILL_MENTOR` | 技能导师评价 | 人工 | `employee.skill_mentor_user_id`（账号需 `MENTOR` 角色） | 单人评分，任务可显式改派 |
@@ -420,6 +428,15 @@ Authorization: Bearer <token>
 | 8 | `DEFENSE` | 答辩成绩 | 自动 | 已发布答辩成绩 | 按满分折算 |
 
 启用项权重必须合计 `100%`（含班主任评价）。旧 `MENTOR`（技术导师 + 技能导师平均）与 `TRAINING`（培训管理员平均）已下线：模板保存、人工核定与评分提交都不再接受这两个评分项。
+
+### 考试维度取数口径（按勾选，不按月份）
+
+- 取数只认方案快照 `score_scheme_source_weight` 里勾选的考试场次（`component_type='EXAM'`，`source_kind='PLAN'` 走 `exam_plan`，`'LEGACY'` 走 `legacy_exam`），**不再按 `score_month` / 期间过滤**：考试落在哪个月都算，只要被方案勾选。
+- 没勾选的考试即使员工有成绩也不计入，也不会产生缺考。
+- 员工成绩仍按既有规则取：同一场多次作答取已发布成绩的最高分；历史导入只认已发布导入批次。
+- 勾选的场次视为必须参加：考试已结束（`coalesce(exam_assignment.window_ends_at, exam_plan.ends_at)` 或 `legacy_exam.exam_date` 已过）仍无有效成绩时，该场按 `0` 分计入，明细 `status=ABSENT` 且 `note='缺考，按 0 分计入'`；考试未结束时该场是 `PENDING`（等待成绩），不会提前算 0。
+- 维度启用但方案一场都没选：不静默算 0，`missing_items` 含 `EXAM`，明细组件带 `missingReason='方案未选择考试场次，考试成绩不计入综合分'`。
+- 对历史结果的影响：已发布汇总读快照（`component_snapshot` / `quarter_snapshot`），分数不会因为本口径变化而改变；只有草稿（未发布）在重算时会按新口径变化。
 
 班主任评价与培训管理员带班班级（V71）：
 
