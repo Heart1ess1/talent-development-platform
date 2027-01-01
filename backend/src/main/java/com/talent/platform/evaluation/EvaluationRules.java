@@ -54,21 +54,19 @@ final class EvaluationRules {
       throw new BusinessException(400,"任务或考试已指定权重不能超过100%");
   }
 
-  static List<WeightedSource> allocateSourceWeights(List<SourceScore> sources, Map<String,BigDecimal> configured) {
-    if(sources.isEmpty())return List.of();
-    Map<String,BigDecimal> matched=new LinkedHashMap<>();
-    for(SourceScore source:sources)if(configured.containsKey(source.sourceCode()))matched.put(source.sourceCode(),configured.get(source.sourceCode()));
-    BigDecimal explicit=matched.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add);
-    long unspecified=sources.stream().filter(x->!matched.containsKey(x.sourceCode())).count();
-    BigDecimal fallback=unspecified==0?BigDecimal.ZERO:new BigDecimal("100").subtract(explicit).max(BigDecimal.ZERO)
-      .divide(BigDecimal.valueOf(unspecified),8,RoundingMode.HALF_UP);
+  /**
+   * 按方案勾选的内部权重加权：只接受方案里勾选过的来源，权重按勾选合计归一。
+   * 未勾选的来源即使有成绩也不参与，也不会作为「未配置来源」去均分剩余权重（旧兜底路径已删除）。
+   */
+  static List<WeightedSource> weightedConfiguredSources(List<SourceScore> sources, Map<String,BigDecimal> configured) {
+    var selected=sources.stream().filter(x->configured.containsKey(x.sourceCode())).toList();
+    if(selected.isEmpty())return List.of();
+    BigDecimal explicit=selected.stream().map(x->configured.get(x.sourceCode())).reduce(BigDecimal.ZERO,BigDecimal::add);
     var result=new ArrayList<WeightedSource>();
-    for(SourceScore source:sources){
-      BigDecimal weight=matched.getOrDefault(source.sourceCode(),fallback);
-      if(unspecified==0&&explicit.compareTo(BigDecimal.ZERO)>0)
-        weight=weight.multiply(new BigDecimal("100")).divide(explicit,8,RoundingMode.HALF_UP);
-      if(unspecified==0&&explicit.compareTo(BigDecimal.ZERO)==0)
-        weight=new BigDecimal("100").divide(BigDecimal.valueOf(sources.size()),8,RoundingMode.HALF_UP);
+    for(SourceScore source:selected){
+      BigDecimal weight=explicit.compareTo(BigDecimal.ZERO)>0
+        ?configured.get(source.sourceCode()).multiply(new BigDecimal("100")).divide(explicit,8,RoundingMode.HALF_UP)
+        :new BigDecimal("100").divide(BigDecimal.valueOf(selected.size()),8,RoundingMode.HALF_UP);
       BigDecimal contribution=source.scorePercent()==null||weight.compareTo(BigDecimal.ZERO)==0?null:
         source.scorePercent().multiply(weight).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
       result.add(new WeightedSource(source.sourceCode(),source.scorePercent(),weight,contribution));

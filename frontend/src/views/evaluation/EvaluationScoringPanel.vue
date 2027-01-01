@@ -7,7 +7,7 @@ import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
 import {loadDictionaryValues,type DictionaryOption} from '@/utils/masterData'
 import {clearRoleTodos} from '@/utils/roleTodo'
-import {componentLabels,componentStatusLabels,scoreText,type ComponentCode,type ScoreComponent} from '@/evaluation/model'
+import {absentLabel,componentLabels,componentStatusLabels,scoreText,type ComponentCode,type ScoreComponent} from '@/evaluation/model'
 import {qualitativeBreakdownText,qualitativeDetailRequest,qualitativeDimensionDefinitions,qualitativeProgress} from '@/evaluation/qualitative'
 import {adjustmentRequest,candidatesRequest,detailRequest,generateRequest,manualEntryKey,panelComponents,parseQuarterKey,periodKey,quarterFromDate,quarterKey,snapshotNotice,stationRowState,submitRequest,type QuarterInput} from '@/evaluation/panel'
 import type {EvaluationPeriod} from '@/evaluation/navigation'
@@ -230,7 +230,7 @@ onMounted(async()=>{[classOptions.value,classPositionOptions.value]=await Promis
                 </template>
                 <template v-else-if="component.enabled&&component.sourceType==='AUTO'">
                   <div v-if="component.breakdown?.length" class="source-breakdown">
-                    <div v-for="row in component.breakdown" :key="row.sourceCode||row.sourceId" class="source-breakdown-row"><span><strong>{{row.name}}</strong><small>{{row.status==='ABSENT'?'缺考（按 0 分计入）':row.status==='PENDING'?'等待成绩':'内部权重 '+row.weight+'%'}}</small></span><b>{{scoreText(row.scorePercent)}}</b><em>{{row.contribution===null?'—':`贡献 ${scoreText(row.contribution)}`}}</em></div>
+                    <div v-for="row in component.breakdown" :key="row.sourceCode||row.sourceId" class="source-breakdown-row"><span><strong>{{row.name}}</strong><small>{{row.status==='ABSENT'?absentLabel(row):row.status==='PENDING'?'等待成绩':'内部权重 '+row.weight+'%'}}</small></span><b>{{scoreText(row.scorePercent)}}</b><em>{{row.contribution===null?'—':`贡献 ${scoreText(row.contribution)}`}}</em></div>
                   </div>
                   <p v-else class="evaluation-muted">本{{periodName}}暂无已分配的{{component.code==='EXAM'?'考试成绩':'任务'}}。</p>
                   <el-button link type="primary" @click="jump(component)">前往{{component.code==='EXAM'?'考试成绩':'任务审核'}} <el-icon><Right/></el-icon></el-button>

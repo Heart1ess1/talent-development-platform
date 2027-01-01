@@ -139,7 +139,7 @@ public class EvaluationService {
     LocalDate from=start.atDay(1),to=end.atEndOfMonth();
     boolean defenseEnabled=bool(scheme.get("defense_enabled"));
     SourceAggregate exam=examAggregate(employee,scheme,null);
-    SourceAggregate task=taskAggregate(employee,from,to,scheme);
+    SourceAggregate task=taskAggregate(employee,scheme,null);
     Map<String,Object> defense=defenseEnabled?quarterDefense(employee,key):null;
     Map<String,List<Map<String,Object>>> manual=quarterScores(employee,key);
     StationAggregate station=quarterStationAggregate(employee,key,start,end,manual.getOrDefault("STATION",List.of()));
@@ -174,7 +174,11 @@ public class EvaluationService {
         // 维度启用但方案一场考试都没选：不静默按 0 分处理，明确给出缺项原因。
         if(!exam.configured())item.put("missingReason","方案未选择考试场次，考试成绩不计入综合分");
       }
-      if("TASK".equals(code))item.put("breakdown",task.items());
+      if("TASK".equals(code)){
+        item.put("breakdown",task.items());
+        // 维度启用但方案一个任务都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!task.configured())item.put("missingReason","方案未选择任务成果，任务成绩不计入综合分");
+      }
       if("DEFENSE".equals(code)){
         item.put("breakdown",defense==null?List.of():List.of(quarterDefenseItem(defense)));
         if(defense==null)item.put("missingReason","本季度答辩成绩尚未发布");
@@ -311,7 +315,7 @@ public class EvaluationService {
   private MonthlyCalculation calculate(Long employeeId, YearMonth month, Map<String,Object> scheme,SourceMove move) {
     LocalDate start = month.atDay(1), end = month.atEndOfMonth();
     SourceAggregate exam = examAggregate(employeeId,scheme,move);
-    SourceAggregate task = taskAggregate(employeeId,start,end,scheme,move);
+    SourceAggregate task = taskAggregate(employeeId,scheme,move);
     boolean taskDefense="TASK_MONTH_V1".equals(scheme.get("monthly_rule_version"));
     var defenseRows=db.queryForList("select d.score,d.full_score,t.name task_name,t.id task_id,t.period_month,d.version,d.id source_id from defense_result d join defense_task t on t.id=d.task_id join defense_task_participant p on p.task_id=t.id and p.employee_id=d.employee_id and p.active_flag=1 where d.employee_id=? and t.period_month=? and d.status='PUBLISHED' and t.status in ('ACTIVE','ENDED')",employeeId,start);
     if(!taskDefense)defenseRows=db.queryForList("select score,full_score,id source_id,version from defense_result where employee_id=? and period_month=? and task_id is null and session_id is null and status='PUBLISHED'",employeeId,start);
@@ -368,7 +372,11 @@ public class EvaluationService {
         // 维度启用但方案一场考试都没选：不静默按 0 分处理，明确给出缺项原因。
         if(!exam.configured())item.put("missingReason","方案未选择考试场次，考试成绩不计入综合分");
       }
-      if("TASK".equals(code))item.put("breakdown",task.items());
+      if("TASK".equals(code)){
+        item.put("breakdown",task.items());
+        // 维度启用但方案一个任务都没选：不静默按 0 分处理，明确给出缺项原因。
+        if(!task.configured())item.put("missingReason","方案未选择任务成果，任务成绩不计入综合分");
+      }
       if("DEFENSE".equals(code)){
         item.put("breakdown",defenseRows.stream().map(row->{var value=new LinkedHashMap<String,Object>();value.put("taskName",row.get("task_name"));value.put("taskId",row.get("task_id"));value.put("month",month.toString());value.put("status","PUBLISHED");value.put("version",row.get("version"));value.put("sourceId",row.get("source_id"));value.put("score",row.get("score"));value.put("fullScore",row.get("full_score"));return value;}).toList());
         if(defenseRows.isEmpty()){
@@ -415,35 +423,48 @@ public class EvaluationService {
     return result;
   }
 
-  private SourceAggregate taskAggregate(Long employeeId,LocalDate start,LocalDate end,Map<String,Object> scheme,SourceMove move){
+  /**
+   * 任务成果维度取数：与考试同口径，只看方案快照 `score_scheme_source_weight` 里勾选的任务成果，
+   * **与任务落在哪个月无关**。勾选的任务视为必须完成：没有已通过提交且截止时间已过的按 0 分计入并标注；
+   * 未勾选的任务即使有成绩也不参与，也不产生缺项，更不会参与权重兜底。
+   */
+  private SourceAggregate taskAggregate(Long employeeId,Map<String,Object> scheme,SourceMove move){
     Long moved=move!=null&&"TASK".equals(move.type())?move.resource():null;
-    LocalDate target=moved==null?null:YearMonth.from(move.endsAt()).atDay(1);
+    LocalDateTime movedEnds=move==null?null:move.endsAt();
     var rows=db.queryForList("""
       select 'TASK' source_kind,t.id source_id,t.title source_name,
-        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' and (? is null or t.id<>?) then 0 else null end) score_percent,
+        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),
+          case when (case when t.id=? then ? else t.deadline end)<now() then 0 end) score_percent,
+        case when exists(select 1 from task_submission s where s.assignment_id=a.id and s.status='APPROVED') then 0
+          when (case when t.id=? then ? else t.deadline end)<now() then 1 else 0 end absent,
         a.status source_status
-      from task_assignment a join challenge_task t on t.id=a.task_id
-      where a.employee_id=? and (case when t.id=? then ? else coalesce(a.score_month,date(t.deadline)) end) between ? and ?
+      from challenge_task t
+      join score_scheme_source_weight w on w.scheme_id=? and w.component_type='TASK' and w.source_kind='TASK' and w.source_id=t.id
+      left join task_assignment a on a.task_id=t.id and a.employee_id=?
       order by t.deadline,t.id
-      """,moved,moved,employeeId,moved,target,start,end);
+      """,moved,movedEnds,moved,movedEnds,scheme.get("id"),employeeId);
     return automaticAggregate(rows,scheme,"TASK");
   }
 
   private SourceAggregate automaticAggregate(List<Map<String,Object>> rows,Map<String,Object> scheme,String component){
     Map<String,BigDecimal> configured=configuredSources(scheme,component);
     var sources=rows.stream().map(row->new EvaluationRules.SourceScore(sourceCode(row),decimal(row,"score_percent"))).toList();
-    var weighted=EvaluationRules.allocateSourceWeights(sources,configured);
+    var weighted=EvaluationRules.weightedConfiguredSources(sources,configured);
     Map<String,EvaluationRules.WeightedSource> byCode=new LinkedHashMap<>();
     weighted.forEach(item->byCode.put(item.sourceCode(),item));
     var items=new ArrayList<Map<String,Object>>();
     for(var row:rows){
-      String code=sourceCode(row);var value=byCode.get(code);var item=new LinkedHashMap<String,Object>();
+      String code=sourceCode(row);var value=byCode.get(code);
+      // 未勾选的来源不参与计分，也不进明细（查询已按方案勾选过滤，这里是防御性跳过）。
+      if(value==null)continue;
+      var item=new LinkedHashMap<String,Object>();
       boolean absent=row.get("absent") instanceof Number flag&&flag.intValue()==1;
       item.put("sourceCode",code);item.put("sourceKind",row.get("source_kind"));item.put("sourceId",number(row.get("source_id")));
       item.put("name",row.get("source_name"));item.put("scorePercent",value.scorePercent());item.put("weight",value.weight().setScale(2,RoundingMode.HALF_UP));
       item.put("contribution",value.contribution()==null?null:value.contribution().setScale(2,RoundingMode.HALF_UP));
       item.put("status",absent?"ABSENT":value.weight().compareTo(BigDecimal.ZERO)==0?"IGNORED":value.scorePercent()==null?"PENDING":"READY");
-      if(absent)item.put("note","缺考，按 0 分计入");items.add(item);
+      if(absent)item.put("note","EXAM".equals(component)?"缺考，按 0 分计入":"未提交，按 0 分计入");
+      items.add(item);
     }
     BigDecimal percent=EvaluationRules.weightedSourceScore(weighted);
     return new SourceAggregate(scalePercent(percent,maxScore(scheme,component)),items,!configured.isEmpty());
@@ -714,17 +735,6 @@ public class EvaluationService {
       group by x.id,x.name,x.exam_date
       order by x.id
       """,scheme.get("id"),employeeId);
-  }
-  private SourceAggregate taskAggregate(Long employeeId,LocalDate from,LocalDate to,Map<String,Object> scheme){
-    var rows=db.queryForList("""
-      select 'TASK' source_kind,t.id source_id,t.title source_name,
-        coalesce((select s.score from task_submission s where s.assignment_id=a.id and s.status='APPROVED' order by s.submission_version desc limit 1),case when a.status='OVERDUE' then 0 else null end) score_percent,
-        a.status source_status
-      from task_assignment a join challenge_task t on t.id=a.task_id
-      where a.employee_id=? and coalesce(a.score_month,date(t.deadline)) between ? and ?
-      order by t.deadline,t.id
-      """,employeeId,from,to);
-    return automaticAggregate(rows,scheme,"TASK");
   }
   private static BigDecimal maxScore(Map<String,Object> scheme,String component){BigDecimal value=decimal(scheme,component.toLowerCase(Locale.ROOT)+"_max_score");return value==null?new BigDecimal("100"):value;}
 

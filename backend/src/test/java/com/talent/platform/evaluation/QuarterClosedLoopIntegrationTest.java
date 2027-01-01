@@ -63,6 +63,8 @@ class QuarterClosedLoopIntegrationTest {
   String tag;
   /** 造数时导入的历史考试 id：方案要显式勾选它，考试维度才会算分。 */
   long seededExam;
+  /** 造数时创建的挑战任务 id：方案要显式勾选它，任务成果维度才会算分。 */
+  long seededTask;
   long admin,stationManager1,areaManager1,stationManager2,areaManager2;
   long batch,unitVehicle,unitRail,station1,station2,class1,class2,class3;
   final List<Long> employees=new ArrayList<>();
@@ -165,17 +167,17 @@ class QuarterClosedLoopIntegrationTest {
   /** 季度四维方案（考试/任务/答辩/定性），应用时一次性写入整场截止时刻。 */
   private long applyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",true,"40",k,roles())).data();
-    // 考试维度按方案勾选取数：先建草稿方案、把本批次导入的考试勾进去，再发布，草稿才带得上考试成绩。
+    // 考试/任务成果都按方案勾选取数：先把造数里的考试与任务勾进去，再发布，草稿才带得上这两维的分。
     long scheme=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,false,dueAt,null)).data();
-    selectBatchExams(scheme);
+    selectBatchSources(scheme);
     evaluations.publishScheme(scheme);
     return scheme;
   }
 
-  /** 把造数时导入的历史考试勾进方案（内部权重 100），对应「考试按勾选而非月份」的取数口径。 */
-  private void selectBatchExams(long schemeId){
-    if(seededExam==0)return;
-    db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'EXAM','LEGACY',?,100)",schemeId,seededExam);
+  /** 把造数时导入的历史考试与任务勾进方案（各自内部权重 100），对应「按勾选而非月份」的取数口径。 */
+  private void selectBatchSources(long schemeId){
+    if(seededExam!=0)db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'EXAM','LEGACY',?,100)",schemeId,seededExam);
+    if(seededTask!=0)db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'TASK','TASK',?,100)",schemeId,seededTask);
   }
 
   /** 只有定性评价的季度方案（权重 100），综合分等于平衡后的定性得分，便于逐位核对。 */
@@ -199,7 +201,7 @@ class QuarterClosedLoopIntegrationTest {
     db.update("insert into legacy_exam(batch_id,external_exam_key,name,exam_date,score_month,max_score) values(?,?,?,?,?,100)",importBatch,tag+"-E1",tag+"-季度考试","2027-11-10","2027-11-01");
     long exam=last();seededExam=exam;
     db.update("insert into challenge_task(title,description,deadline,created_by) values(?,?,?,?)",tag+"-季度任务","闭环验证用任务","2027-11-15 23:59:59",admin);
-    long challenge=last();
+    long challenge=last();seededTask=challenge;
     db.update("insert into defense_session(talent_batch_id,stage_no,period_key,version,created_by) values(?,1,?,1,?)",batch,quarterKey,admin);
     long session=last();
     for(int index=0;index<employees.size();index++){
@@ -682,8 +684,8 @@ class QuarterClosedLoopIntegrationTest {
     evidence("方案发布即生成草稿：%s 的综合分仍是 %s（审核/定性都未提交）",employeeNo(employees.get(0)),staleScore);
 
     seedExternalSources();
-    // 考试晚于方案导入：把这场考试补进方案勾选，预览时才会按最新分项重算。
-    selectBatchExams(scheme);
+    // 考试/任务晚于方案导入：把这场考试与这个任务补进方案勾选，预览时才会按最新分项重算。
+    selectBatchSources(scheme);
     seedQuarterReviews(true);
     long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
 

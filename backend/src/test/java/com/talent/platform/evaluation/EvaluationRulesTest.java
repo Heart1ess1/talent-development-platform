@@ -48,29 +48,35 @@ class EvaluationRulesTest {
     assertEquals(d("0.00"),EvaluationRules.finalScore(List.of(score(true,"100","2")),d("0"),d("10")));
   }
 
-  @Test void sourceWeightsKeepExplicitPrioritiesAndShareTheRemainder() {
-    var weighted=EvaluationRules.allocateSourceWeights(List.of(
+  @Test void unselectedSourcesAreIgnoredAndTakeNoWeight() {
+    var weighted=EvaluationRules.weightedConfiguredSources(List.of(
       new EvaluationRules.SourceScore("PLAN:1",d("80")),
       new EvaluationRules.SourceScore("PLAN:2",d("90")),
       new EvaluationRules.SourceScore("PLAN:3",d("100"))
     ),Map.of("PLAN:1",d("50"),"PLAN:2",d("30")));
 
-    assertEquals(0,d("50").compareTo(weighted.get(0).weight()));
-    assertEquals(0,d("30").compareTo(weighted.get(1).weight()));
-    assertEquals(0,d("20").compareTo(weighted.get(2).weight()));
-    assertEquals(d("87.00"),EvaluationRules.weightedSourceScore(weighted).setScale(2));
+    // 只保留勾选的两场，按勾选合计归一；未勾选的 PLAN:3 既不取分也不分权重。
+    assertEquals(2,weighted.size());
+    assertEquals(0,d("62.5").compareTo(weighted.get(0).weight()));
+    assertEquals(0,d("37.5").compareTo(weighted.get(1).weight()));
+    assertEquals(d("83.75"),EvaluationRules.weightedSourceScore(weighted).setScale(2));
   }
 
-  @Test void missingPositiveWeightSourceBlocksAutomaticComponent() {
-    var weighted=EvaluationRules.allocateSourceWeights(List.of(
+  @Test void pendingSelectedSourceBlocksAutomaticComponent() {
+    var weighted=EvaluationRules.weightedConfiguredSources(List.of(
       new EvaluationRules.SourceScore("PLAN:1",d("90")),
       new EvaluationRules.SourceScore("PLAN:2",null)
-    ),Map.of());
+    ),Map.of("PLAN:1",d("50"),"PLAN:2",d("50")));
     assertNull(EvaluationRules.weightedSourceScore(weighted));
   }
 
-  @Test void explicitOnlySourcesAreNormalizedWhenSomeConfiguredItemsDoNotApply() {
-    var weighted=EvaluationRules.allocateSourceWeights(List.of(
+  @Test void noConfiguredSourceProducesNoScore() {
+    assertTrue(EvaluationRules.weightedConfiguredSources(List.of(new EvaluationRules.SourceScore("PLAN:1",d("90"))),Map.of()).isEmpty());
+    assertNull(EvaluationRules.weightedSourceScore(List.of()));
+  }
+
+  @Test void configuredButMissingSourceDoesNotTakeWeight() {
+    var weighted=EvaluationRules.weightedConfiguredSources(List.of(
       new EvaluationRules.SourceScore("PLAN:1",d("80"))
     ),Map.of("PLAN:1",d("40"),"PLAN:99",d("60")));
     assertEquals(0,d("100").compareTo(weighted.get(0).weight()));

@@ -85,5 +85,10 @@ export function quarterStartMonth(quarter:string){const year=Number(quarter.slic
 export function quarterOfMonth(month:string){return `${month.slice(0,4)}-Q${Math.floor((Number(month.slice(5,7))-1)/3)+1}`}
 
 export function scoreText(value:unknown){return value===null||value===undefined?'—':Number(value).toFixed(2)}
+/** 明细来源按 0 分计入时的展示文案：直接沿用后端 note（缺考/未提交），保证考试与任务同一措辞。 */
+export function absentLabel(row:{note?:unknown}|null|undefined){
+  const note=row?.note?String(row.note):'';
+  return note?note.replace(/，按\s*0\s*分计入/,'（按 0 分计入）'):'缺考（按 0 分计入）'
+}
 export function monthText(value:unknown){return value?String(value).slice(0,7):'—'}
 export function schemeStatus(value:string){return ({DRAFT:'草稿',PUBLISHED:'当前生效',RETIRED:'历史版本'} as Record<string,string>)[value]||value}
