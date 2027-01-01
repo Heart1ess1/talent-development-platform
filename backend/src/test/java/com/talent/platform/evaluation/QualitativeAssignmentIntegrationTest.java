@@ -80,7 +80,7 @@ class QualitativeAssignmentIntegrationTest {
 
   @Test void pushesOnlyCheckedRolesAndMergesMultiRoleReviewer(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue()));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue(),null));
     assignments.generateMonth(month,null,admin);
 
     Map<String,Object> task=db.queryForMap("select id,due_at from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",employee);
@@ -144,14 +144,14 @@ class QualitativeAssignmentIntegrationTest {
 
   private long generate(){
     long template=evaluations.createTemplate(request(tag,"MONTH",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue()));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,monthDue(),null));
     assignments.generateMonth(month,null,admin);
     return db.queryForObject("select id from evaluation_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
   }
 
   private long generateQuarter(){
     long template=evaluations.createTemplate(request(tag+"-q","QUARTER",true,new BigDecimal("40"))).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,quarterDue()));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,quarterDue(),null));
     assignments.generateQuarter(quarterKey,null,admin);
     long task=db.queryForObject("select id from evaluation_quarter_rating_task where employee_id=? and component_type='QUALITATIVE'",Long.class,employee);
     // 整场截止时刻就是方案 due_at：2027-12-10 17:30:00，逐秒相等。

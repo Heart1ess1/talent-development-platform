@@ -81,7 +81,7 @@ class QualitativeTemplateConfigIntegrationTest {
     assertThat(db.queryForObject("select count(*) from evaluation_template_qualitative_role where template_id=?",Integer.class,copy)).isEqualTo(2);
 
     // 应用成方案：方案快照与方案子表都要带上定性配置；整场截止时刻只在应用时落到方案上。
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,java.time.LocalDateTime.of(2027,5,20,18,0,0)));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(copy,batch,YearMonth.of(2027,5),null,false,java.time.LocalDateTime.of(2027,5,20,18,0,0),null));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,copy);
     assertThat(db.queryForObject("select qualitative_enabled from score_scheme where id=?",Boolean.class,scheme)).isTrue();
     assertThat(db.queryForObject("select qualitative_weight from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("40");

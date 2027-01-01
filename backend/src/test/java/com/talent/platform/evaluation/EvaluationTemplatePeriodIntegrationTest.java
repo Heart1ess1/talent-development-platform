@@ -56,7 +56,7 @@ class EvaluationTemplatePeriodIntegrationTest {
     assertThat(db.queryForObject("select quarter_bonus_cap from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
     assertThat(db.queryForObject("select quarter_deduction_cap from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
     assertThat(db.queryForObject("select quarter_month1_weight from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,6),null,false,null));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,6),null,false,null,null));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,template);
     assertThat(db.queryForObject("select period_type from score_scheme where id=?",String.class,scheme)).isEqualTo("MONTH");
     assertThat(db.queryForObject("select bonus_cap from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("10");
@@ -69,7 +69,7 @@ class EvaluationTemplatePeriodIntegrationTest {
     assertThat(db.queryForObject("select quarter_bonus_cap from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("12");
     assertThat(db.queryForObject("select bonus_cap from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
     assertThat(db.queryForObject("select deduction_cap from evaluation_template where id=?",BigDecimal.class,template)).isEqualByComparingTo("0");
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,7),"2027-Q3",false,null));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,7),"2027-Q3",false,null,null));
     Long scheme=db.queryForObject("select id from score_scheme where template_id=?",Long.class,template);
     assertThat(db.queryForObject("select period_type from score_scheme where id=?",String.class,scheme)).isEqualTo("QUARTER");
     assertThat(db.queryForObject("select quarter_bonus_cap from score_scheme where id=?",BigDecimal.class,scheme)).isEqualByComparingTo("12");

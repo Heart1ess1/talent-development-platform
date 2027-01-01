@@ -78,7 +78,7 @@ public class EvaluationController {
   /** sourceCode 采用“来源:考试 id”（PLAN:16 / LEGACY:16）；旧客户端只传 sourceId 时按 exam_plan 处理。 */
   public record SourceWeightRequest(Long sourceId,String sourceCode,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal weight) {}
   /** dueAt 是「整场截止时刻」（具体年月日时分）：应用模板时一次性落到方案上，模板本身不保存默认截止时间。 */
-  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, java.time.LocalDateTime dueAt) {}
+  public record ApplyTemplateRequest(@NotNull Long templateId, @NotNull Long batchId, @NotNull YearMonth effectiveMonth, @Pattern(regexp="[0-9]{4}-Q[1-4]") String effectiveQuarter, Boolean publish, java.time.LocalDateTime dueAt, Long businessUnitId) {}
   /** 草稿方案改整场截止时刻；null 表示恢复按周期最后一天 23:59:59 兜底。 */
   public record SchemeDeadlineRequest(java.time.LocalDateTime dueAt) {}
   /** 缺项豁免：管理员为草稿写明豁免原因与人工核定总分，预览与发布共用同一结果。 */
@@ -187,15 +187,35 @@ public class EvaluationController {
       effectiveMonth=start.atDay(1);
     }
     validateDueAt(q.dueAt(),effectiveMonth);
+    requireApplicableBusinessUnit(q.batchId(),q.businessUnitId(),periodType,effectiveMonth);
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
-    db.update("insert into score_scheme(batch_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",
-      q.batchId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
+    db.update("insert into score_scheme(batch_id,business_unit_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,?,? from evaluation_template where id=?",
+      q.batchId(),q.businessUnitId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
     Long id=db.queryForObject("select last_insert_id()",Long.class);db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) select ?,component_type,source_kind,source_id,weight from evaluation_template_source_weight where template_id=?",id,q.templateId());
     copyQualitativeConfig(TEMPLATE_QUALITATIVE_DIMENSION,"template_id",q.templateId(),SCHEME_QUALITATIVE_DIMENSION,"scheme_id",id);
     if(Boolean.TRUE.equals(q.publish()))publishScheme(id);
     audit.log("APPLY_EVALUATION_TEMPLATE","SCORE_SCHEME",id,template,q);return ApiResponse.ok(id);
   }
   static String quarterKey(YearMonth month){return month.getYear()+"-Q"+((month.getMonthValue()-1)/3+1);}
+
+  /**
+   * 应用模板时的板块校验：板块必须存在；同一批次 + 同期间 + 同板块只允许应用一次（不同板块互不影响）。
+   * 不传板块（null）= 不限板块，沿用既有行为，不做重复校验。
+   */
+  private void requireApplicableBusinessUnit(Long batchId,Long businessUnitId,String periodType,java.time.LocalDate effectiveMonth){
+    if(businessUnitId==null)return;
+    var units=db.queryForList("select id,name from business_unit where id=?",businessUnitId);
+    if(units.isEmpty())throw new BusinessException(400,"所选板块不存在");
+    Integer used=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and effective_month=? and business_unit_id=? and status<>'RETIRED'",Integer.class,batchId,periodType,effectiveMonth,businessUnitId);
+    if(used!=null&&used>0)throw new BusinessException(409,"该批次在此期间的「"+units.get(0).get("name")+"」板块已经应用过方案，不能重复应用；不同板块可以各应用一次");
+  }
+
+  /** 应用模板时的板块下拉：只列该批次下实际有在职员工的板块，前端默认选人数最多的那个。 */
+  @GetMapping("/templates/apply-units")
+  public ApiResponse<List<Map<String,Object>>> applyUnits(@RequestParam Long batchId){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    return ApiResponse.ok(db.queryForList("select bu.id,bu.name,bu.enabled,count(e.id) employees from business_unit bu join employee e on e.business_unit_id=bu.id and e.status='ACTIVE' and e.batch_id=? group by bu.id,bu.name,bu.enabled order by employees desc,bu.name",batchId));
+  }
 
   @GetMapping("/source-options")
   public ApiResponse<Map<String,Object>> sourceOptions(){
@@ -245,7 +265,7 @@ public class EvaluationController {
   @GetMapping("/schemes")
   public ApiResponse<List<Map<String,Object>>> schemes(@RequestParam(required=false) Long batchId) {
     permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
-    String select="select s.*,t.name template_name,b.name batch_name from score_scheme s left join evaluation_template t on t.id=s.template_id join talent_batch b on b.id=s.batch_id where s.status<>'DELETED'";
+    String select="select s.*,t.name template_name,b.name batch_name,bu.name business_unit_name from score_scheme s left join evaluation_template t on t.id=s.template_id join talent_batch b on b.id=s.batch_id left join business_unit bu on bu.id=s.business_unit_id where s.status<>'DELETED'";
     return ApiResponse.ok(batchId == null ? db.queryForList(select+" order by s.effective_month desc,s.batch_id,s.version desc") : db.queryForList(select+" and s.batch_id=? order by s.effective_month desc,s.version desc", batchId));
   }
 
@@ -253,10 +273,11 @@ public class EvaluationController {
   public ApiResponse<Map<String,Object>> scheme(@PathVariable Long id) {
     permissions.require(Permissions.EVALUATION_VIEW); permissions.requireNonEmployee();
     var rows=db.queryForList("""
-      select s.*,t.name template_name,b.name batch_name,creator.display_name creator_name,publisher.display_name publisher_name
+      select s.*,t.name template_name,b.name batch_name,bu.name business_unit_name,creator.display_name creator_name,publisher.display_name publisher_name
       from score_scheme s
       left join evaluation_template t on t.id=s.template_id
       join talent_batch b on b.id=s.batch_id
+      left join business_unit bu on bu.id=s.business_unit_id
       left join sys_user creator on creator.id=s.created_by
       left join sys_user publisher on publisher.id=s.published_by
       where s.id=? and s.status<>'DELETED'
@@ -324,7 +345,8 @@ public class EvaluationController {
     Map<String,Object> scheme = db.queryForMap("select * from score_scheme where id=?",id);
     if (!"DRAFT".equals(scheme.get("status"))) throw new BusinessException(400,"仅草稿方案可以发布");
     requireEightDimensionScheme(scheme);
-    db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED'",scheme.get("batch_id"),periodType(scheme.get("period_type")));
+    // 只退役同板块的方案：不同板块各应用一次、互不影响；板块为空时按 null 安全比较，行为与改造前一致。
+    db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED' and business_unit_id <=> ?",scheme.get("batch_id"),periodType(scheme.get("period_type")),scheme.get("business_unit_id"));
     db.update("update score_scheme set status='PUBLISHED',published_at=now(),published_by=? where id=?",SecurityUtils.current().id(),id);
     automation.afterSchemePublished(scheme);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);

@@ -86,7 +86,7 @@ class EightDimensionEvaluationIntegrationTest {
   @Test void eightDimensionSchemeScoresSkillAndTechManagersSeparately(){
     long template=evaluations.createTemplate(template(tag+"-8d",true,"50",true,"50",false,"0",false)).data();
     assertThat(db.queryForObject("select dimension_version from evaluation_template where id=?",Integer.class,template)).isEqualTo(2);
-    long scheme=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,null)).data();
+    long scheme=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,month,null,true,null,null)).data();
     assertThat(db.queryForObject("select dimension_version from score_scheme where id=?",Integer.class,scheme)).isEqualTo(2);
 
     long employeeWithClass=staffedEmployee;
@@ -114,7 +114,7 @@ class EightDimensionEvaluationIntegrationTest {
 
   @Test void classTeacherIsAssignedByEmployeeClassAndAveragesMultipleTeachers(){
     long template=evaluations.createTemplate(template(tag+"-ct",false,"0",false,"0",true,"100",false)).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,classMonth,null,true,null));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,classMonth,null,true,null,null));
 
     assertThat(db.queryForList("select reviewer_user_id from evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id where t.employee_id=? and t.period_month=? and t.component_type='CLASS_TEACHER' and r.status='ACTIVE' order by reviewer_user_id",Long.class,staffedEmployee,classMonth.atDay(1)))
       .containsExactlyInAnyOrder(headTeacherA,headTeacherB);
@@ -201,7 +201,7 @@ class EightDimensionEvaluationIntegrationTest {
 
   @Test void eightDimensionDraftStillRefreshes(){
     long templateId=evaluations.createTemplate(template(tag+"-ok",false,"0",true,"100",false,"0",false)).data();
-    long schemeId=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(templateId,batch,month,null,false,null)).data();
+    long schemeId=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(templateId,batch,month,null,false,null,null)).data();
     long draft=evaluation.generateMonth(staffedEmployee,month,evaluation.schemeById(schemeId),null);
     assertThat(draft).isPositive();
     evaluation.refreshDraft(draft);

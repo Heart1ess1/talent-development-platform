@@ -61,6 +61,8 @@ class QuarterClosedLoopIntegrationTest {
   @Autowired PermissionService permissions;
 
   String tag;
+  /** 造数时导入的历史考试 id：方案要显式勾选它，考试维度才会算分。 */
+  long seededExam;
   long admin,stationManager1,areaManager1,stationManager2,areaManager2;
   long batch,unitVehicle,unitRail,station1,station2,class1,class2,class3;
   final List<Long> employees=new ArrayList<>();
@@ -163,19 +165,29 @@ class QuarterClosedLoopIntegrationTest {
   /** 季度四维方案（考试/任务/答辩/定性），应用时一次性写入整场截止时刻。 */
   private long applyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",true,"40",k,roles())).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt)).data();
+    // 考试维度按方案勾选取数：先建草稿方案、把本批次导入的考试勾进去，再发布，草稿才带得上考试成绩。
+    long scheme=evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,false,dueAt,null)).data();
+    selectBatchExams(scheme);
+    evaluations.publishScheme(scheme);
+    return scheme;
+  }
+
+  /** 把造数时导入的历史考试勾进方案（内部权重 100），对应「考试按勾选而非月份」的取数口径。 */
+  private void selectBatchExams(long schemeId){
+    if(seededExam==0)return;
+    db.update("insert into score_scheme_source_weight(scheme_id,component_type,source_kind,source_id,weight) values(?,'EXAM','LEGACY',?,100)",schemeId,seededExam);
   }
 
   /** 只有定性评价的季度方案（权重 100），综合分等于平衡后的定性得分，便于逐位核对。 */
   private long applyQualitativeOnlyQuarterScheme(String suffix,String k,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"QUARTER",false,"100",k,roles())).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt)).data();
+    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2027,10),quarterKey,true,dueAt,null)).data();
   }
 
   private long applyQualitativeOnlyMonthScheme(String suffix,String k,YearMonth effective,LocalDateTime dueAt){
     long template=evaluations.createTemplate(request(tag+suffix,"MONTH",false,"100",k,
       List.of(new EvaluationController.QualitativeRoleRequest("STATION_MANAGER",true)))).data();
-    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,effective,null,true,dueAt)).data();
+    return evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,effective,null,true,dueAt,null)).data();
   }
 
   // ---------------------------------------------------------------- 外部来源数据（考试/任务/答辩）
@@ -185,7 +197,7 @@ class QuarterClosedLoopIntegrationTest {
     db.update("insert into history_import_batch(import_type,status,original_filename,file_sha256,row_count,valid_count,created_by) values('EXAM','PUBLISHED',?,?,8,8,?)",tag+"-考试.xlsx",hash.substring(0,64),admin);
     long importBatch=last();
     db.update("insert into legacy_exam(batch_id,external_exam_key,name,exam_date,score_month,max_score) values(?,?,?,?,?,100)",importBatch,tag+"-E1",tag+"-季度考试","2027-11-10","2027-11-01");
-    long exam=last();
+    long exam=last();seededExam=exam;
     db.update("insert into challenge_task(title,description,deadline,created_by) values(?,?,?,?)",tag+"-季度任务","闭环验证用任务","2027-11-15 23:59:59",admin);
     long challenge=last();
     db.update("insert into defense_session(talent_batch_id,stage_no,period_key,version,created_by) values(?,1,?,1,?)",batch,quarterKey,admin);
@@ -346,7 +358,7 @@ class QuarterClosedLoopIntegrationTest {
 
     // 季度未设 due_at：按季末月最后一天 23:59:59 兜底（2028-03-31）。
     long template=evaluations.createTemplate(request(tag+"-q1","QUARTER",true,"40","0.60",roles())).data();
-    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2028,1),"2028-Q1",true,null));
+    evaluations.applyTemplate(new EvaluationController.ApplyTemplateRequest(template,batch,YearMonth.of(2028,1),"2028-Q1",true,null,null));
     String fallback=dueText(quarterDueSql,employee,"2028-Q1");
     assertThat(fallback).startsWith("2028-03-31 23:59:59");
     evidence("季度未设 due_at → %s（季末月最后一天兜底）",fallback);
@@ -663,13 +675,15 @@ class QuarterClosedLoopIntegrationTest {
    * 修前 refreshMember 只读已有草稿的旧值，预览会报“评分缺项 / 缺少有效综合分”而无法发布。
    */
   @Test void groupPreviewRefreshesStaleQuarterDrafts(){
-    applyQuarterScheme("-qpreview","0.60",LocalDateTime.of(2027,12,20,18,0,0));
+    long scheme=applyQuarterScheme("-qpreview","0.60",LocalDateTime.of(2027,12,20,18,0,0));
     long staleSummary=draftSummary(employees.get(0));
     BigDecimal staleScore=db.queryForObject("select final_score from score_summary where id=?",BigDecimal.class,staleSummary);
     assertThat(staleScore==null||staleScore.compareTo(new BigDecimal("85.60"))<0).isTrue();
     evidence("方案发布即生成草稿：%s 的综合分仍是 %s（审核/定性都未提交）",employeeNo(employees.get(0)),staleScore);
 
     seedExternalSources();
+    // 考试晚于方案导入：把这场考试补进方案勾选，预览时才会按最新分项重算。
+    selectBatchExams(scheme);
     seedQuarterReviews(true);
     long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
 
