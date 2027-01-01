@@ -57,7 +57,7 @@ async function load(){
   finally{loading.value=false}
 }
 function openPerformance(row:any){router.push({path:'/evaluation/run/scoring',query:{period:'month',tab:'performance',month:row.period_key,batchId:String(row.performance_batch_id||''),employeeId:String(selected.value)}})}
-async function publish(row:any){if(row.revision_group_id){router.push('/evaluation/results/revisions');return}if(row.missing_items){if(!canManage.value)return ElMessage.warning('存在缺失项，仅评价管理权限可以核定发布');const reason=(await ElMessageBox.prompt('说明为何允许缺项发布','缺项豁免原因',{inputType:'textarea',inputValidator:v=>!!v?.trim()&&v.length<=1000||'请填写不超过 1000 字的原因'})).value;const score=Number((await ElMessageBox.prompt('请输入最终核定综合分（0-100）','人工核定总分',{inputPattern:/^(100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)$/,inputErrorMessage:'请输入0至100'})).value);await api.put(`/evaluation/summaries/${row.id}/waiver`,{reason,score})}await api.post(`/evaluation/summaries/${row.id}/publish`,{});ElMessage.success('评价结果已发布并锁定');clearRoleTodos(auth.user?.id);await load()}
+async function publish(row:any){if(row.revision_group_id){router.push('/evaluation/results/revisions');return}if(row.missing_items){if(!canManage.value)return ElMessage.warning('存在缺失项，仅评价管理权限可以核定发布');const reason=(await ElMessageBox.prompt('说明为何允许缺项发布','缺项豁免原因',{inputType:'textarea',inputValidator:v=>!!v?.trim()&&v.length<=1000||'请填写不超过 1000 字的原因'})).value;const score=Number((await ElMessageBox.prompt('请输入最终核定综合分（0-100）','人工核定总分',{inputPattern:/^(100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)$/,inputErrorMessage:'请输入0至100'})).value);await api.put(`/evaluation/summaries/${row.id}/waiver`,{reason,score})}openPublishDialog('single',row)}
 async function reopen(row:any){const quarter=row.summary_type==='QUARTER';const reason=(await ElMessageBox.prompt('请说明重开原因；系统将保留旧版本','重开'+(quarter?'季度':'月度')+'结果',{confirmButtonText:'确认重开',cancelButtonText:'取消',inputPlaceholder:'填写重开原因'})).value;await api.post(`/evaluation/summaries/${row.id}/reopen`,{reason});ElMessage.success('已创建新的'+(quarter?'季度':'月度')+'草稿版本');await load()}
 async function generateQuarter(){await ElMessageBox.confirm(`将按已发布的季度方案为 ${quarterPanel.year}-Q${quarterPanel.quarter} 生成季度评价草稿（不影响已发布季度），确认生成？`,'生成季度评价',{type:'warning',confirmButtonText:'生成草稿',cancelButtonText:'取消'});const count=(await api.post<any,Envelope<number>>('/evaluation/summaries/generate-quarter',null,{params:{year:quarterPanel.year,quarter:quarterPanel.quarter}})).data;ElMessage.success(`已生成 ${count} 份季度草稿`);if(view.value==='roster')await loadRoster();else await load()}
 
@@ -105,16 +105,36 @@ async function exportRoster(){
  */
 const batchPublishing=ref(false),batchFailure=reactive({open:false,summary:'',items:[] as string[]})
 function showBatchFailure(message:string){const [summary,...items]=message.split('\n');Object.assign(batchFailure,{open:true,summary,items})}
+/**
+ * 发布确认：成绩与 A/B/C 等级一次性生效，等级由后端在同一事务里按配置比例结算。
+ * 管理员可显式勾选「本次仅发布成绩」把等级留到全员齐全后补算，必须填写原因并留审计。
+ */
+const publishDialog=reactive<{open:boolean;mode:'batch'|'single';row:any;drafts:number;scoreOnly:boolean;reason:string}>({open:false,mode:'batch',row:null,drafts:0,scoreOnly:false,reason:''})
+const settlements=reactive<{open:boolean;items:any[]}>({open:false,items:[]})
+function openPublishDialog(mode:'batch'|'single',row?:any,drafts=1){Object.assign(publishDialog,{open:true,mode,row:row||null,drafts,scoreOnly:false,reason:''})}
+function showSettlements(items:any[]){settlements.items=items||[];settlements.open=settlements.items.length>0}
 async function publishRosterBatch(){
   const drafts=rosterRows.value.filter(row=>row.status==='DRAFT').length
   if(!drafts)return ElMessage.warning('当前筛选下没有待发布的草稿')
-  await ElMessageBox.confirm(`将发布当前筛选下的 ${drafts} 份草稿；已发布结果自动跳过，任一不可发布则整批都不发布。`,'一键发布',{type:'warning',confirmButtonText:'批量发布',cancelButtonText:'取消'})
+  openPublishDialog('batch',undefined,drafts)
+}
+async function confirmPublish(){
+  const scoreOnlyReason=publishDialog.reason.trim()
+  if(publishDialog.scoreOnly&&!scoreOnlyReason)return ElMessage.warning('勾选“本次仅发布成绩”时必须填写原因')
   batchPublishing.value=true
   try{
-    const result=(await api.post<any,Envelope<any>>('/evaluation/summaries/publish-batch',null,{params:rosterParams()})).data
-    ElMessage.success(`已发布 ${result.published} 份，跳过 ${result.skipped} 份已发布`)
-    clearRoleTodos(auth.user?.id);await loadRoster()
-  }catch(error:any){showBatchFailure(error?.response?.data?.message||'批量发布失败，请稍后重试')}
+    if(publishDialog.mode==='batch'){
+      const params={...rosterParams(),scoreOnly:publishDialog.scoreOnly?true:undefined,scoreOnlyReason:publishDialog.scoreOnly?scoreOnlyReason:undefined}
+      const result=(await api.post<any,Envelope<any>>('/evaluation/summaries/publish-batch',null,{params})).data
+      ElMessage.success(`已发布 ${result.published} 份，跳过 ${result.skipped} 份已发布`)
+      showSettlements(result.gradeSettlements)
+      clearRoleTodos(auth.user?.id);await loadRoster()
+    }else{
+      await api.post(`/evaluation/summaries/${publishDialog.row.id}/publish`,{scoreOnly:publishDialog.scoreOnly,scoreOnlyReason:publishDialog.scoreOnly?scoreOnlyReason:null})
+      ElMessage.success('评价结果已发布并锁定');clearRoleTodos(auth.user?.id);await load()
+    }
+    publishDialog.open=false
+  }catch(error:any){publishDialog.open=false;showBatchFailure(error?.response?.data?.message||'发布失败，请稍后重试')}
   finally{batchPublishing.value=false}
 }
 function rosterFilterChanged(){router.replace({query:rosterQuery()});void loadRoster()}
@@ -208,7 +228,7 @@ onMounted(async()=>{
       <SectionCard v-if="periodFilter!=='QUARTER'" title="月度评价">
         <el-table :data="monthRows" empty-text="暂无月度评价结果">
           <el-table-column type="expand"><template #default="s"><div v-if="snapshot(s.row)" class="evaluation-snapshot"><div v-for="item in snapshot(s.row)" :key="item.code"><b>{{componentLabels[item.code as ComponentCode]||item.code}}</b><span>得分 {{scoreText(item.effectiveScore)}} / {{scoreText(item.fullScore||100)}}</span><span>权重 {{item.weight}}%</span><span>贡献 {{scoreText(item.weightedScore)}}</span><span v-if="item.code==='QUALITATIVE'">{{qualitativeBreakdownText(item)}}</span></div></div><EmptyState v-else inline title="历史记录没有分项快照"/></template></el-table-column>
-          <el-table-column prop="period_key" label="月份" width="135"><template #default="s"><span>{{s.row.period_key}}</span><el-tag v-if="s.row.source_type==='HISTORICAL'" size="small" type="warning" effect="plain" class="history-tag">历史导入</el-tag></template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="综合分" width="100"><template #default="s"><strong>{{scoreText(s.row.final_score)}}</strong></template></el-table-column><el-table-column label="绩效等级" width="120"><template #default="s"><el-tag v-if="s.row.performance_grade" effect="plain">{{performanceGradeText(s.row)}}</el-tag><span v-else>未划分</span><el-tag v-if="s.row.performance_pending" size="small" type="warning">绩效待修订</el-tag></template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/><el-tag v-if="s.row.pending_revision" size="small" type="warning">待修订</el-tag></template></el-table-column><el-table-column prop="missing_items" label="缺失项"><template #default="s"><span v-if="s.row.missing_items" class="evaluation-warning">{{String(s.row.missing_items).split(',').map((x:string)=>componentLabels[x as ComponentCode]||x).join('、')}}</span><span v-else class="evaluation-good">无</span><el-tooltip v-if="s.row.waiver_score!=null" :content="s.row.waiver_reason||''"><el-tag size="small" type="success" effect="plain" style="margin-left:6px">豁免核定 {{scoreText(s.row.waiver_score)}}</el-tag></el-tooltip></template></el-table-column><el-table-column v-if="canManage" label="操作" width="130"><template #default="s"><el-button v-if="s.row.performance_managed" link type="primary" @click="openPerformance(s.row)">绩效划分</el-button><el-button v-else-if="s.row.status==='DRAFT'" link type="primary" @click="publish(s.row)">发布</el-button><el-button v-if="isAdmin&&!s.row.performance_managed&&s.row.status==='PUBLISHED'&&s.row.source_type!=='HISTORICAL'" link @click="reopen(s.row)">重开</el-button></template></el-table-column>
+          <el-table-column prop="period_key" label="月份" width="135"><template #default="s"><span>{{s.row.period_key}}</span><el-tag v-if="s.row.source_type==='HISTORICAL'" size="small" type="warning" effect="plain" class="history-tag">历史导入</el-tag></template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="综合分" width="100"><template #default="s"><strong>{{scoreText(s.row.final_score)}}</strong></template></el-table-column><el-table-column label="绩效等级" width="120"><template #default="s"><el-tag v-if="s.row.performance_grade" effect="plain">{{performanceGradeText(s.row)}}</el-tag><span v-else>未划分</span><el-tag v-if="s.row.performance_pending" size="small" type="warning">绩效待修订</el-tag></template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status"/><el-tag v-if="s.row.pending_revision" size="small" type="warning">待修订</el-tag></template></el-table-column><el-table-column prop="missing_items" label="缺失项"><template #default="s"><span v-if="s.row.missing_items" class="evaluation-warning">{{String(s.row.missing_items).split(',').map((x:string)=>componentLabels[x as ComponentCode]||x).join('、')}}</span><span v-else class="evaluation-good">无</span><el-tooltip v-if="s.row.waiver_score!=null" :content="s.row.waiver_reason||''"><el-tag size="small" type="success" effect="plain" style="margin-left:6px">豁免核定 {{scoreText(s.row.waiver_score)}}</el-tag></el-tooltip></template></el-table-column><el-table-column v-if="canManage" label="操作" width="130"><template #default="s"><el-button v-if="s.row.performance_managed" link type="primary" @click="openPerformance(s.row)">绩效结果</el-button><el-button v-else-if="s.row.status==='DRAFT'" link type="primary" @click="publish(s.row)">发布</el-button><el-button v-if="isAdmin&&!s.row.performance_managed&&s.row.status==='PUBLISHED'&&s.row.source_type!=='HISTORICAL'" link @click="reopen(s.row)">重开</el-button></template></el-table-column>
         </el-table>
       </SectionCard>
 
@@ -235,6 +255,27 @@ onMounted(async()=>{
       <template #footer><el-button type="primary" @click="batchFailure.open=false">知道了</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="publishDialog.open" :title="publishDialog.mode==='batch'?'一键发布':'发布评价结果'" width="min(560px,94vw)">
+      <p class="publish-summary">{{publishDialog.mode==='batch'?`将发布当前筛选下的 ${publishDialog.drafts} 份草稿；已发布结果自动跳过，任一不可发布则整批都不发布。`:'发布后该员工本期成绩与 A/B/C 等级同时生效；同批次同期间还有人的成绩未发布时，整批都不发布。'}}</p>
+      <el-alert title="等级按「配置 → 绩效等级比例」的当前比例结算：并列同分会进入较高档，实际人数可能多于目标人数。" type="info" :closable="false" show-icon/>
+      <el-checkbox v-if="isAdmin" v-model="publishDialog.scoreOnly" style="margin-top:12px">本次仅发布成绩（等级待全员齐全后补算，需填写原因）</el-checkbox>
+      <el-input v-if="isAdmin&&publishDialog.scoreOnly" v-model="publishDialog.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="填写本次只发布成绩、不结算等级的原因" style="margin-top:8px"/>
+      <template #footer><el-button @click="publishDialog.open=false">取消</el-button><el-button type="primary" :loading="batchPublishing" @click="confirmPublish">确认发布</el-button></template>
+    </el-dialog>
+
+    <el-dialog v-model="settlements.open" title="等级结算结果" width="min(640px,94vw)">
+      <el-alert title="成绩与等级已一起生效；目标人数按配置比例取整，并列同分会进入较高档，所以实际人数可能多于目标。" type="success" :closable="false" show-icon/>
+      <el-table :data="settlements.items" size="small" style="margin-top:12px">
+        <el-table-column label="期间" width="130"><template #default="s">{{s.row.period}}</template></el-table-column>
+        <el-table-column label="类型" width="90"><template #default="s">{{s.row.periodType==='QUARTER'?'季度':'月度'}}</template></el-table-column>
+        <el-table-column prop="participantCount" label="参评人数" width="100" align="center"/>
+        <el-table-column label="目标 A/B/C" width="120" align="center"><template #default="s">{{(s.row.targets||[]).join(' / ')}}</template></el-table-column>
+        <el-table-column label="实际 A/B/C" width="120" align="center"><template #default="s">{{(s.row.actual||[]).join(' / ')}}</template></el-table-column>
+        <el-table-column label="并列扩档" width="100" align="center"><template #default="s"><el-tag v-if="s.row.tieExpanded" size="small" type="warning">已扩档</el-tag><span v-else class="evaluation-muted">无</span></template></el-table-column>
+      </el-table>
+      <template #footer><el-button type="primary" @click="settlements.open=false">知道了</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="quarterPanel.open" title="生成季度评价" width="min(480px,94vw)">
       <el-alert title="只对已有已发布季度方案的批次生成；已发布季度不会被覆盖，需要变更请先重开。" type="info" :closable="false" show-icon/>
       <el-form label-position="top" style="margin-top:16px"><div style="display:flex;gap:10px;align-items:center"><el-input-number v-model="quarterPanel.year" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="quarterPanel.quarter" filterable style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">即 {{quarterPanel.year}}-Q{{quarterPanel.quarter}}</span></div></el-form>
@@ -242,4 +283,4 @@ onMounted(async()=>{
     </el-dialog>
   </div>
 </template>
-<style scoped>.batch-failure-list{margin:12px 0 0;padding-left:20px;max-height:320px;overflow:auto;line-height:1.8;color:var(--ev-text-strong)}</style>
+<style scoped>.batch-failure-list{margin:12px 0 0;padding-left:20px;max-height:320px;overflow:auto;line-height:1.8;color:var(--ev-text-strong)}.publish-summary{margin:0 0 12px;line-height:1.7;color:var(--ev-text-strong)}</style>

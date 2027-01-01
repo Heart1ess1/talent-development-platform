@@ -20,13 +20,43 @@ describe('结果中心一键发布', () => {
   it('调用整批发布接口并与浏览/导出共用同一批筛选条件', () => {
     expect(results).toContain("'/evaluation/summaries/publish-batch'")
     expect(results).toContain('function rosterParams()')
-    expect(results).toContain("{params:rosterParams()}")
+    expect(results).toContain('...rosterParams()')
   })
 
   it('确认文案写明跳过已发布与整批不发布，失败按行渲染清单', () => {
     expect(results).toContain('已发布结果自动跳过，任一不可发布则整批都不发布')
     expect(results).toContain('v-for="item in batchFailure.items"')
     expect(results).toContain('整批未发布')
+  })
+})
+
+describe('结果中心发布即结算等级', () => {
+  it('发布确认说明成绩与等级一起生效，并给管理员「本次仅发布成绩」', () => {
+    expect(results).toContain('绩效等级比例」的当前比例结算')
+    expect(results).toContain('本次仅发布成绩')
+    expect(results).toContain('v-if="isAdmin"')
+    expect(results).toContain('scoreOnly')
+  })
+
+  it('发布成功后展示目标/实际人数与并列扩档', () => {
+    expect(results).toContain('等级结算结果')
+    expect(results).toContain('gradeSettlements')
+    expect(results).toContain('s.row.targets')
+    expect(results).toContain('已扩档')
+  })
+})
+
+describe('绩效划分页收敛为只读', () => {
+  const panel = readFileSync(fileURLToPath(new URL('../../components/MonthlyPerformancePanel.vue', import.meta.url)), 'utf-8')
+
+  it('只保留查看、导出与重开，不再提供建组/调比例/预览/发布入口', () => {
+    expect(panel).not.toContain('统一发布成绩与等级')
+    expect(panel).not.toContain('/preview')
+    expect(panel).not.toContain('roster/refresh')
+    expect(panel).not.toContain('保存{{period')
+    expect(panel).toContain('重开修订')
+    expect(panel).toContain('导出本组结果')
+    expect(panel).toContain('等级由结果中心发布成绩时自动结算')
   })
 })
 

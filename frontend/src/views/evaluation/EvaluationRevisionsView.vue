@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
-import {useRouter} from 'vue-router'
 import {api,type Envelope} from '@/api'
 import {scoreText} from '@/evaluation/model'
 import PageHeader from '@/components/evaluation/PageHeader.vue'
@@ -8,7 +7,6 @@ import SectionCard from '@/components/evaluation/SectionCard.vue'
 import EmptyState from '@/components/evaluation/EmptyState.vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import '@/styles/evaluation-center.css'
-const router=useRouter()
 const groups=ref<any[]>([]),selected=ref<any>(),loading=ref(false)
 async function load(){groups.value=(await api.get<any,Envelope<any[]>>('/evaluation/revisions')).data}
 async function inspect(row:any){loading.value=true;try{selected.value=(await api.post<any,Envelope<any>>(`/evaluation/revisions/${row.id}/refresh`)).data}finally{loading.value=false}}
@@ -59,10 +57,9 @@ onMounted(load)
           </template>
         </el-table-column>
       </el-table>
-      <el-alert v-if="selected.performanceGroupIds?.length" title="该修订涉及 ABC 绩效，须重新核对全组等级并统一发布。" type="warning" :closable="false" style="margin-top:16px"/>
+      <el-alert v-if="selected.performanceGroupIds?.length" title="该修订涉及 ABC 绩效等级：成组发布时会按整月重新发布成绩并重算全组等级，原正式版本保留。" type="warning" :closable="false" style="margin-top:16px"/>
       <div class="revision-decisions">
-        <el-button v-if="selected.performanceGroupIds?.length" type="primary" @click="router.push({path:'/evaluation/run/scoring',query:{tab:'performance',period:'month',month:selected.performanceGroups?.[0]?.month,batchId:String(selected.performanceGroups?.[0]?.batchId||'')}})">前往绩效划分</el-button>
-        <el-button v-else type="primary" :disabled="selected.members.some((r:any)=>r.error_message||(r.missing_items&&r.revision_override_score==null)||r.final_score==null)" @click="publish">成组审核发布</el-button>
+        <el-button type="primary" :disabled="selected.members.some((r:any)=>r.error_message||(r.missing_items&&r.revision_override_score==null)||r.final_score==null)" @click="publish">成组审核发布</el-button>
       </div>
     </SectionCard>
   </div>
