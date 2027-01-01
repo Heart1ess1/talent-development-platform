@@ -772,7 +772,7 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_VIEW); permissions.requireEmployee(employeeId);
     boolean manage=SecurityUtils.current().can(Permissions.EVALUATION_MANAGE);
     List<Map<String,Object>> rows=db.queryForList("select * from score_summary where employee_id=?"+(manage?" and status<>'REVOKED'":" and status='PUBLISHED'")+" order by generated_at desc",employeeId);
-    for(Map<String,Object> row:rows){row.put("pending_revision",db.queryForObject("select count(*) from evaluation_revision_member m join evaluation_revision_group g on g.id=m.group_id where m.employee_id=? and m.period_key=? and m.summary_type=? and g.status='DRAFT'",Integer.class,employeeId,row.get("period_key"),row.get("summary_type"))>0);if("MONTH".equals(row.get("summary_type"))){performance.decorateSummary(row);parseJson(row,"component_snapshot");}else parseJson(row,"quarter_snapshot");}
+    for(Map<String,Object> row:rows){row.put("pending_revision",db.queryForObject("select count(*) from evaluation_revision_member m join evaluation_revision_group g on g.id=m.group_id where m.employee_id=? and m.period_key=? and m.summary_type=? and g.status='DRAFT'",Integer.class,employeeId,row.get("period_key"),row.get("summary_type"))>0);if("MONTH".equals(row.get("summary_type"))){performance.decorateSummary(row);parseJson(row,"component_snapshot");}else{quarterPerformance.decorateSummary(row);parseJson(row,"quarter_snapshot");}}
     return ApiResponse.ok(rows);
   }
 
@@ -958,8 +958,8 @@ public class EvaluationController {
   @org.springframework.transaction.annotation.Transactional
   public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody(required=false) PublishRequest q) {
     publishOne(id,q);
-    // 成绩与等级一次生效：同一事务里按批次结算该月 A/B/C；全员不齐时连同成绩整批回滚。
-    settleMonthGrades(id,q!=null&&Boolean.TRUE.equals(q.scoreOnly()),q==null?null:q.scoreOnlyReason());
+    // 成绩与等级一次生效：同一事务里按批次结算该周期 A/B/C；全员不齐时连同成绩整批回滚。
+    settleGrades(id,q!=null&&Boolean.TRUE.equals(q.scoreOnly()),q==null?null:q.scoreOnlyReason());
     return ApiResponse.ok(null);
   }
 
@@ -988,26 +988,28 @@ public class EvaluationController {
     if(!failures.isEmpty())throw new BusinessException(400,batchBlockerMessage("人",failures));
     // 成绩全部落地后再按批次结算等级：任一批次不齐则整批回滚（成绩与等级一起不发）。
     var gradeSettlements=new ArrayList<Map<String,Object>>();
-    if("MONTH".equals(period)){
+    if(!drafts.isEmpty()){
       var batches=new LinkedHashSet<Long>();
-      for(var row:drafts)batches.addAll(monthlyBatches(((Number)row.get("summaryId")).longValue()));
-      for(long target:batches)gradeSettlements.add(settlement.settleMonth(target,month,Boolean.TRUE.equals(scoreOnly),scoreOnlyReason));
+      for(var row:drafts)batches.addAll(summaryBatches(((Number)row.get("summaryId")).longValue()));
+      for(long target:batches)gradeSettlements.add("QUARTER".equals(period)?settlement.settleQuarter(target,quarter,Boolean.TRUE.equals(scoreOnly),scoreOnlyReason):settlement.settleMonth(target,month,Boolean.TRUE.equals(scoreOnly),scoreOnlyReason));
     }
     Map<String,Object> result=new LinkedHashMap<>();result.put("published",drafts.size());result.put("skipped",skipped);result.put("notStarted",notStarted);result.put("gradeSettlements",gradeSettlements);
     return ApiResponse.ok(result);
   }
 
-  /** 月度成绩发布后在同一事务里结算该批次该月的绩效等级；季度走季度绩效同步，非月度返回空。 */
-  private Map<String,Object> settleMonthGrades(Long summaryId,boolean scoreOnly,String scoreOnlyReason){
-    var batches=monthlyBatches(summaryId);
+  /** 成绩发布后在同一事务里结算该批次该周期的绩效等级（月度、季度同一口径）；无批次时返回空。 */
+  private Map<String,Object> settleGrades(Long summaryId,boolean scoreOnly,String scoreOnlyReason){
+    var batches=summaryBatches(summaryId);
     if(batches.isEmpty())return null;
-    var summary=db.queryForMap("select period_key from score_summary where id=?",summaryId);
-    return settlement.settleMonth(batches.get(0),YearMonth.parse(String.valueOf(summary.get("period_key"))),scoreOnly,scoreOnlyReason);
+    var summary=db.queryForMap("select summary_type,period_key from score_summary where id=?",summaryId);
+    return "QUARTER".equals(String.valueOf(summary.get("summary_type")))
+      ?settlement.settleQuarter(batches.get(0),String.valueOf(summary.get("period_key")),scoreOnly,scoreOnlyReason)
+      :settlement.settleMonth(batches.get(0),YearMonth.parse(String.valueOf(summary.get("period_key"))),scoreOnly,scoreOnlyReason);
   }
 
-  /** 该成绩所属员工当前的培养批次；无批次或非月度成绩时返回空，表示不参与绩效等级结算。 */
-  private List<Long> monthlyBatches(Long summaryId){
-    var rows=db.queryForList("select e.batch_id from score_summary s join employee e on e.id=s.employee_id where s.id=? and s.summary_type='MONTH' and e.batch_id is not null",summaryId);
+  /** 该成绩所属员工当前的培养批次；无批次时返回空，表示不参与绩效等级结算。 */
+  private List<Long> summaryBatches(Long summaryId){
+    var rows=db.queryForList("select e.batch_id from score_summary s join employee e on e.id=s.employee_id where s.id=? and e.batch_id is not null",summaryId);
     return rows.stream().map(row->((Number)row.get("batch_id")).longValue()).toList();
   }
 
@@ -1045,7 +1047,6 @@ public class EvaluationController {
     if(EvaluationWaiverRules.defenseMissing(missing))throw new BusinessException(400,"QUARTER".equals(summaryType)?"请先发布季度答辩成绩，再发布季度评价":"请先发布答辩成绩，再发布月度评价");
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     db.update("update score_summary set status='PUBLISHED',final_score=coalesce(?,final_score),published_at=now() where id=?",waiverScore,id);
-    if("QUARTER".equals(summaryType))quarterPerformance.syncSummaryPublished(((Number)summary.get("employee_id")).longValue(),String.valueOf(summary.get("period_key")));
     audit.log("PUBLISH_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q);
   }
 

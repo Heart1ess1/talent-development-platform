@@ -418,10 +418,8 @@ class QuarterClosedLoopIntegrationTest {
     assertThat(liveDetail.get("scoreSource")).isEqualTo("LIVE");
     evidence("草稿期季度明细 scoreSource=%s（实时计算）",liveDetail.get("scoreSource"));
     long group=quarterPerformance.save(batch,quarterKey,new BigDecimal("25"),new BigDecimal("50"),new BigDecimal("25"));
-    for(long employee:employees){
-      login(admin);
-      evaluations.publish(draftSummary(employee),new EvaluationController.PublishRequest(null,null));
-    }
+    login(admin);
+    evaluations.publishBatch("QUARTER",null,quarterKey,batch,null,null,null,null,null);
     assertThat(db.queryForObject("select status from quarterly_performance_group where id=?",String.class,group)).isEqualTo("PUBLISHED");
     Map<Long,String> wantGrades=new HashMap<>();
     wantGrades.put(employees.get(4),"A");wantGrades.put(employees.get(5),"A");
@@ -766,7 +764,7 @@ class QuarterClosedLoopIntegrationTest {
     refreshQuarterDrafts();
     long employee=employees.get(0);
     login(admin);
-    evaluations.publish(draftSummary(employee),new EvaluationController.PublishRequest(null,null));
+    evaluations.publishBatch("QUARTER",null,quarterKey,batch,null,null,null,null,null);
     long published=db.queryForObject("select id from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='PUBLISHED'",Long.class,employee,quarterKey);
 
     Map<String,Object> publishedView=evaluations.quarterDetail(employee,quarterKey).data();
@@ -806,6 +804,8 @@ class QuarterClosedLoopIntegrationTest {
    */
   @Test void waiverPermissionFollowsEvaluationManage(){
     applyQualitativeOnlyQuarterScheme("-qwv","0.60",LocalDateTime.of(2027,12,20,18,0,0));
+    // 等级结算要求本期参评人成绩齐全：本用例只评前两位，其余人本期不生成季度成绩。
+    db.update("delete from score_summary where summary_type='QUARTER' and period_key=? and status='DRAFT' and employee_id not in (?,?)",quarterKey,employees.get(0),employees.get(1));
     long firstSummary=draftSummary(employees.get(0)),secondSummary=draftSummary(employees.get(1));
     long trainingAdmin=user("-ta","TRAINING_ADMIN");
 
@@ -822,7 +822,8 @@ class QuarterClosedLoopIntegrationTest {
     evidence("普通评分人豁免核定被拒（403），数据未改动");
 
     login(trainingAdmin);
-    evaluations.publish(firstSummary,new EvaluationController.PublishRequest(null,null));
+    evaluations.waive(secondSummary,new EvaluationController.WaiverRequest("同批参评人缺项一并核定",new BigDecimal("60")));
+    evaluations.publishBatch("QUARTER",null,quarterKey,batch,null,null,null,null,null);
     assertThat(db.queryForObject("select status from score_summary where id=?",String.class,firstSummary)).isEqualTo("PUBLISHED");
     evidence("培训管理员发布已核定草稿成功：summary=%s → PUBLISHED",firstSummary);
   }

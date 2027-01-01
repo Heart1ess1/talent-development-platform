@@ -182,29 +182,18 @@ public class QuarterlyPerformanceService {
     return id;
   }
 
+  /** 员工端「我的评价」展示季度等级：只读，来源是已发布或历史版本的季度绩效成员行。 */
+  public void decorateSummary(Map<String,Object> row){
+    var grades=db.queryForList("select g.id performance_group_id,g.version performance_version,m.grade performance_grade from quarterly_performance_member m join quarterly_performance_group g on g.id=m.group_id where m.summary_id=? and g.status in ('PUBLISHED','SUPERSEDED') order by g.version desc limit 1",row.get("id"));
+    if(!grades.isEmpty())row.putAll(grades.get(0));
+  }
+
   public Long groupFor(long employee,String key){
     var rows=db.queryForList("select g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status in ('DRAFT','PUBLISHED') order by g.version desc limit 1",employee,key);
     return rows.isEmpty()?null:number(rows.get(0).get("id"));
   }
 
-  /** 单份季度评价发布后同步绩效名单；全组齐全时按既定比例生成并锁定等级。 */
-  public void syncSummaryPublished(long employee,String key){
-    var rows=db.queryForList("select g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status='DRAFT'",employee,key);
-    if(rows.isEmpty())return;
-    long id=number(rows.get(0).get("id"));lockGroup(id);var g=draft(id);
-    var summary=latestSummary(employee,key);if(summary.isEmpty())return;
-    var s=summary.get(0);
-    db.update("update quarterly_performance_member set summary_id=?,summary_version=?,final_score=? where group_id=? and employee_id=?",s.get("id"),s.get("version"),s.get("final_score"),id,employee);
-    var included=members(id).stream().filter(m->yes(m.get("participating"))).toList();
-    if(included.isEmpty()||included.stream().anyMatch(m->m.get("final_score")==null))return;
-    var distribution=PerformanceGrading.allocate(included.stream().map(m->new PerformanceGrading.Score(number(m.get("employee_id")),(BigDecimal)m.get("final_score"))).toList(),ratios(g));
-    for(var placement:distribution.placements())db.update("update quarterly_performance_member set rank_no=?,grade=? where group_id=? and employee_id=?",placement.rank(),placement.grade(),id,placement.employeeId());
-    var snapshot=new LinkedHashMap<String,Object>();snapshot.put("targets",distribution.targets());snapshot.put("actual",distribution.actual());snapshot.put("tie_expanded",!distribution.targets().equals(distribution.actual()));
-    db.update("update quarterly_performance_group set status='SUPERSEDED' where talent_batch_id=? and quarter_key=? and status='PUBLISHED'",g.get("talent_batch_id"),key);
-    db.update("update quarterly_performance_group set status='PUBLISHED',participant_count=?,distribution_snapshot=cast(? as json),published_at=now() where id=?",included.size(),encode(snapshot),id);
-  }
-
-  /** 季度评价重开：解锁对应季度绩效，允许重新预览与发布。 */
+  /** 单份季度评价发布后的等级同步已收敛到 PerformanceSettlementService，季度不再是特例。 */
   public void unlockForReopen(long employee,String key,String reason){
     var rows=db.queryForList("select distinct g.id from quarterly_performance_group g join quarterly_performance_member m on m.group_id=g.id where m.employee_id=? and g.quarter_key=? and g.status='PUBLISHED'",employee,key);
     if(rows.isEmpty())return;
