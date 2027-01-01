@@ -87,7 +87,7 @@ final class QualitativeTemplateRules {
       if(!weights.containsKey(code))throw new BusinessException(400,"请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理");
     BigDecimal total=weights.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add);
     if(total.compareTo(new BigDecimal("100"))!=0)
-      throw new BusinessException(400,"定性评价四项子权重合计必须为100%，当前 "+total.stripTrailingZeros().toPlainString()+"%");
+      throw new BusinessException(400,"定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 "+total.stripTrailingZeros().toPlainString()+"%");
   }
 
   /** 推送角色：至少一个、只允许五类、不可重复。 */

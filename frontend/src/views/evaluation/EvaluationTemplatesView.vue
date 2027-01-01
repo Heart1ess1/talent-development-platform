@@ -174,11 +174,12 @@ onMounted(load)
         <el-divider content-position="left">定性评价（第九维）</el-divider>
         <div v-if="!editor.qualitativeEnabled" class="evaluation-muted">未启用：不参与综合权重，也不生成评分任务。打开上方“定性评价”开关后配置四维子权重、推送角色与板块平衡系数。</div>
         <template v-else>
-          <div class="evaluation-muted">四维子权重合计必须 100%；推送角色不能与同一批评分人的既有维度同时启用，否则保存会被拦截。</div>
+          <div class="evaluation-muted">口径说明：四个维度打分都是<b>百分制（0~100 分）</b>，这里填的百分比是<b>该维度内部</b>的权重——四项相加必须等于 100%，作用是把四项打分合成一个定性得分。注意区分两层权重：「维度权重」是定性评价整体在综合分里的占比（上方“定性评价”那一行的权重，九个维度合计 100%）；「四维权重」只在定性评价这一维内部生效，不改变定性评价在综合分中的占比。推送角色不能与同一批评分人的既有维度同时启用，否则保存会被拦截。</div>
           <div class="qualitative-grid">
             <div v-for="item in qualitativeDimensionDefinitions" :key="item.code" class="qualitative-cell"><small>{{item.label}}</small><el-input-number :model-value="qualitativeWeightOf(item.code)" :min="0.01" :max="100" :precision="2" controls-position="right" placeholder="必填" @update:model-value="setQualitativeWeight(item.code,$event)"/></div>
           </div>
           <div class="template-total"><span>四维子权重合计</span><strong :class="{bad:qualitativeTotal!==100}">{{qualitativeTotal.toFixed(2)}}%</strong></div>
+          <el-alert v-if="qualitativeTotal!==100" :title="'四维子权重合计必须等于 100%（打分是百分制，这里的百分比只是本维内部占比），当前 '+qualitativeTotal.toFixed(2)+'%'" type="warning" :closable="false"/>
           <div class="qualitative-roles">
             <div class="qualitative-roles-head"><span>推送角色</span><span class="qualitative-tag-column">含画像标签</span></div>
             <div v-for="role in qualitativePushRoles" :key="role.code" class="qualitative-role-row" :class="{inactive:!qualitativeRoleSelected(editor,role.code)}">

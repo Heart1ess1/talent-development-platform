@@ -45,9 +45,9 @@ describe('定性评价模板配置',()=>{
     expect(qualitativeValidationError(editor({qualitativeDimensions:[]}))).toContain('请完整配置定性评价四项子权重')
     expect(qualitativeValidationError(editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:0},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:50}]}))).toContain('必须大于0')
     const ninetyNine=editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:24},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:25}]})
-    expect(qualitativeValidationError(ninetyNine)).toBe('定性评价四项子权重合计必须为100%，当前 99%')
+    expect(qualitativeValidationError(ninetyNine)).toBe('定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 99%')
     const hundredOne=editor({qualitativeDimensions:[{dimensionCode:'PROFESSIONAL',weight:26},{dimensionCode:'SITE_SERVICE',weight:25},{dimensionCode:'INNOVATION',weight:25},{dimensionCode:'HSE',weight:25}]})
-    expect(qualitativeValidationError(hundredOne)).toBe('定性评价四项子权重合计必须为100%，当前 101%')
+    expect(qualitativeValidationError(hundredOne)).toBe('定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 101%')
   })
 
   it('至少需要一个推送角色',()=>{

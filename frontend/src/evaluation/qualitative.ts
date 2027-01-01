@@ -69,7 +69,7 @@ export function qualitativeValidationError(editor:any){  if(!editor?.qualitative
   if(rows.length!==qualitativeDimensionDefinitions.length)return '请完整配置定性评价四项子权重：专业技术、现场服务、改善创新、健康与安全管理'
   if(rows.some(row=>Number(row.weight||0)<=0))return '定性评价各子项权重必须大于0'
   const total=qualitativeDimensionTotal(rows)
-  if(total!==100)return `定性评价四项子权重合计必须为100%，当前 ${total}%`
+  if(total!==100)return `定性评价四项子权重合计必须为100%（四项打分均为百分制，这里的百分比只是本维内部占比），当前 ${total}%`
   if(!(editor.qualitativeRoles||[]).length)return '定性评价至少需要勾选一个推送角色，否则该维度没有评分人'
   const conflicts=qualitativeConflicts(editor)
   if(conflicts.length)return `无法保存：定性评价勾选的推送角色与模板中同一批评分人的既有维度同时启用，同一名员工会被重复打分。请二选一：① 关闭对应的既有维度；② 在定性评价中取消勾选对应角色。当前冲突：${conflicts.map(x=>`${x.roleLabel} → ${x.componentLabel}`).join('；')}。`
