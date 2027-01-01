@@ -128,18 +128,22 @@ class MonthlyPerformanceIntegrationTest {
     long newId=((Number)service.list(batch,month).get(0).get("id")).longValue();
     var p=service.preview(newId);assertThat(members(p)).hasSize(2);
     assertThat(db.queryForObject("select grade from monthly_performance_member where group_id=? and employee_id=?",String.class,id,first)).isEqualTo("A");
-    assertThatThrownBy(()->revisions.publish(revision,"unused")).isInstanceOf(BusinessException.class).hasMessageContaining("ABC");
-    service.publish(newId,review(p));assertThat(db.queryForObject("select grade from monthly_performance_member where group_id=? and employee_id=?",String.class,newId,second)).isEqualTo("A");
-    assertThat(db.queryForObject("select status from monthly_performance_group where id=?",String.class,id)).isEqualTo("SUPERSEDED");
+    revisions.publish(revision,revisions.refresh(revision).get("reviewToken").toString());
+    assertThat(db.queryForObject("select grade from monthly_performance_member where group_id=? and employee_id=?",String.class,newId,second)).isEqualTo("A");
+    assertThat(db.queryForObject("select count(*) from monthly_performance_group where talent_batch_id=? and status='PUBLISHED'",Integer.class,batch)).isEqualTo(1);
     assertThat(db.queryForObject("select status from evaluation_revision_group where id=?",String.class,revision)).isEqualTo("PUBLISHED");
   }
 
-  @Test void manualReopenPreservesRosterAndIndividualPublicationCannotBypass()throws Exception{
+  @Test void manualReopenPreservesRosterAndPublishingSettlesTheRevision()throws Exception{
     long e=employee("80");long id=configure();publish(id);long next=service.reopen(id,"调整比例");
     assertThatThrownBy(()->service.refreshRoster(next)).isInstanceOf(BusinessException.class);
     assertThatThrownBy(()->service.participation(next,e,false,"移出")).isInstanceOf(BusinessException.class);
+    assertThat(db.queryForObject("select status from monthly_performance_group where id=?",String.class,next)).isEqualTo("DRAFT");
+    assertThat(db.queryForObject("select count(*) from monthly_performance_group where talent_batch_id=? and status='PUBLISHED'",Integer.class,batch)).isEqualTo(1);
     long summary=db.queryForObject("select id from score_summary where employee_id=? and status='DRAFT'",Long.class,e);
-    mvc.perform(post("/api/v1/evaluation/summaries/{id}/publish",summary).contentType("application/json").content("{}").with(authentication(SecurityContextHolder.getContext().getAuthentication()))).andExpect(status().isConflict());
+    mvc.perform(post("/api/v1/evaluation/summaries/{id}/publish",summary).contentType("application/json").content("{}").with(authentication(SecurityContextHolder.getContext().getAuthentication()))).andExpect(status().isOk());
+    assertThat(db.queryForObject("select status from monthly_performance_group where id=?",String.class,next)).isEqualTo("PUBLISHED");
+    assertThat(db.queryForObject("select count(*) from monthly_performance_group where talent_batch_id=? and status='PUBLISHED'",Integer.class,batch)).isEqualTo(1);
   }
 
   @Test void permissionsAndEmployeeResultDoNotExposeOtherMembers()throws Exception{
@@ -150,10 +154,11 @@ class MonthlyPerformanceIntegrationTest {
     mvc.perform(get("/api/v1/evaluation/summaries").param("employeeId",Long.toString(people.get(1))).with(authentication(auth))).andExpect(status().isForbidden());
   }
 
-  @Test void cannotBackfillHistoricalOrAlreadyPublishedScores(){
+  @Test void publishedHistoricalScoresNoLongerBlockTheSettlementGroup(){
     long e=employee("80");db.update("insert into score_summary(employee_id,summary_type,period_key,version,final_score,status,source_type) values(?,'MONTH','2026-10',1,80,'PUBLISHED','HISTORICAL')",e);
-    assertThatThrownBy(this::configure).isInstanceOf(BusinessException.class).hasMessageContaining("正式成绩");
-    assertThat(service.list(batch,month)).isEmpty();
+    long id=configure();
+    assertThat(service.list(batch,month)).hasSize(1);
+    assertThat(db.queryForObject("select count(*) from monthly_performance_member where group_id=? and employee_id=?",Integer.class,id,e)).isEqualTo(1);
   }
 
   @Test void concurrentPublishHasOnlyOneWinner()throws Exception{

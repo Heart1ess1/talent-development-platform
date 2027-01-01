@@ -38,6 +38,7 @@ public class EvaluationController {
   @org.springframework.beans.factory.annotation.Autowired private MonthlyPerformanceService performance;
   @org.springframework.beans.factory.annotation.Autowired private QuarterlyPerformanceService quarterPerformance;
   @org.springframework.beans.factory.annotation.Autowired private QualitativeEvaluationService qualitative;
+  @org.springframework.beans.factory.annotation.Autowired private PerformanceSettlementService settlement;
   public record TemplateRequest(
     @NotBlank @Size(max=128) String name, @Size(max=500) String description,
     boolean examEnabled, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal examWeight, @NotNull @DecimalMin(value="0", inclusive=false) @Digits(integer=5,fraction=2) BigDecimal examMaxScore,
@@ -102,7 +103,9 @@ public class EvaluationController {
   public record StationWeightRequest(@NotNull Long employeeId,@NotNull YearMonth month,@NotEmpty List<@Valid StationWeightItem> stations) {}
   public record OverrideRequest(@NotNull Long employeeId, @NotNull YearMonth month, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String reason) {}
   public record AdjustmentRequest(@NotNull Long employeeId, @NotNull YearMonth month, @Pattern(regexp="BONUS|DEDUCTION") String type, @NotNull @DecimalMin(value="0",inclusive=false) @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal points, @NotBlank String reason, Long evidenceFileId, Long categoryId) {}
-  public record PublishRequest(String waiverReason, @DecimalMin("0") @DecimalMax("100") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal overrideScore) {}
+  public record PublishRequest(String waiverReason, @DecimalMin("0") @DecimalMax("100") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal overrideScore, Boolean scoreOnly, String scoreOnlyReason) {
+    public PublishRequest(String waiverReason,BigDecimal overrideScore){this(waiverReason,overrideScore,null,null);}
+  }
   public record ReopenRequest(@NotBlank String reason) {}
   public record QuarterComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
   public record QuarterAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId,Long categoryId) {}
@@ -944,7 +947,6 @@ public class EvaluationController {
     String summaryType=String.valueOf(summary.get("summary_type"));
     if(!Set.of("MONTH","QUARTER").contains(summaryType))throw new BusinessException(400,"不支持的汇总类型");
     permissions.requireEmployee(((Number)summary.get("employee_id")).longValue());
-    if("MONTH".equals(summaryType))performance.requireIndividualPublication(((Number)summary.get("employee_id")).longValue(),YearMonth.parse(String.valueOf(summary.get("period_key"))));
     if(EvaluationWaiverRules.complete(summary.get("missing_items")))throw new BusinessException(400,"无缺项的成绩请通过分项评分调整");
     if(EvaluationWaiverRules.defenseMissing(summary.get("missing_items")))throw new BusinessException(400,"请先发布答辩成绩，再核定缺项");
     db.update("update score_summary set waiver_reason=?,waiver_score=?,final_score=? where id=? and status='DRAFT'",q.reason().trim(),q.score(),q.score(),id);
@@ -954,8 +956,11 @@ public class EvaluationController {
 
   @PostMapping("/summaries/{id}/publish")
   @org.springframework.transaction.annotation.Transactional
-  public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody PublishRequest q) {
-    publishOne(id,q);return ApiResponse.ok(null);
+  public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody(required=false) PublishRequest q) {
+    publishOne(id,q);
+    // 成绩与等级一次生效：同一事务里按批次结算该月 A/B/C；全员不齐时连同成绩整批回滚。
+    settleMonthGrades(id,q!=null&&Boolean.TRUE.equals(q.scoreOnly()),q==null?null:q.scoreOnlyReason());
+    return ApiResponse.ok(null);
   }
 
   /**
@@ -965,7 +970,7 @@ public class EvaluationController {
    */
   @PostMapping("/summaries/publish-batch")
   @Transactional
-  public ApiResponse<Map<String,Object>> publishBatch(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword){
+  public ApiResponse<Map<String,Object>> publishBatch(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword,@RequestParam(required=false)Boolean scoreOnly,@RequestParam(required=false)String scoreOnlyReason){
     permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireNonEmployee();
     var drafts=new ArrayList<Map<String,Object>>();int skipped=0,notStarted=0;
     for(var row:rosterRows(period,month,quarter,batchId,businessUnitId,classId,keyword)){
@@ -981,8 +986,29 @@ public class EvaluationController {
       catch(BusinessException error){failures.add(row.get("employeeName")+"（"+row.get("employeeNo")+"）："+error.getMessage());}
     }
     if(!failures.isEmpty())throw new BusinessException(400,batchBlockerMessage("人",failures));
-    Map<String,Object> result=new LinkedHashMap<>();result.put("published",drafts.size());result.put("skipped",skipped);result.put("notStarted",notStarted);
+    // 成绩全部落地后再按批次结算等级：任一批次不齐则整批回滚（成绩与等级一起不发）。
+    var gradeSettlements=new ArrayList<Map<String,Object>>();
+    if("MONTH".equals(period)){
+      var batches=new LinkedHashSet<Long>();
+      for(var row:drafts)batches.addAll(monthlyBatches(((Number)row.get("summaryId")).longValue()));
+      for(long target:batches)gradeSettlements.add(settlement.settleMonth(target,month,Boolean.TRUE.equals(scoreOnly),scoreOnlyReason));
+    }
+    Map<String,Object> result=new LinkedHashMap<>();result.put("published",drafts.size());result.put("skipped",skipped);result.put("notStarted",notStarted);result.put("gradeSettlements",gradeSettlements);
     return ApiResponse.ok(result);
+  }
+
+  /** 月度成绩发布后在同一事务里结算该批次该月的绩效等级；季度走季度绩效同步，非月度返回空。 */
+  private Map<String,Object> settleMonthGrades(Long summaryId,boolean scoreOnly,String scoreOnlyReason){
+    var batches=monthlyBatches(summaryId);
+    if(batches.isEmpty())return null;
+    var summary=db.queryForMap("select period_key from score_summary where id=?",summaryId);
+    return settlement.settleMonth(batches.get(0),YearMonth.parse(String.valueOf(summary.get("period_key"))),scoreOnly,scoreOnlyReason);
+  }
+
+  /** 该成绩所属员工当前的培养批次；无批次或非月度成绩时返回空，表示不参与绩效等级结算。 */
+  private List<Long> monthlyBatches(Long summaryId){
+    var rows=db.queryForList("select e.batch_id from score_summary s join employee e on e.id=s.employee_id where s.id=? and s.summary_type='MONTH' and e.batch_id is not null",summaryId);
+    return rows.stream().map(row->((Number)row.get("batch_id")).longValue()).toList();
   }
 
   /** 批量发布的阻断文案：首行给结论，后面按「序号. 姓名（工号）：原因」逐条列出，前端直接按行渲染。 */
@@ -1000,7 +1026,6 @@ public class EvaluationController {
     if(!Set.of("MONTH","QUARTER").contains(summaryType))throw new BusinessException(400,"不支持的汇总类型");
     permissions.requireEmployee(((Number)summary.get("employee_id")).longValue());
     db.queryForMap("select id from employee where id=? for update",summary.get("employee_id"));
-    if("MONTH".equals(summaryType))performance.requireIndividualPublication(((Number)summary.get("employee_id")).longValue(),YearMonth.parse(summary.get("period_key").toString()));
     var currentVersions=db.queryForList("select version from score_summary where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED' for update",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     int requestedVersion=((Number)summary.get("version")).intValue();
     if(currentVersions.stream().anyMatch(row->((Number)row.get("version")).intValue()>=requestedVersion))throw new BusinessException(409,"已有更新的正式版本，请重新生成草稿");
@@ -1036,7 +1061,6 @@ public class EvaluationController {
       created=service.writeQuarter(employeeId,String.valueOf(old.get("period_key")),scheme,null);
       quarterPerformance.unlockForReopen(employeeId,String.valueOf(old.get("period_key")),q.reason());
     }else if("MONTH".equals(summaryType)){
-      performance.requireIndividualPublication(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))));
       created=service.generateMonth(employeeId,YearMonth.parse(String.valueOf(old.get("period_key"))),service.schemeById(((Number)old.get("scheme_id")).longValue()),q.reason());
     }else throw new BusinessException(400,"不支持的汇总类型");
     audit.log("REOPEN_SCORE_SUMMARY","SCORE_SUMMARY",created,old,q); return ApiResponse.ok(created);

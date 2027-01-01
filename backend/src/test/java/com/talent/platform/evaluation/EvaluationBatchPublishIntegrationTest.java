@@ -80,11 +80,12 @@ class EvaluationBatchPublishIntegrationTest {
   }
 
   /** 造一条定性评价提交（80 分），让人可以发布。 */
-  void review(long employee){
+  void review(long employee){review(employee,"80");}
+  void review(long employee,String score){
     db.update("insert into evaluation_rating_task(employee_id,period_month,component_type,scope_id,status,created_by,updated_by) values(?,?,'QUALITATIVE',0,'ACTIVE',?,?)",employee,month.atDay(1),admin,admin);
     long task=last();
     db.update("insert into evaluation_rating_reviewer(task_id,reviewer_user_id,status,assigned_by) values(?,?,'ACTIVE',?)",task,admin,admin);
-    db.update("insert into qualitative_review(task_type,task_id,reviewer_user_id,total_score,revision) values('MONTH',?,?,'80.00',1)",task,admin);
+    db.update("insert into qualitative_review(task_type,task_id,reviewer_user_id,total_score,revision) values('MONTH',?,?,?,1)",task,admin,score);
   }
 
   /** 生成该员工当月草稿，返回汇总 id。 */
@@ -97,12 +98,78 @@ class EvaluationBatchPublishIntegrationTest {
     return db.queryForObject("select status from score_summary where employee_id=? and summary_type='MONTH' and period_key=?",String.class,employee,month.toString());
   }
 
+  String grade(long employee){
+    return db.queryForObject("select m.grade from monthly_performance_member m join monthly_performance_group g on g.id=m.group_id join score_summary s on s.id=m.summary_id where s.employee_id=? and g.status='PUBLISHED'",String.class,employee);
+  }
+
+  @SuppressWarnings("unchecked") List<Map<String,Object>> settlements(Map<String,Object> result){
+    return (List<Map<String,Object>>)result.get("gradeSettlements");
+  }
+
+  @Test void publishesGradesTogetherWithScores(){
+    long first=person("01"),second=person("02");
+    review(first,"90");review(second,"80");
+    draft(first);draft(second);
+
+    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null,null,null).data();
+
+    assertThat(result).containsEntry("published",2);
+    assertThat(status(first)).isEqualTo("PUBLISHED");assertThat(status(second)).isEqualTo("PUBLISHED");
+    assertThat(grade(first)).isEqualTo("A");assertThat(grade(second)).isEqualTo("B");
+    assertThat(settlements(result)).hasSize(1);
+    assertThat(settlements(result).get(0)).containsEntry("targets",List.of(1,1,0)).containsEntry("actual",List.of(1,1,0)).containsEntry("tieExpanded",false);
+    // 发布即生效：结果中心「按场次浏览」直接读到等级，不需要再去绩效划分页点发布。
+    var roster=controller.summaryRoster("MONTH",month,null,batch,null,null,null).data();
+    assertThat(roster).filteredOn(row->"PUBLISHED".equals(row.get("status"))).extracting(row->row.get("grade")).containsExactlyInAnyOrder("A","B");
+  }
+
+  @Test void tiedScoresExpandTheTopGradeAndSaySo(){
+    long first=person("01"),second=person("02");
+    review(first,"80");review(second,"80");
+    draft(first);draft(second);
+
+    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null,null,null).data();
+
+    assertThat(settlements(result).get(0)).containsEntry("targets",List.of(1,1,0)).containsEntry("actual",List.of(2,0,0)).containsEntry("tieExpanded",true);
+    assertThat(grade(first)).isEqualTo("A");assertThat(grade(second)).isEqualTo("A");
+  }
+
+  @Test void unpublishedCohortMemberBlocksGradeSettlementAndRollsBackScores(){
+    long first=person("01"),second=person("02");
+    review(first,"90");review(second,"80");
+    draft(first);draft(second);
+
+    // 只发 01：02 的本月成绩仍是草稿，等级无法结算，整批（含已发的成绩）回滚。
+    assertThatThrownBy(()->controller.publishBatch("MONTH",month,null,batch,null,null,tag+"-01",null,null))
+      .isInstanceOf(BusinessException.class)
+      .hasMessageContaining("整批未发布")
+      .hasMessageContaining(tag+"-姓名02")
+      .hasMessageContaining("本月成绩未发布");
+    assertThat(status(first)).isEqualTo("DRAFT");assertThat(status(second)).isEqualTo("DRAFT");
+    assertThat(db.queryForObject("select count(*) from monthly_performance_group where talent_batch_id=?",Integer.class,batch)).isZero();
+  }
+
+  @Test void scoreOnlyNeedsAReasonAndLeavesGradesForLater(){
+    long first=person("01"),second=person("02");
+    review(first,"90");review(second,"80");
+    draft(first);draft(second);
+
+    assertThatThrownBy(()->controller.publishBatch("MONTH",month,null,batch,null,null,null,true,null))
+      .isInstanceOf(BusinessException.class).hasMessageContaining("必须填写原因");
+    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null,true,"工资单当日必须出成绩").data();
+
+    assertThat(result).containsEntry("published",2);
+    assertThat(status(first)).isEqualTo("PUBLISHED");
+    assertThat(db.queryForObject("select count(*) from monthly_performance_group where talent_batch_id=?",Integer.class,batch)).isZero();
+    assertThat(db.queryForObject("select count(*) from operation_log where action='PUBLISH_SCORE_WITHOUT_GRADE' and target_id=?",Integer.class,batch)).isEqualTo(1);
+  }
+
   @Test void publishesEveryDraftInCurrentFilter(){
     long first=person("01"),second=person("02");
     review(first);review(second);
     draft(first);draft(second);
 
-    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null).data();
+    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null,null,null).data();
 
     assertThat(result).containsEntry("published",2).containsEntry("skipped",0).containsEntry("notStarted",0);
     assertThat(status(first)).isEqualTo("PUBLISHED");
@@ -113,7 +180,7 @@ class EvaluationBatchPublishIntegrationTest {
     long ready=person("01"),missing=person("02");
     review(ready);draft(ready);draft(missing);
 
-    assertThatThrownBy(()->controller.publishBatch("MONTH",month,null,batch,null,null,null))
+    assertThatThrownBy(()->controller.publishBatch("MONTH",month,null,batch,null,null,null,null,null))
       .isInstanceOf(BusinessException.class)
       .hasMessageContaining("整批未发布")
       .hasMessageContaining(tag+"-姓名02")
@@ -131,7 +198,7 @@ class EvaluationBatchPublishIntegrationTest {
     controller.publish(draft(published),new EvaluationController.PublishRequest(null,null));
     draft(pending);
 
-    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null).data();
+    Map<String,Object> result=controller.publishBatch("MONTH",month,null,batch,null,null,null,null,null).data();
 
     assertThat(result).containsEntry("published",1).containsEntry("skipped",1);
     assertThat(status(published)).isEqualTo("PUBLISHED");

@@ -51,8 +51,6 @@ public class MonthlyPerformanceService {
       long id=number(drafts.get(0).get("id"));db.update("update monthly_performance_group set ratio_a=?,ratio_b=?,ratio_c=?,generation=generation+1 where id=?",a,b,c,id);return id;
     }
     if(!list(batch,month).isEmpty())throw new BusinessException(409,"该月绩效已发布，请由管理员重开");
-    if(db.queryForObject("select count(*) from score_summary s join employee e on e.id=s.employee_id where e.batch_id=? and s.summary_type='MONTH' and s.period_key=? and s.status='PUBLISHED'",Integer.class,batch,month.toString())>0)
-      throw new BusinessException(409,"该批次月份已有正式成绩，首期不支持补划历史绩效");
     db.update("insert into monthly_performance_group(talent_batch_id,period_month,version,ratio_a,ratio_b,ratio_c,created_by) values(?,?,1,?,?,?,?)",batch,month.atDay(1),a,b,c,operator());
     long id=db.queryForObject("select last_insert_id()",Long.class);refreshRoster(id);return id;
   }
@@ -64,8 +62,6 @@ public class MonthlyPerformanceService {
     var employees=db.queryForList("select id,employee_no,name from employee where batch_id=? and status='ACTIVE' order by id for update",batch);
     for(var e:employees){
       long employee=number(e.get("id"));
-      if(db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='PUBLISHED'",Integer.class,employee,month(g).toString())>0)
-        throw new BusinessException(409,"名单中已有正式成绩，请先处理后再启用绩效划分");
       db.update("insert ignore into monthly_performance_scope(employee_id,period_month,talent_batch_id) values(?,?,?)",employee,date,batch);
       if(db.queryForObject("select talent_batch_id from monthly_performance_scope where employee_id=? and period_month=?",Long.class,employee,date)!=batch)
         throw new BusinessException(409,"员工 "+e.get("name")+" 已属于该月其他绩效批次，不能重复参评");
@@ -120,7 +116,6 @@ public class MonthlyPerformanceService {
   public Long grouped(long employee,YearMonth month){
     var rows=db.queryForList("select g.id from monthly_performance_group g join monthly_performance_member m on m.group_id=g.id where m.employee_id=? and m.participating=true and g.period_month=? and g.status in ('DRAFT','PUBLISHED') order by g.version desc limit 1",employee,month.atDay(1));return rows.isEmpty()?null:number(rows.get(0).get("id"));
   }
-  public void requireIndividualPublication(long employee,YearMonth month){if(grouped(employee,month)!=null)throw new BusinessException(409,"该月已启用 ABC 绩效，请在月度评价的绩效划分中统一预览和发布");}
   public List<Long> revisionPerformanceGroups(long revision){return db.queryForList("select distinct g.id from evaluation_revision_member r join monthly_performance_member m on m.employee_id=r.employee_id and m.participating=true join monthly_performance_group g on g.id=m.group_id and g.period_month=str_to_date(concat(r.period_key,'-01'),'%Y-%m-%d') and g.status='DRAFT' where r.group_id=? order by g.id",Long.class,revision);}
 
   private Map<String,Object> refreshMember(Map<String,Object> g,Map<String,Object> member){
