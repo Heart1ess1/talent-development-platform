@@ -131,6 +131,43 @@ public class DefenseController {
     db.update("update defense_result set employee_id=?,score=?,full_score=?,status=?,error_message=? where id=?",employee,score,full,errors.isEmpty()?"VALID":"ERROR",errors.isEmpty()?null:String.join("；",errors),id);return db.queryForMap("select * from defense_result where id=?",id);
   }
   @PostMapping("/{id}/publish") @Transactional public ApiResponse<?> publish(@PathVariable Long id){permissions.require(Permissions.EVALUATION_MANAGE);var source=db.queryForMap("select import_batch_id from defense_result where id=?",id);if(source.get("import_batch_id")!=null)throw new BusinessException(400,"请在导入校验中整批发布该成绩");var row=validateRow(id,new HashSet<>());if(!"VALID".equals(row.get("status")))throw new BusinessException(400,Objects.toString(row.get("error_message")));publishRow(row);return ApiResponse.ok(null);}
+  /**
+   * 按场次一键发布：把本场「已录入但未发布」的成绩一次发布。
+   * 未录入的人不阻塞、也不算失败，只在结果的 notEntered 里列出；已有有效成绩的人跳过；
+   * 任何一条已录成绩校验不通过则整场回滚，并返回「姓名（工号）：原因」清单。
+   */
+  @PostMapping("/sessions/{sessionId}/publish") @Transactional public ApiResponse<?> publishSession(@PathVariable Long sessionId){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    var session=lockSession(sessionId);
+    var notEntered=new ArrayList<String>();var drafts=new ArrayList<Map<String,Object>>();int skipped=0;
+    for(var row:rows(session,null,null,null,null)){
+      String status=Objects.toString(row.get("status"),"NOT_ENTERED");
+      if("NOT_ENTERED".equals(status)){notEntered.add(row.get("employee_name")+"（"+row.get("employee_no")+"）");continue;}
+      if("PUBLISHED".equals(status)){skipped++;continue;}
+      drafts.add(row);
+    }
+    // 同一导入批次内仍按工号查重（与导入校验一致）；人工录入的行逐行独立查重。
+    var failures=new ArrayList<String>();var validated=new ArrayList<Map<String,Object>>();Map<Object,Set<String>> seen=new HashMap<>();
+    for(var row:drafts){
+      Object group=row.get("import_batch_id")==null?row.get("id"):row.get("import_batch_id");
+      try{
+        var checked=validateRow(((Number)row.get("id")).longValue(),seen.computeIfAbsent(group,key->new HashSet<>()));
+        if(!"VALID".equals(checked.get("status")))throw new BusinessException(400,Objects.toString(checked.get("error_message")));
+        validated.add(checked);
+      }catch(BusinessException error){failures.add(row.get("employee_name")+"（"+row.get("employee_no")+"）："+error.getMessage());}
+    }
+    if(!failures.isEmpty()){
+      var message=new StringBuilder("以下 "+failures.size()+" 条答辩成绩不可发布，本场次整批未发布：");
+      for(int index=0;index<failures.size();index++)message.append("\n").append(index+1).append(". ").append(failures.get(index));
+      throw new BusinessException(400,message.toString());
+    }
+    // 导入批次里的草稿一并发布；整批行都进入 PUBLISHED / SUPERSEDED 后把批次标记为已发布。
+    var imports=new TreeSet<Long>();
+    for(var row:validated){publishRow(row);if(row.get("import_batch_id")!=null)imports.add(((Number)row.get("import_batch_id")).longValue());}
+    for(long importBatch:imports)db.update("update defense_import_batch set status='PUBLISHED' where id=? and not exists(select 1 from defense_result where import_batch_id=? and status not in ('PUBLISHED','SUPERSEDED'))",importBatch,importBatch);
+    Map<String,Object> result=new LinkedHashMap<>();result.put("published",validated.size());result.put("skipped",skipped);result.put("notEntered",notEntered);
+    return ApiResponse.ok(result);
+  }
   private void publishRow(Map<String,Object> row){
     long employee=((Number)row.get("employee_id")).longValue();db.queryForMap("select id from employee where id=? for update",employee);var session=session(((Number)row.get("session_id")).longValue());
     var old=db.queryForList("select id from defense_result where employee_id=? and session_id=? and status='PUBLISHED' for update",employee,row.get("session_id"));if(!old.isEmpty()&&!Objects.equals(old.get(0).get("id"),row.get("revision_of")))throw new BusinessException(409,"有效成绩已变化，请刷新后修订");

@@ -384,6 +384,7 @@ Authorization: Bearer <token>
 | `PUT` | `/api/v1/evaluation/summaries/{id}/waiver` | `evaluation:manage`（管理员 / 培训管理员，另需数据范围内员工） | 缺项豁免：为草稿写入豁免原因与人工核定总分（`final_score` 同步为核定分）；核定后结果页、绩效预览与 `/publish` 立即放行。无缺项返回 400「无缺项的成绩请通过分项评分调整」；缺 `DEFENSE` 返回 400 要求先发布答辩成绩 | `reason`（≤1000 字）、`score`（0~100，两位小数） | `id`、`status`、`final_score`、`missing_items`、`waiver_reason`、`waiver_score` |
 | `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总。缺项时要求「豁免原因 + 人工核定总分」齐备（可先调豁免端点，也可在请求里带 `waiverReason`+`overrideScore`），否则 400「存在缺失评分，必须填写豁免原因和人工核定总分」；缺 `DEFENSE` 一律拒绝 | 可选 `waiverReason`、`overrideScore`（留空表示沿用已核定的豁免结果） | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
+| `POST` | `/api/v1/evaluation/summaries/publish-batch` | `evaluation:manage`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「一键发布」：按 `/summaries/roster` 的同一批筛选条件，一次发布范围内全部草稿。逐人复用单份发布的完整链路（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效），**整批一个事务**：只要有一人不可发布就整批回滚，返回 400 与逐条清单「以下 N 人不可发布，本批次整批未发布：」+ 每行「序号. 姓名（工号）：原因」；已发布的人跳过、不算失败 | `period=MONTH\|QUARTER`，季度传 `quarter`、月度传 `month`；可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `published`（本次发布数）、`skipped`（已发布跳过数）、`notStarted`（未生成草稿数） |
 | `GET` | `/api/v1/evaluation/summaries/roster/export` | `evaluation:manage`（管理员 / 培训管理员），排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」导出 Excel，筛选条件与 `/summaries/roster` 完全一致；只读，不改算分与已发布数据 | 同 `/summaries/roster`：`period`、`month` 或 `quarter`，可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `.xlsx` 文件流，列顺序见下方「评价结果导出列」 |
 
 > 自动化说明：发布评分方案（含 `templates/apply` 的 `publish=true`）会自动补齐当期评价草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人。每月 1 日定时任务也会补上月草稿/任务并预生成当月任务。首次提交评分时若没有草稿会自动补建。以上流程均幂等：重复触发不会产生重复草稿、任务或评分人。
@@ -574,6 +575,7 @@ Authorization: Bearer <token>
 | GET | `/` | 场次参评名单与成绩，支持 businessUnitId/classId/keyword/status |
 | POST | `/` | 保存成绩草稿；修订传 `revisionOf` |
 | POST | `/{id}/publish` | 校验并发布成绩，写入对应季度评价答辩项并触发季度关联修订 |
+| POST | `/sessions/{sessionId}/publish` | 按场次一键发布：把本场「已录入但未发布」的成绩整批校验并发布。未录入的人不阻塞也不算失败，只在返回的 `notEntered` 里按「姓名（工号）」列出；已有有效成绩的人跳过；任何一条已录成绩校验不通过则整场回滚，返回 400 与逐条清单「以下 N 条答辩成绩不可发布，本场次整批未发布：」+「序号. 姓名（工号）：原因」。返回 `published`、`skipped`、`notEntered[]`；导入批次里的草稿一并发布，整批行都进入 `PUBLISHED`/`SUPERSEDED` 后批次标记为已发布 |
 | GET | `/history` | 按员工与场次查询成绩版本 |
 | GET | `/template`、`/export` | 导入模板、导出成绩 |
 | POST | `/imports`；PUT `/imports/{batch}/rows/{row}`；POST `/imports/{batch}/validate`、`/imports/{batch}/publish` | 导入、修正、校验与整批发布 |

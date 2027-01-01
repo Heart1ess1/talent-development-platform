@@ -77,12 +77,16 @@ function rosterState(row:any){return rosterStatusLabels[row.status]?row.status:'
 function rosterScore(row:any,code:string){const item=(row.components||[]).find((x:any)=>x.code===code);return item?item.effectiveScore:null}
 function scoreSort(code:string){return (a:any,b:any)=>Number(rosterScore(a,code)??-1)-Number(rosterScore(b,code)??-1)}
 function rosterQuery(){return {...route.query,view:'roster',period:rosterPeriod.value,batchId:rosterBatchId.value?String(rosterBatchId.value):undefined,quarter:rosterPeriod.value==='quarter'?quarterKey(rosterQuarter):undefined,month:rosterPeriod.value==='month'?rosterMonth.value:undefined}}
+/** 按场次浏览 / 导出 / 一键发布共用同一批筛选条件，避免三处口径漂移。 */
+function rosterParams(){
+  const params:any={period:rosterPeriod.value==='quarter'?'QUARTER':'MONTH',batchId:rosterBatchId.value||undefined,businessUnitId:rosterUnitId.value||undefined,classId:rosterClass.value||undefined,keyword:rosterKeyword.value||undefined}
+  if(rosterPeriod.value==='quarter')params.quarter=quarterKey(rosterQuarter);else params.month=rosterMonth.value
+  return params
+}
 async function loadRoster(){
   rosterError.value='';rosterLoading.value=true
   try{
-    const params:any={period:rosterPeriod.value==='quarter'?'QUARTER':'MONTH',batchId:rosterBatchId.value||undefined,businessUnitId:rosterUnitId.value||undefined,classId:rosterClass.value||undefined,keyword:rosterKeyword.value||undefined}
-    if(rosterPeriod.value==='quarter')params.quarter=quarterKey(rosterQuarter);else params.month=rosterMonth.value
-    rosterRows.value=(await api.get<any,Envelope<any[]>>('/evaluation/summaries/roster',{params})).data
+    rosterRows.value=(await api.get<any,Envelope<any[]>>('/evaluation/summaries/roster',{params:rosterParams()})).data
   }catch(error:any){rosterError.value=error?.response?.data?.message||'按场次浏览加载失败，请稍后重试'}
   finally{rosterLoading.value=false}
 }
@@ -92,10 +96,26 @@ function switchRosterPeriod(value:string|number|boolean|undefined){
 }
 /** 结果导出：与按场次浏览同口径同筛选，Excel 里带九维得分/权重与定性 raw、板块均值、k、正反向标签。 */
 async function exportRoster(){
-  const params:any={period:rosterPeriod.value==='quarter'?'QUARTER':'MONTH',batchId:rosterBatchId.value||undefined,businessUnitId:rosterUnitId.value||undefined,classId:rosterClass.value||undefined,keyword:rosterKeyword.value||undefined}
-  if(rosterPeriod.value==='quarter')params.quarter=quarterKey(rosterQuarter);else params.month=rosterMonth.value
-  const blob=await api.get<any,Blob>('/evaluation/summaries/roster/export',{params,responseType:'blob'})
+  const blob=await api.get<any,Blob>('/evaluation/summaries/roster/export',{params:rosterParams(),responseType:'blob'})
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`评价结果-${rosterPeriodKey}.xlsx`;a.click();URL.revokeObjectURL(url)
+}
+/**
+ * 一键发布：把当前筛选下全部草稿整批发布。后端逐人复用单份发布校验，
+ * 只要有一人不可发布就整批回滚，这里把「姓名（工号）：原因」清单原样展示出来。
+ */
+const batchPublishing=ref(false),batchFailure=reactive({open:false,summary:'',items:[] as string[]})
+function showBatchFailure(message:string){const [summary,...items]=message.split('\n');Object.assign(batchFailure,{open:true,summary,items})}
+async function publishRosterBatch(){
+  const drafts=rosterRows.value.filter(row=>row.status==='DRAFT').length
+  if(!drafts)return ElMessage.warning('当前筛选下没有待发布的草稿')
+  await ElMessageBox.confirm(`将发布当前筛选下的 ${drafts} 份草稿；已发布结果自动跳过，任一不可发布则整批都不发布。`,'一键发布',{type:'warning',confirmButtonText:'批量发布',cancelButtonText:'取消'})
+  batchPublishing.value=true
+  try{
+    const result=(await api.post<any,Envelope<any>>('/evaluation/summaries/publish-batch',null,{params:rosterParams()})).data
+    ElMessage.success(`已发布 ${result.published} 份，跳过 ${result.skipped} 份已发布`)
+    clearRoleTodos(auth.user?.id);await loadRoster()
+  }catch(error:any){showBatchFailure(error?.response?.data?.message||'批量发布失败，请稍后重试')}
+  finally{batchPublishing.value=false}
 }
 function rosterFilterChanged(){router.replace({query:rosterQuery()});void loadRoster()}
 function resetRosterFilters(){rosterBatchId.value=null;rosterUnitId.value=null;rosterClass.value=null;rosterKeyword.value='';void rosterFilterChanged()}
@@ -134,6 +154,7 @@ onMounted(async()=>{
           <el-select v-if="!isEmployee" v-model="classPositionId" clearable filterable placeholder="全部班级职务" style="width:160px"><el-option v-for="item in classPositionOptions" :key="item.id" :label="item.label" :value="item.id"/></el-select>
           <el-select v-if="!isEmployee" v-model="selected" filterable placeholder="选择员工" style="width:240px"><el-option v-for="employee in filteredEmployees" :key="employee.id" :value="employee.id" :label="`${employee.name}（${employee.employee_no}）`"/></el-select>
         </template>
+        <el-button v-if="canManage&&!isEmployee&&view==='roster'" type="primary" :loading="batchPublishing" @click="publishRosterBatch">一键发布</el-button>
         <el-button v-if="canManage" @click="quarterPanel.open=true">生成季度评价</el-button>
       </template>
     </PageHeader>
@@ -208,6 +229,12 @@ onMounted(async()=>{
       </SectionCard>
     </template>
 
+    <el-dialog v-model="batchFailure.open" title="整批未发布" width="min(560px,94vw)">
+      <el-alert :title="batchFailure.summary" type="warning" :closable="false" show-icon/>
+      <ol class="batch-failure-list"><li v-for="item in batchFailure.items" :key="item">{{item}}</li></ol>
+      <template #footer><el-button type="primary" @click="batchFailure.open=false">知道了</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="quarterPanel.open" title="生成季度评价" width="min(480px,94vw)">
       <el-alert title="只对已有已发布季度方案的批次生成；已发布季度不会被覆盖，需要变更请先重开。" type="info" :closable="false" show-icon/>
       <el-form label-position="top" style="margin-top:16px"><div style="display:flex;gap:10px;align-items:center"><el-input-number v-model="quarterPanel.year" :min="2000" :max="2100" :controls="false" style="width:130px"/><el-select v-model="quarterPanel.quarter" filterable style="width:140px"><el-option v-for="n in 4" :key="n" :value="n" :label="`第${n}季度`"/></el-select><span class="evaluation-muted">即 {{quarterPanel.year}}-Q{{quarterPanel.quarter}}</span></div></el-form>
@@ -215,3 +242,4 @@ onMounted(async()=>{
     </el-dialog>
   </div>
 </template>
+<style scoped>.batch-failure-list{margin:12px 0 0;padding-left:20px;max-height:320px;overflow:auto;line-height:1.8;color:var(--ev-text-strong)}</style>

@@ -955,6 +955,45 @@ public class EvaluationController {
   @PostMapping("/summaries/{id}/publish")
   @org.springframework.transaction.annotation.Transactional
   public ApiResponse<Void> publish(@PathVariable Long id,@RequestBody PublishRequest q) {
+    publishOne(id,q);return ApiResponse.ok(null);
+  }
+
+  /**
+   * 结果中心「一键发布」：按「按场次浏览」的同一批筛选条件，一次发布范围内全部草稿。
+   * 逐人复用单份发布的完整链路（重算 / 版本 / 修订组 / 缺项豁免 / 答辩缺项 / ABC 绩效），
+   * 已发布的人跳过不计失败；只要有一个人不可发布，整批回滚并返回「姓名（工号）：原因」清单。
+   */
+  @PostMapping("/summaries/publish-batch")
+  @Transactional
+  public ApiResponse<Map<String,Object>> publishBatch(@RequestParam @Pattern(regexp="MONTH|QUARTER") String period,@RequestParam(required=false)YearMonth month,@RequestParam(required=false) @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@RequestParam(required=false)Long batchId,@RequestParam(required=false)Long businessUnitId,@RequestParam(required=false)Long classId,@RequestParam(required=false)String keyword){
+    permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireNonEmployee();
+    var drafts=new ArrayList<Map<String,Object>>();int skipped=0,notStarted=0;
+    for(var row:rosterRows(period,month,quarter,batchId,businessUnitId,classId,keyword)){
+      String status=Objects.toString(row.get("status"),"");
+      if(row.get("summaryId")==null||"NOT_STARTED".equals(status)){notStarted++;continue;}
+      if("PUBLISHED".equals(status)){skipped++;continue;}
+      if("DRAFT".equals(status))drafts.add(row);
+    }
+    // 先逐人跑完整校验（含重算）；任何一人不可发布就整体抛错回滚，已算出的重算结果一并作废。
+    var failures=new ArrayList<String>();
+    for(var row:drafts){
+      try{publishOne(((Number)row.get("summaryId")).longValue(),null);}
+      catch(BusinessException error){failures.add(row.get("employeeName")+"（"+row.get("employeeNo")+"）："+error.getMessage());}
+    }
+    if(!failures.isEmpty())throw new BusinessException(400,batchBlockerMessage("人",failures));
+    Map<String,Object> result=new LinkedHashMap<>();result.put("published",drafts.size());result.put("skipped",skipped);result.put("notStarted",notStarted);
+    return ApiResponse.ok(result);
+  }
+
+  /** 批量发布的阻断文案：首行给结论，后面按「序号. 姓名（工号）：原因」逐条列出，前端直接按行渲染。 */
+  private static String batchBlockerMessage(String unit,List<String> failures){
+    var message=new StringBuilder("以下 "+failures.size()+" "+unit+"不可发布，本批次整批未发布：");
+    for(int index=0;index<failures.size();index++)message.append("\n").append(index+1).append(". ").append(failures.get(index));
+    return message.toString();
+  }
+
+  /** 单份发布的完整链路（重算 + 校验 + 落库），批量发布逐人复用；不满足发布条件时直接抛业务异常。 */
+  private void publishOne(Long id,PublishRequest q) {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> summary=db.queryForMap("select * from score_summary where id=? and status='DRAFT'",id);
     String summaryType=String.valueOf(summary.get("summary_type"));
@@ -982,7 +1021,7 @@ public class EvaluationController {
     db.update("update score_summary set status='SUPERSEDED' where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED'",summary.get("employee_id"),summary.get("summary_type"),summary.get("period_key"));
     db.update("update score_summary set status='PUBLISHED',final_score=coalesce(?,final_score),published_at=now() where id=?",waiverScore,id);
     if("QUARTER".equals(summaryType))quarterPerformance.syncSummaryPublished(((Number)summary.get("employee_id")).longValue(),String.valueOf(summary.get("period_key")));
-    audit.log("PUBLISH_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q); return ApiResponse.ok(null);
+    audit.log("PUBLISH_SCORE_SUMMARY","SCORE_SUMMARY",id,summary,q);
   }
 
   @PostMapping("/summaries/{id}/reopen")

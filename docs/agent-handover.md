@@ -353,7 +353,7 @@ AUTOMATION_TEST_DB_URL        评价自动化
 ABC_TEST_DB_URL               月度绩效 ABC
 QUARTER_TEST_DB_URL           季度评价
 QUARTER_PERFORMANCE_TEST_DB_URL 季度绩效
-DEFENSE_TEST_DB_URL           月度答辩
+DEFENSE_TEST_DB_URL           月度答辩、季度答辩按场次一键发布
 LEAVE_TEST_DB_URL             请假、账号删除
 ROLE_TEST_DB_URL              多角色、人员台账
 PORTRAIT_TEST_DB_URL          画像考试名次
@@ -361,6 +361,7 @@ ASSIGNMENT_TEST_DB_URL        课程场次安排
 STATION_IMPORT_TEST_DB_URL    站长/区域经理批量导入
 EXAM_DELETE_TEST_DB_URL       考试删除的跨来源（PLAN/LEGACY）校验
 QUALITATIVE_TEST_DB_URL       定性评价（第九维）：模板配置、推送解析、四维打分、板块平衡算分、画像标签、结果导出
+EVALUATION_BATCH_TEST_DB_URL  结果中心一键发布（EvaluationBatchPublishIntegrationTest）
 ```
 
 定性评价相关文件（都在 `evaluation/`）：`QualitativeEvaluationService/Controller`（打分、标签、画像、明细）、`QualitativeScoreService`（raw → 板块均值 → k 平衡）、`QualitativeTemplateRules`（四维/角色/冲突矩阵校验）、`QualitativeTagController`（标签字典维护，`evaluation:manage`）、`QualitativeAssignmentService`（多角色推送解析）、`QualitativeBalanceRules` 口径集中在方案 `outputs/定性评价方案.md`。前端在 `src/evaluation/qualitative.ts`（口径与请求）、`views/evaluation/MyEvaluationTasksView.vue`（四维打分 + 标签）、`views/evaluation/QualitativeTagSettingsView.vue`（标签维护）、`components/employeePortrait/PortraitEvaluationPanel.vue`（画像定性区块）。
@@ -421,6 +422,8 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 31. **任务成果维度（TASK）已与考试完全同口径**：`taskAggregate` 只认方案勾选的任务（`source_kind='TASK'`），不再按 `score_month`/`deadline` 落在周期过滤；未勾选任务既不计分也不参与权重兜底（`EvaluationRules.allocateSourceWeights` 的均分兜底已删除，改为 `weightedConfiguredSources` 按勾选合计归一）；勾选但未提交且 `deadline` 已过按 0 分计入并标 `ABSENT`/`note=未提交，按 0 分计入`，未到期保持 `PENDING`；一项未勾时 `missingReason=方案未选择任务成果…`。反证用例 `TaskSourceSelectionIntegrationTest`（5 条）+ `EvaluationRulesTest`。已发布快照不变，草稿重算会变。
 32. **方案板块（V83 `score_scheme.business_unit_id`）**：模板不绑定板块，生成方案时按次指定；匹配时板块方案优先、回退不限板块；发布只退役同板块旧方案；同批次+同期间+同板块重复生成 409。老方案为空字段行为不变、不回填。过滤落点在方案匹配、草稿/任务生成（`schemeFor` 按员工所属板块）、结果列表、导出与定性板块均值取样。
 33. **模板与方案职责拆分（V84 `score_scheme.name`）**：模板只决定「名称 + 周期类型 + 勾选维度与维度权重 + 定性四维子权重」，考试场次/任务成果/推送角色/k/加减分上限/板块/整场截止时刻都在「生成方案」（原「应用模板」，`POST /evaluation/templates/apply`）这一步按本场配置落到方案快照。**模板侧不做旧版兼容**（评价模板在生产库从未实际使用）：模板接口不再接收/保存/返回考试场次与任务成果，也不再保存推送角色；模板侧遗留列与子表（`evaluation_template_source_weight`、`evaluation_template_qualitative_role`、模板加扣分上限与 `qualitative_adjust_k`）停止读写但不 DROP（前者仍被考试删除引用检查使用）。方案侧与已发布快照结构、字段、算分口径一律不动。`score_scheme.name` 只做展示检索、允许重名，唯一性仍由「批次+期间+板块」保证。勾选才要求配置：前端按已启用维度分别提交本场配置，某一类传了空列表而对应维度已启用时 `requireGeneratedSchemeConfig` 返回 400 中文提示，没传的类不做要求也不产生缺项；一个本场配置都不传的老调用跳过校验且不从模板拷贝明细。反证用例 `SchemeGenerationIntegrationTest`（5 条：未勾选不要求配置/空配置被拒/方案名与同名/模板明细不被拷贝且老快照可用/本场配置决定一切）。
+
+34. **两个「一键发布」都是整批一个事务**：结果中心 `POST /evaluation/summaries/publish-batch` 按 `/summaries/roster` 的同一批筛选（`rosterParams()` 一处生成，浏览/导出/发布共用）逐个草稿调用单份发布的完整链路 `publishOne`（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效全部复用，没有第二套判定）；答辩场次 `POST /evaluation/defenses/sessions/{id}/publish` 按场次发布本场已录未发布成绩。两者都**先全员校验、任一条不通过就抛 `BusinessException` 整批回滚**，阻断文案首行「以下 N 人不可发布，本批次整批未发布：」，后面每行「序号. 姓名（工号）：原因」，前端按 `\n` 拆行渲染；已发布跳过不算失败（`skipped`），答辩未录入不算失败（`notEntered`）。反证用例：`EvaluationBatchPublishIntegrationTest` / `QuarterDefenseBatchPublishIntegrationTest`，改成逐条提交后「有一人缺项」的用例会立刻失败（前面的可发布行会留在 `PUBLISHED`）。
 
 ## 10. 当前未完成 / 待办
 
