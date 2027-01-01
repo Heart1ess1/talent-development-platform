@@ -419,7 +419,7 @@ Authorization: Bearer <token>
 | 顺序 | code | 维度 | 类型 | 评分人来源 | 聚合方式 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `EXAM` | 考试成绩 | 自动 | 方案勾选的考试场次（`score_scheme_source_weight`，`source_kind=PLAN|LEGACY`） | 按考试内部权重归一；勾选但缺考按 0 分 |
-| 2 | `TASK` | 任务成果 | 自动 | 任务审核得分 | 按任务内部权重归一 |
+| 2 | `TASK` | 任务成果 | 自动 | 方案勾选的任务成果（`score_scheme_source_weight`，`source_kind=TASK`） | 按任务内部权重归一；勾选但未提交按 0 分 |
 | 3 | `STATION` | 站长评价 | 人工 | 员工当期在站站点的 `STATION_MANAGER` | 按在站天数加权或主站 |
 | 4 | `SKILL_MENTOR` | 技能导师评价 | 人工 | `employee.skill_mentor_user_id`（账号需 `MENTOR` 角色） | 单人评分，任务可显式改派 |
 | 5 | `TECH_MANAGER` | 技管老师评价 | 人工 | `employee.mentor_user_id`（账号需 `MENTOR` 角色） | 单人评分，任务可显式改派 |
@@ -432,11 +432,19 @@ Authorization: Bearer <token>
 ### 考试维度取数口径（按勾选，不按月份）
 
 - 取数只认方案快照 `score_scheme_source_weight` 里勾选的考试场次（`component_type='EXAM'`，`source_kind='PLAN'` 走 `exam_plan`，`'LEGACY'` 走 `legacy_exam`），**不再按 `score_month` / 期间过滤**：考试落在哪个月都算，只要被方案勾选。
-- 没勾选的考试即使员工有成绩也不计入，也不会产生缺考。
+- 没勾选的考试即使员工有成绩也不计入，也不会产生缺考，更不会作为「未配置来源」去均分剩余权重。
 - 员工成绩仍按既有规则取：同一场多次作答取已发布成绩的最高分；历史导入只认已发布导入批次。
 - 勾选的场次视为必须参加：考试已结束（`coalesce(exam_assignment.window_ends_at, exam_plan.ends_at)` 或 `legacy_exam.exam_date` 已过）仍无有效成绩时，该场按 `0` 分计入，明细 `status=ABSENT` 且 `note='缺考，按 0 分计入'`；考试未结束时该场是 `PENDING`（等待成绩），不会提前算 0。
 - 维度启用但方案一场都没选：不静默算 0，`missing_items` 含 `EXAM`，明细组件带 `missingReason='方案未选择考试场次，考试成绩不计入综合分'`。
 - 对历史结果的影响：已发布汇总读快照（`component_snapshot` / `quarter_snapshot`），分数不会因为本口径变化而改变；只有草稿（未发布）在重算时会按新口径变化。
+
+### 任务成果维度取数口径（与考试一致：按勾选，不按月份）
+
+- 取数只认方案快照里勾选的任务成果（`component_type='TASK'`、`source_kind='TASK'`），**不再按 `score_month` / `deadline` 落在周期过滤**：任务落在哪个月都算，只要被方案勾选。
+- 没勾选的任务彻底不参与：既不取数、也不进明细，更不作为「未配置来源」去均分剩余权重（旧的兜底均分逻辑已删除）。勾选来源的权重按勾选合计归一为 100%。
+- 勾选的任务视为必须完成：没有已通过审核的提交且任务 `deadline` 已过时，该任务按 `0` 分计入，明细 `status=ABSENT` 且 `note='未提交，按 0 分计入'`；`deadline` 未到则保持 `PENDING`，不提前算 0。
+- 维度启用但方案一个任务都没选：`missing_items` 含 `TASK`，明细组件带 `missingReason='方案未选择任务成果，任务成绩不计入综合分'`，不静默算 0。
+- 对历史结果的影响同考试：已发布读快照不变，草稿重算会按新口径变化。
 
 班主任评价与培训管理员带班班级（V71）：
 
