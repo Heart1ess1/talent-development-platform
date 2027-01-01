@@ -20,15 +20,14 @@ import java.util.*;
 @Service
 @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
 public class PerformanceSettlementService {
-  private static final List<BigDecimal> DEFAULT_RATIOS=List.of(new BigDecimal("20"),new BigDecimal("70"),new BigDecimal("10"));
   private final JdbcTemplate db;
   private final ObjectMapper json;
   private final AuditService audit;
-  public PerformanceSettlementService(JdbcTemplate db,ObjectMapper json,AuditService audit){this.db=db;this.json=json;this.audit=audit;}
+  private final PerformanceRatioService ratioConfig;
+  public PerformanceSettlementService(JdbcTemplate db,ObjectMapper json,AuditService audit,PerformanceRatioService ratioConfig){this.db=db;this.json=json;this.audit=audit;this.ratioConfig=ratioConfig;}
 
   private long number(Object x){return ((Number)x).longValue();}
   private List<BigDecimal> ratios(Map<String,Object> group){
-    if(group==null)return new ArrayList<>(DEFAULT_RATIOS);
     return new ArrayList<>(List.of((BigDecimal)group.get("ratio_a"),(BigDecimal)group.get("ratio_b"),(BigDecimal)group.get("ratio_c")));
   }
   private long operator(){var auth=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();return auth!=null&&auth.getPrincipal() instanceof com.talent.platform.security.CurrentUser u?u.id():db.queryForObject("select min(u.id) from sys_user u join sys_user_role r on r.user_id=u.id and r.role_code='SUPER_ADMIN'",Long.class);}
@@ -47,7 +46,7 @@ public class PerformanceSettlementService {
     if(scoreOnly)return deferGrades(batch,month.toString(),scoreOnlyReason);
     var latest=db.queryForList("select * from monthly_performance_group where talent_batch_id=? and period_month=? order by version desc limit 1",batch,month.atDay(1));
     long group;List<BigDecimal> ratios;
-    if(latest.isEmpty()){ratios=ratios(null);group=createGroup("MONTH",batch,month.toString(),month.atDay(1),1,ratios);}
+    if(latest.isEmpty()){ratios=ratioConfig.ratiosOf("MONTH",batch);group=createGroup("MONTH",batch,month.toString(),month.atDay(1),1,ratios);}
     else{
       var row=latest.get(0);ratios=ratios(row);
       group="DRAFT".equals(String.valueOf(row.get("status")))?number(row.get("id")):copyVersion("MONTH",row,ratios);
@@ -62,7 +61,7 @@ public class PerformanceSettlementService {
     if(scoreOnly)return deferGrades(batch,key,scoreOnlyReason);
     var latest=db.queryForList("select * from quarterly_performance_group where talent_batch_id=? and quarter_key=? order by version desc limit 1",batch,key);
     long group;List<BigDecimal> ratios;
-    if(latest.isEmpty()){ratios=ratios(null);group=createGroup("QUARTER",batch,key,key,1,ratios);}
+    if(latest.isEmpty()){ratios=ratioConfig.ratiosOf("QUARTER",batch);group=createGroup("QUARTER",batch,key,key,1,ratios);}
     else{
       var row=latest.get(0);ratios=ratios(row);
       group="DRAFT".equals(String.valueOf(row.get("status")))?number(row.get("id")):copyVersion("QUARTER",row,ratios);

@@ -24,7 +24,8 @@ public class QuarterlyPerformanceService {
   private final JdbcTemplate db;
   private final EvaluationService evaluation;
   private final ObjectMapper json;
-  public QuarterlyPerformanceService(JdbcTemplate db,EvaluationService evaluation,ObjectMapper json){this.db=db;this.evaluation=evaluation;this.json=json;}
+  private final PerformanceRatioService ratioConfig;
+  public QuarterlyPerformanceService(JdbcTemplate db,EvaluationService evaluation,ObjectMapper json,PerformanceRatioService ratioConfig){this.db=db;this.evaluation=evaluation;this.json=json;this.ratioConfig=ratioConfig;}
   private long number(Object x){return ((Number)x).longValue();}
   private BigDecimal decimal(Object x){return x==null?null:new BigDecimal(String.valueOf(x));}
   private boolean yes(Object x){return Boolean.TRUE.equals(x)||x instanceof Number n&&n.intValue()!=0;}
@@ -45,14 +46,10 @@ public class QuarterlyPerformanceService {
     return db.queryForList("select g.*,b.name batch_name from quarterly_performance_group g join talent_batch b on b.id=g.talent_batch_id where g.talent_batch_id=? and g.quarter_key=? order by g.version desc",batch,key);
   }
 
-  /** 默认沿用该季度内最近一个月度绩效比例；没有月度配置时按 20/70/10。 */
+  /** 默认取季度比例配置（批次覆盖 → 季度全局 → 20/70/10），与结算用的是同一份口径。 */
   public Map<String,Object> defaults(long batch,String key){
-    YearMonth start=EvaluationService.quarterStart(key),end=EvaluationService.quarterEnd(key);
-    var rows=db.queryForList("select ratio_a,ratio_b,ratio_c from monthly_performance_group where talent_batch_id=? and period_month between ? and ? order by period_month desc,version desc limit 1",batch,start.atDay(1),end.atEndOfMonth());
-    var result=new LinkedHashMap<String,Object>();
-    if(rows.isEmpty()){result.put("ratio_a",new BigDecimal("20"));result.put("ratio_b",new BigDecimal("70"));result.put("ratio_c",new BigDecimal("10"));result.put("source","DEFAULT");}
-    else{result.putAll(rows.get(0));result.put("source","MONTHLY");}
-    return result;
+    requireKey(key);
+    return new LinkedHashMap<>(ratioConfig.resolve("QUARTER",batch));
   }
 
   public Map<String,Object> detail(long id){
