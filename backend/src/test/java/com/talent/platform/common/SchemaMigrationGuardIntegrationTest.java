@@ -31,6 +31,8 @@ class SchemaMigrationGuardIntegrationTest {
 
   @Test void migrationsReachTheLatestVersionWithoutFailures(){
     assertThat(db.queryForObject("select count(*) from flyway_schema_history where success=0",Integer.class)).isZero();
+    // V1 存在说明这个库是 Flyway 从空库一路迁移上来的，不是手工建表。
+    assertThat(success("1")).isEqualTo(1);
     // V83/V84/V85 是本批新增或本轮依赖的迁移，必须真实执行成功。
     assertThat(success("83")).isEqualTo(1);
     assertThat(success("84")).isEqualTo(1);
