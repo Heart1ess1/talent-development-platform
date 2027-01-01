@@ -55,7 +55,7 @@
 | 定性评价（第九维） | `qualitative_review`、`qualitative_review_score`、`qualitative_review_tag` | 打分与标签明细；`task_type=MONTH|QUARTER` 区分 task_id 指向两张任务表。画像标签的字典值是 `dictionary_item` 的 `QUALITATIVE_POSITIVE_TAG` / `QUALITATIVE_NEGATIVE_TAG` |
 | 答辩 | `defense_task`、`defense_session`、`defense_result` | 月度答辩任务与季度答辩场次 |
 | 加扣分 | `evaluation_adjustment_category`、`adjustment_task`、`adjustment_claim`、`score_adjustment` | 也是按月/季度分层（`period_type` + `period_key`） |
-| 绩效 ABC | `monthly_performance_group/scope/member`、`quarterly_performance_group/member` | 月度与季度互不影响，整组统一发布 |
+| 绩效 ABC | `monthly_performance_group/scope/member`、`quarterly_performance_group/member`、`performance_ratio_config` | 组表降级为「内部结算表」：由结果中心发布成绩时自动建组结算，月度与季度同构；比例配置按周期类型全局默认 + 批次覆盖 |
 | 请假 | `leave_request`、`leave_request_version`、`leave_action`、`leave_approval_stage`、`leave_reminder`、`leave_draft` | 半天制 + 多级审批 + 销假 |
 | 位置报备 / 调站 | `employee_location_report`、`station_change_request` | 报备不改归属；调站审批通过才改 |
 | 文件中心 | `managed_file`、`managed_file_scope`、`file_download_request`、`file_download_token`、`file_download_log`、`stored_file`、`object_upload_ticket` | 私有存储 + 一次性下载链接 |
@@ -194,7 +194,7 @@ dotnet build launcher/TalentPlatformLauncher.csproj -c Release   # 启动器
 - **排名口径**：画像考试成绩名次按 `plan_id + employee.business_unit_id`（同场同**板块**）分区，按百分制降序、同分并列占位；板块为空归入同一"未分配板块"组；板块内只有 1 人时前端显示"暂无排名"。见 `EmployeePortraitQuery.publishedExamRanking/legacyExamRanking`。
 - **评分人默认指派**：站长取当期实际在站站点的启用站长；技能导师/技管老师取员工档案字段；区域经理取覆盖在站站点的区域经理；班主任取 `class_id` 绑定的培训管理员；`EXAM/TASK/DEFENSE` 自动汇总不产生评分任务。显式任务优先于默认推导。
 - **多评分人**：同一评分项多人全部提交后取平均；未齐不形成正式分。
-- **绩效 ABC**：同月同批次独立划分，综合分两位小数降序；目标人数按比例取整后按余数分配；同分同档、零名额档跳过；全组缺分则禁止发布。
+- **绩效 ABC**：等级在结果中心发布成绩时同一事务结算（`PerformanceSettlementService`），月度/季度同构；参评范围＝本批次在培且本期已有汇总的人，任一人成绩未发布就整批回滚。比例命中「批次覆盖 → 周期类型全局默认 → 20/70/10」（`performance_ratio_config`，配置页 `/evaluation/config/performance-ratios`），只影响之后新建的组，已发布期间以 `distribution_snapshot` 为准。排名口径：同期间同批次综合分两位小数降序，目标人数按比例取整后按余数分配，同分同档进入较高档、零名额档跳过，`tieExpanded=true` 表示并列扩档。只发成绩不发等级需管理员显式勾选并填原因（`PUBLISH_SCORE_WITHOUT_GRADE` 审计）；历史「有成绩没等级」标「无等级（历史）」，由管理员逐期间补算（`BACKFILL_PERFORMANCE_GRADE` 审计）。
 
 ## 5. 权限模型
 
@@ -425,6 +425,10 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 
 34. **两个「一键发布」都是整批一个事务**：结果中心 `POST /evaluation/summaries/publish-batch` 按 `/summaries/roster` 的同一批筛选（`rosterParams()` 一处生成，浏览/导出/发布共用）逐个草稿调用单份发布的完整链路 `publishOne`（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效全部复用，没有第二套判定）；答辩场次 `POST /evaluation/defenses/sessions/{id}/publish` 按场次发布本场已录未发布成绩。两者都**先全员校验、任一条不通过就抛 `BusinessException` 整批回滚**，阻断文案首行「以下 N 人不可发布，本批次整批未发布：」，后面每行「序号. 姓名（工号）：原因」，前端按 `\n` 拆行渲染；已发布跳过不算失败（`skipped`），答辩未录入不算失败（`notEntered`）。反证用例：`EvaluationBatchPublishIntegrationTest` / `QuarterDefenseBatchPublishIntegrationTest`，改成逐条提交后「有一人缺项」的用例会立刻失败（前面的可发布行会留在 `PUBLISHED`）。
 
+35. **等级随发布一起结算，不再有独立发布步骤**：`publish` / `publish-batch` 在成绩落地后调用 `PerformanceSettlementService.settleMonth/settleQuarter` 自动建组并结算 A/B/C，任一人本期成绩未发布就整批回滚（成绩也不发），返回中文清单与 `gradeSettlements[]`（`targets`/`actual`/`tieExpanded`）。比例命中「批次覆盖 → 周期类型全局默认 → 20/70/10」（`performance_ratio_config` / `V85`，配置页 `/evaluation/config/performance-ratios`）；`scoreOnly=true` 仅管理员可传且原因必填（`PUBLISH_SCORE_WITHOUT_GRADE`）；历史「有成绩没等级」标「无等级（历史）」，只由管理员逐期间 `POST /evaluation/summaries/backfill-grades` 补算（`BACKFILL_PERFORMANCE_GRADE`）。绩效组接口与前端「绩效结果（只读）」页只保留查看/导出/重开。
+
+36. **画像「综合评价」月度与季度共用一条读路径**：`GET /employees/{id}/portrait/evaluations?type=MONTH|QUARTER`（默认 `MONTH`）。季度行读 `score_summary.summary_type='QUARTER'` 与 `quarter_snapshot`，等级按 `type` 切到 `quarterly_performance_member`（月度仍是 `monthly_performance_member`），`performance_pending` 同理；可见性沿用画像规则（本人 `SELF` 只看到已发布，未发布返回空页，管理端按数据范围看到草稿并标「未发布」）。前端 `components/employeePortrait/PortraitEvaluationPanel.vue` 顶部切换周期，展开后的九维分/权重/贡献、定性 raw/板块均值/k/平衡后得分、缺项与季度答辩口径与结果中心一致。
+
 ## 10. 当前未完成 / 待办
 
 ### 10.1 仓库内可验证的待办
@@ -502,7 +506,7 @@ mvn -q -Dtest=EightDimensionEvaluationIntegrationTest test
 | [pending-tasks.md](pending-tasks.md) | 未完成任务、历史部署证据、阻塞项 |
 | [task-board.md](task-board.md) | 轻量任务表 |
 | [leave-management-guide.md](leave-management-guide.md) | 请假半天制、多级审批、销假与导出 |
-| [monthly-performance.md](monthly-performance.md) | 月度 ABC 绩效设置、预览、发布、修订 |
+| [monthly-performance.md](monthly-performance.md) | 绩效等级（A/B/C）口径：发布即结算、比例配置、只发成绩、历史补算 |
 | [exam-daily-push-design.md](exam-daily-push-design.md) | 每日练习设计与表结构 |
 | [docs/releases/](releases/) | 每次生产发布的提交、哈希、备份、验收、回退 |
 | [deploy/aliyun/README.md](../deploy/aliyun/README.md) | 每个部署脚本的职责 |

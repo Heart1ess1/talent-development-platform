@@ -162,7 +162,7 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/employees/{id}/portrait/courses` | 同上 | 参训场次或课件阅读 | `type=SESSIONS\|MATERIALS`、分页、可选 `dateFrom`、`dateTo` | 场次或按课件 ID 去重的阅读记录 |
 | `GET` | `/api/v1/employees/{id}/portrait/tasks` | 同上 | 培养任务及提交、评分历史 | 可选 `status`、`dateFrom`、`dateTo`、分页 | 任务状态、归属快照、提交版本和评分结果 |
 | `GET` | `/api/v1/employees/{id}/portrait/exams` | 同上 | 考试计划及历次作答 | 可选 `dateFrom`、`dateTo`、分页 | 包含未参加计划；未发布分数字段按 `exam:manage` 控制 |
-| `GET` | `/api/v1/employees/{id}/portrait/evaluations` | 同上 | 月度评价版本 | `type=MONTH`、可选 `dateFrom`、`dateTo`、分页 | 正式结果；有 `evaluation:manage` 时包含草稿和缺项 |
+| `GET` | `/api/v1/employees/{id}/portrait/evaluations` | 同上 | 画像评价版本（月度与季度共用，默认月度）。月度行读 `score_summary(summary_type='MONTH')`，季度行读 `summary_type='QUARTER'` 与季度快照 | `type=MONTH\|QUARTER`（默认 `MONTH`）、可选 `dateFrom`、`dateTo`、分页 | 正式结果；有 `evaluation:manage` 时包含草稿和缺项。每行含 `type`、`period`（`2026-10` 或 `2026-Q4`）、`version`、`status`（`DRAFT`=未发布 / `PUBLISHED` / `SUPERSEDED`）、九维分数列、`finalScore`、`missingItems`、`componentSnapshot`（月度）、`quarterSnapshot`（季度，含 `components` 与季度加扣分）、`performanceGrade`、`performanceVersion`、`performancePending`。等级按 `type` 读对应结算表：月度读 `monthly_performance_member`，季度读 `quarterly_performance_member`；未发布期间对本人不可见（返回空页），管理端可见并标为未发布 |
 | `GET` | `/api/v1/employees/{id}/portrait/stations` | 同上 | 当前服务站和已生效调站经历 | 路径 `id` | 当前归属、已审批调站记录 |
 | `GET` | `/api/v1/employees/{id}/portrait/locations` | 同上 | 最新位置报备和历史 | 可选 `dateFrom`、`dateTo`、分页 | 最新报备及按实际变动时间排列的历史 |
 | `GET` | `/api/v1/employees/{id}/portrait/timeline` | 同上 | 成长事件时间线 | 可选 `type`、`dateFrom`、`dateTo`、分页 | 入职、签到、任务、考试、评价、调站及位置事件 |
@@ -382,9 +382,10 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/evaluation/summaries` | `evaluation:view`，按数据范围过滤 | 查询月度与季度汇总 | `employeeId` | 汇总列表（`summary_type=MONTH/QUARTER`） |
 | `GET` | `/api/v1/evaluation/summaries/roster` | `evaluation:view`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」：返回该周期范围内全部在职员工的最新结果，未生成汇总记 `NOT_STARTED`；只读，不改算分与已发布数据 | `period=MONTH|QUARTER`，季度传 `quarter=2026-Q4`，月度传 `month=2026-12`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`（姓名/工号） | 员工列表，按工号升序：`employeeId`、`employeeNo`、`employeeName`、`batchName`、`businessUnitName`、`className`、`summaryId`、`version`、`status=NOT_STARTED|DRAFT|PUBLISHED|SUPERSEDED`、`finalScore`、`grade`、`missingItems`、`waived`、`waiverReason`、`waiverScore`、`components[{code,enabled,weight,fullScore,sourceScore,effectiveScore,overrideScore,weightedScore}]` |
 | `PUT` | `/api/v1/evaluation/summaries/{id}/waiver` | `evaluation:manage`（管理员 / 培训管理员，另需数据范围内员工） | 缺项豁免：为草稿写入豁免原因与人工核定总分（`final_score` 同步为核定分）；核定后结果页、绩效预览与 `/publish` 立即放行。无缺项返回 400「无缺项的成绩请通过分项评分调整」；缺 `DEFENSE` 返回 400 要求先发布答辩成绩 | `reason`（≤1000 字）、`score`（0~100，两位小数） | `id`、`status`、`final_score`、`missing_items`、`waiver_reason`、`waiver_score` |
-| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总。缺项时要求「豁免原因 + 人工核定总分」齐备（可先调豁免端点，也可在请求里带 `waiverReason`+`overrideScore`），否则 400「存在缺失评分，必须填写豁免原因和人工核定总分」；缺 `DEFENSE` 一律拒绝 | 可选 `waiverReason`、`overrideScore`（留空表示沿用已核定的豁免结果） | 空 |
+| `POST` | `/api/v1/evaluation/summaries/{id}/publish` | `evaluation:manage` | 发布月度或季度汇总，并在同一事务里结算该批次该期间的 A/B/C 等级（全员不齐则连同成绩整批回滚）。缺项时要求「豁免原因 + 人工核定总分」齐备（可先调豁免端点，也可在请求里带 `waiverReason`+`overrideScore`），否则 400「存在缺失评分，必须填写豁免原因和人工核定总分」；缺 `DEFENSE` 一律拒绝 | 可选 `waiverReason`、`overrideScore`（留空表示沿用已核定的豁免结果）、`scoreOnly`、`scoreOnlyReason` | 空 |
 | `POST` | `/api/v1/evaluation/summaries/{id}/reopen` | `ADMIN` 或 `SUPER_ADMIN` | 重开已发布月度或季度汇总 | `reason` | 新汇总 ID |
-| `POST` | `/api/v1/evaluation/summaries/publish-batch` | `evaluation:manage`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「一键发布」：按 `/summaries/roster` 的同一批筛选条件，一次发布范围内全部草稿。逐人复用单份发布的完整链路（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效），**整批一个事务**：只要有一人不可发布就整批回滚，返回 400 与逐条清单「以下 N 人不可发布，本批次整批未发布：」+ 每行「序号. 姓名（工号）：原因」；已发布的人跳过、不算失败 | `period=MONTH\|QUARTER`，季度传 `quarter`、月度传 `month`；可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `published`（本次发布数）、`skipped`（已发布跳过数）、`notStarted`（未生成草稿数） |
+| `POST` | `/api/v1/evaluation/summaries/publish-batch` | `evaluation:manage`，排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「一键发布」：按 `/summaries/roster` 的同一批筛选条件，一次发布范围内全部草稿。逐人复用单份发布的完整链路（重算、版本、修订组、缺项豁免、答辩缺项、ABC 绩效），**整批一个事务**：只要有一人不可发布就整批回滚，返回 400 与逐条清单「以下 N 人不可发布，本批次整批未发布：」+ 每行「序号. 姓名（工号）：原因」；已发布的人跳过、不算失败。成绩全部落地后按批次结算 A/B/C，任一批次不齐则等级与成绩一起回滚 | `period=MONTH\|QUARTER`，季度传 `quarter`、月度传 `month`；可选 `batchId`、`businessUnitId`、`classId`、`keyword`、`scoreOnly`、`scoreOnlyReason` | `published`（本次发布数）、`skipped`（已发布跳过数）、`notStarted`（未生成草稿数）、`gradeSettlements[]`（`groupId`/`periodType`/`period`/`participantCount`/`targets`/`actual`/`tieExpanded`） |
+| `POST` | `/api/v1/evaluation/summaries/backfill-grades` | `ADMIN` 或 `SUPER_ADMIN`，排除 `EMPLOYEE` | 历史期间「补算等级」：给「已发布但没有等级」的指定期间补 A/B/C，按「培养批次 + 期间」整批结算，任一人本期成绩未发布即整批不补算，不自动回填 | `period=MONTH\|QUARTER`，季度传 `quarter`、月度传 `month`；可选 `batchId` | `backfilled`（补算批次数）、`gradeSettlements[]`（结构同上） |
 | `GET` | `/api/v1/evaluation/summaries/roster/export` | `evaluation:manage`（管理员 / 培训管理员），排除 `EMPLOYEE`，按当前账号数据范围过滤 | 结果中心「按场次浏览」导出 Excel，筛选条件与 `/summaries/roster` 完全一致；只读，不改算分与已发布数据 | 同 `/summaries/roster`：`period`、`month` 或 `quarter`，可选 `batchId`、`businessUnitId`、`classId`、`keyword` | `.xlsx` 文件流，列顺序见下方「评价结果导出列」 |
 
 > 自动化说明：发布评分方案（含 `templates/apply` 的 `publish=true`）会自动补齐当期评价草稿与评分任务：月度写入 `evaluation_rating_task`，季度写入 `evaluation_quarter_rating_task`，并按默认关系自动指派评分人。每月 1 日定时任务也会补上月草稿/任务并预生成当月任务。首次提交评分时若没有草稿会自动补建。以上流程均幂等：重复触发不会产生重复草稿、任务或评分人。
@@ -616,44 +617,50 @@ Authorization: Bearer <token>
 
 评定通过或管理员直接登记时写入一条 `score_adjustment`：`period_type`、`period_key` 取任务周期，季度任务归集到季末月；`source` 为 `EMPLOYEE` 或 `ADMIN`，并回填 `category_id`、`task_id`、`claim_id`。写入前校验目标周期未发布（已发布须先重开），写入后自动刷新对应月度或季度草稿。同一任务同一员工同一类别只允许一条申报；单次给分不得超过类别 `max_points`；每人可申报类别数受任务 `maxClaimsPerEmployee` 限制；已计分申报不能重复评定。
 
-### 月度 ABC 绩效划分
+### 绩效等级（A/B/C）与比例配置
 
-以下接口使用 `evaluation:manage`，适用 `TRAINING_ADMIN`、`ADMIN`、`SUPER_ADMIN`。所有月份格式为 `YYYY-MM`，比例为 0～100 的最多两位小数，三档合计必须为 100。
+绩效等级不再是独立发布步骤：**结果中心发布成绩时，同一事务里自动建组并按比例结算 A/B/C**。月度与季度同构（`monthly_performance_*` / `quarterly_performance_*` 表保留，语义降级为「内部结算表」）。参评范围＝本批次在培且本期已有汇总成绩的人；任一人本期成绩未发布就整批回滚（成绩也不发），接口返回中文清单「本批次「X」2026-10 绩效等级无法结算，本次整批未发布：1. 姓名（工号）：本月成绩未发布」。
+
+| 方法 | 路径 | 权限 | 行为 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/evaluation/performance/ratios` | `evaluation:manage` | 配置页数据：`defaults`（MONTH/QUARTER 各一套全局默认，含 `source=BATCH/CONFIG/DEFAULT`）与 `overrides`（批次覆盖行） |
+| PUT | 同上 | `evaluation:manage` | `periodType`、`batchId`（空＝全局默认）、`ratioA/B/C`；校验 0～100、最多两位小数、合计 100%，成功写 `SAVE_PERFORMANCE_RATIO` 审计 |
+| DELETE | 同上 | `evaluation:manage` | `periodType` + `batchId` 删除批次覆盖（回到全局默认），写 `DELETE_PERFORMANCE_RATIO`；全局默认不可删除 |
+
+命中顺序固定为「批次覆盖 → 周期类型全局默认 → 内置 20/70/10」，`V85__performance_ratio_config` 落库（`talent_batch_id=0` 表示全局）。配置只影响之后新建的结算组：已存在的组继续用自身 `ratio_a/b/c`，已发布期间以 `distribution_snapshot` 为准，不回填、不重算。配置页为「配置 → 绩效等级比例」`/evaluation/config/performance-ratios`。
+
+结果中心发布相关接口（均 `evaluation:manage`）：
+
+| 方法 | 路径 | 关键入参与返回 |
+| --- | --- | --- |
+| POST | `/api/v1/evaluation/summaries/{id}/publish` | body 可选 `waiverReason`、`overrideScore`、`scoreOnly`、`scoreOnlyReason`；发布成绩后同事务结算该批次该期间等级 |
+| POST | `/api/v1/evaluation/summaries/publish-batch` | 与「按场次浏览」同一批筛选（`period`、`month`/`quarter`、`batchId`、`businessUnitId`、`classId`、`keyword`），另有 `scoreOnly`、`scoreOnlyReason`；返回 `published`、`skipped`、`notStarted`、`gradeSettlements[]` |
+| POST | `/api/v1/evaluation/summaries/backfill-grades` | 仅 `ADMIN`/`SUPER_ADMIN`：历史期间「补算等级」，入参 `period`、`month`/`quarter`、可选 `batchId`；按「培养批次 + 期间」整批结算，任一人成绩未发布即整批不补算，每批次写一条 `BACKFILL_PERFORMANCE_GRADE` 审计；返回 `backfilled`、`gradeSettlements[]` |
+
+`gradeSettlements[]` 每项含 `groupId`、`periodType`、`period`、`participantCount`、`targets`、`actual`、`tieExpanded`，用于发布确认/结果页展示「目标人数 vs 实际人数 + 是否因并列扩档」。
+
+默认不允许「只发成绩不发等级」：只有 `ADMIN`/`SUPER_ADMIN` 可显式传 `scoreOnly=true`，且 `scoreOnlyReason` 必填（不超过 1000 字），全程写 `PUBLISH_SCORE_WITHOUT_GRADE` 审计，等级留待后续补算。历史有成绩但没等级的期间在结果中心标「无等级（历史）」，不自动补，只能管理员逐期间「补算等级」。
+
+名额采用最大余数法，小数余数相同时按 A/B/C 顺序；同分组以首位名次分档，允许扩入较高档，零名额档位跳过。等级是按批次与期间排名的相对量：任意一人分数变化都会改变全组等级，因此变更必须走「重开 → 重算 → 重新发布」。
+
+以下绩效划分接口保留给历史版本查看、重开与排查（前端「评价打分 → 绩效结果（只读）」只调用列表、详情、导出与重开；手动建组、改比例、刷新名单、预览与发布入口已下线）：
 
 | 方法 | 路径（前缀 `/api/v1/evaluation/performance`） | 入参 | 返回/行为 |
 | --- | --- | --- | --- |
 | GET | 空路径 | `batchId`、`month` | 该培养批次月份的全部绩效版本，版本倒序 |
-| PUT | 空路径 | `batchId`、`month`、`ratioA`、`ratioB`、`ratioC` | 创建或更新当月草稿，首次创建载入当前在培人员；比例不自动沿用 |
+| PUT | 空路径 | `batchId`、`month`、`ratioA`、`ratioB`、`ratioC` | 兼容保留：创建或更新当月草稿 |
 | GET | `/{id}` | 绩效方案 ID | 比例、发布状态、版本、名单、成绩版本引用和正式分档快照 |
-| POST | `/{id}/roster/refresh` | 无 | 首次发布前显式刷新名单；保留人工排除原因，发布后名单固定 |
-| PUT | `/{id}/members/{employeeId}` | `participating`、`reason` | 排除或恢复参评；排除原因必填，不计入分母 |
-| POST | `/{id}/preview` | 无 | `groups`、`revisionMembers`、`revisionIds`、`blockingMessages`、`canPublish`、`reviewToken` |
-| POST | `/{id}/waivers` | `employeeId`、`reason`、`score` | 仅管理员核定缺项综合分，返回更新后的预览 |
-| POST | `/{id}/publish` | `reviewToken` | 全组成绩与等级事务发布；跨月份关联修订一并核对和发布 |
+| POST | `/{id}/roster/refresh` | 无 | 兼容保留：首次发布前刷新名单 |
+| PUT | `/{id}/members/{employeeId}` | `participating`、`reason` | 兼容保留：排除或恢复参评；排除原因必填，不计入分母 |
+| POST | `/{id}/preview` | 无 | 兼容保留：`groups`、`revisionMembers`、`revisionIds`、`blockingMessages`、`canPublish`、`reviewToken` |
+| POST | `/{id}/waivers` | `employeeId`、`reason`、`score` | 兼容保留：仅管理员核定缺项综合分 |
+| POST | `/{id}/publish` | `reviewToken` | 兼容保留：整组发布；结果中心已不再依赖此入口 |
 | POST | `/{id}/reopen` | `reason` | 仅管理员重开，返回新草稿；原正式版本继续有效 |
 | GET | `/{id}/export` | 无 | Excel；包含比例、参评状态、分数、等级和版本，草稿明确标记 |
 
-预览会刷新草稿成绩，须使用 POST。`groups[].members` 包含 `employee_id`、`employee_no`、`employee_name`、`participating`、`exclusion_reason`、`summary_id`、`summary_version`、`final_score`、`rank_no`、`grade`、`old_score`、`old_grade`、`missing_items`、`error`；组级返回 `targets`、`actual`、`tie_expanded`。组内任何参评人缺分时不输出部分等级，以免形成误导。零分正常参与排名。
+季度绩效使用同一套规则，数据独立存放在 `quarterly_performance_group` / `quarterly_performance_member`，`/api/v1/evaluation/quarter/performance` 前缀下接口与月度同构（`{id}/reopen`、`{id}/export` 一致）。`GET /defaults` 返回季度比例：批次覆盖 → 季度全局默认 → 20/70/10，含 `source`，不再借用「最近一个月度比例」。
 
-名额采用最大余数法，小数余数相同时按 A/B/C 顺序；同分组以首位名次分档，允许扩入较高档，零名额档位跳过。查询过滤与分页仅影响前端展示。比例、名单、分数或评分依据变化时，旧 `reviewToken` 返回 409，必须重新预览。重复发布返回 409，不会产生重复正式版本。
-
-季度绩效划分使用同一套规则，但数据独立存放在 `quarterly_performance_group` / `quarterly_performance_member`，不读写月度绩效表：
-
-| 方法 | 路径（前缀 `/api/v1/evaluation/quarter/performance`） | 入参 | 返回/行为 |
-| --- | --- | --- | --- |
-| GET | 空路径 | `batchId`、`quarter=2026-Q1` | 该培养批次季度的全部绩效版本，版本倒序 |
-| GET | `/defaults` | `batchId`、`quarter` | 默认比例：取该季度内最近一个月度绩效比例，无月度配置时返回 20/70/10 |
-| PUT | 空路径 | `batchId`、`quarter`、`ratioA`、`ratioB`、`ratioC` | 创建或更新当季草稿并载入当前在培人员；已发布须先重开 |
-| GET | `/{id}` | 方案 ID | 比例、状态、版本、名单与正式分档快照 |
-| POST | `/{id}/roster/refresh` | 无 | 首次发布前刷新参评名单，发布后固定 |
-| PUT | `/{id}/members/{employeeId}` | `participating`、`reason` | 排除或恢复参评，原因必填 |
-| POST | `/{id}/preview` | 无 | `groups`、`blockingMessages`、`canPublish`、`reviewToken`；成员字段与月度一致 |
-| POST | `/{id}/publish` | `reviewToken` | 事务发布季度成绩与 ABC 等级，原正式版本保留为历史 |
-| POST | `/{id}/reopen` | `reason` | 仅管理员重开：解锁等级并按最新季度评价生成草稿，允许重算后再次发布 |
-
-单份季度评价发布时，若该批次季度已有绩效草稿，会自动同步成绩；全组参评人到齐后按既定比例生成并锁定 ABC。季度评价重开会同步解锁对应季度绩效。所有写入依赖 `(talent_batch_id, quarter_key, version)`、当前正式/草稿唯一槽位和成员主键，重复执行不会产生重复记录。
-
-启用绩效的参评人员禁止通过逐人汇总发布/重开、历史评价导入发布或原关联修订发布绕过绩效流程。首次启用时该批次月份不得已有正式成绩；历史记录不自动补划。结果查询 `/evaluation/summaries` 增加 `performance_grade`、`performance_version`、`performance_managed`、`performance_batch_id`、`performance_pending`；培养画像评价增加 `performanceGrade`、`performanceVersion`、`performancePending`。员工仅可读取本人已发布结果，导师和站点负责人继续按员工数据范围读取正式等级。
+组内任何参评人缺分时不输出部分等级，以免形成误导；零分正常参与排名。查询过滤与分页仅影响前端展示。结果查询 `/evaluation/summaries` 增加 `performance_grade`、`performance_version`、`performance_managed`、`performance_batch_id`、`performance_pending`；培养画像评价增加 `performanceGrade`、`performanceVersion`、`performancePending`（月度与季度均可见）。员工仅可读取本人已发布结果，导师和站点负责人继续按员工数据范围读取正式等级。
 
 ## 考试中心
 
