@@ -116,6 +116,20 @@ class DictionaryControllerTest {
   }
 
   /** 定性评价画像标签的两个 type_code 必须在白名单里，否则 definition() 直接 404（方案 §7）。 */
+  /** 培养批次只走批次管理：字典类型列表不再出现 BATCH，且不能用字典接口查/增/改（否则等于往 talent_batch 插行）。 */
+  @Test
+  void keepsBatchOutOfDictionaryManagement() {
+    assertThat(controller.types(false).data()).extracting(DictionaryController.DictionaryTypeView::code)
+        .contains("CLASS", "CLASS_POSITION", "BUSINESS_UNIT")
+        .doesNotContain("BATCH");
+    assertThatThrownBy(() -> controller.values("BATCH", false))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("类型不存在");
+    assertThatThrownBy(() -> controller.create("BATCH", new DictionaryController.ValueRequest("2026", "2026届", 10, true)))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("类型不存在");
+    assertThatThrownBy(() -> controller.update("BATCH", 2L, new DictionaryController.ValueRequest("城轨班", "城轨班", 10, false)))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("类型不存在");
+  }
+
   @Test
   void exposesBothQualitativeTagTypes() {
     when(db.queryForList(startsWith("select id,item_value"), eq(QualitativeTagDictionary.POSITIVE_TYPE)))

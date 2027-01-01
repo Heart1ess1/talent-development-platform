@@ -194,7 +194,6 @@ public class DictionaryController {
 
   private static Map<String, TypeDefinition> types() {
     var values = new LinkedHashMap<String, TypeDefinition>();
-    register(values, new TypeDefinition("BATCH", "培养批次", "用于人员、任务、考试与评价范围", "talent_batch"));
     register(values, new TypeDefinition("CLASS", "班级", "用于人员归班和各业务场景的人员筛选", null));
     register(values, new TypeDefinition("CLASS_POSITION", "班级职务", "用于人员班级职责和各业务场景的人员筛选", null));
     register(values, new TypeDefinition("TRAINING_CYCLE", "培养周期", "用于人员培养周期选择", null));
