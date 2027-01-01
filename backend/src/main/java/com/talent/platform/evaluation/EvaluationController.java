@@ -87,13 +87,13 @@ public class EvaluationController {
   public record StationWeightItem(@NotNull Long stationId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal weight) {}
   public record StationWeightRequest(@NotNull Long employeeId,@NotNull YearMonth month,@NotEmpty List<@Valid StationWeightItem> stations) {}
   public record OverrideRequest(@NotNull Long employeeId, @NotNull YearMonth month, @NotNull @DecimalMin("0") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal score, @NotBlank String reason) {}
-  public record AdjustmentRequest(@NotNull Long employeeId, @NotNull YearMonth month, @Pattern(regexp="BONUS|DEDUCTION") String type, @NotNull @DecimalMin(value="0",inclusive=false) @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal points, @NotBlank String reason, Long evidenceFileId) {}
+  public record AdjustmentRequest(@NotNull Long employeeId, @NotNull YearMonth month, @Pattern(regexp="BONUS|DEDUCTION") String type, @NotNull @DecimalMin(value="0",inclusive=false) @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal points, @NotBlank String reason, Long evidenceFileId, Long categoryId) {}
   public record PublishRequest(String waiverReason, @DecimalMin("0") @DecimalMax("100") @jakarta.validation.constraints.Digits(integer=5,fraction=2) BigDecimal overrideScore) {}
   public record ReopenRequest(@NotBlank String reason) {}
   public record QuarterComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
-  public record QuarterAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId) {}
+  public record QuarterAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId,Long categoryId) {}
   public record PeriodComponentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="MONTH|QUARTER") String period,YearMonth month,@Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,Long scopeId,@NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal score,@NotBlank String comment) {}
-  public record PeriodAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="MONTH|QUARTER") String period,YearMonth month,@Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId) {}
+  public record PeriodAdjustmentRequest(@NotNull Long employeeId,@NotNull @Pattern(regexp="MONTH|QUARTER") String period,YearMonth month,@Pattern(regexp="[0-9]{4}-Q[1-4]") String quarter,@Pattern(regexp="BONUS|DEDUCTION") String type,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=5,fraction=2) BigDecimal points,@NotBlank String reason,Long evidenceFileId,Long categoryId) {}
 
   @GetMapping("/templates")
   public ApiResponse<List<Map<String,Object>>> templates() {
@@ -335,7 +335,7 @@ public class EvaluationController {
   public ApiResponse<Map<String,Object>> monthlyDetail(@RequestParam Long employeeId, @RequestParam YearMonth month) {
     permissions.require(Permissions.EVALUATION_VIEW); requireEvaluationEmployee(employeeId,month);
     permissions.requireNonEmployee();
-    return ApiResponse.ok(service.monthlyDetail(employeeId,month));
+    return ApiResponse.ok(monthlyDetailView(employeeId,month));
   }
 
   @GetMapping("/monthly/candidates")
@@ -362,7 +362,7 @@ public class EvaluationController {
     }
     if(month==null)throw new BusinessException(400,"请选择月份");
     requireEvaluationEmployee(employeeId,month);
-    return ApiResponse.ok(service.monthlyDetail(employeeId,month));
+    return ApiResponse.ok(monthlyDetailView(employeeId,month));
   }
 
   /** 定性评价明细：raw、板块均值、样本数、k 与平衡后得分对所有可见人一致；各评分人四维明细只对管理端返回，其他角色仅见本人一条。 */
@@ -379,15 +379,18 @@ public class EvaluationController {
       requireEvaluationEmployee(employeeId,month);
       detail=qualitative.detail(period,employeeId,month,null);
     }
-    // 已发布季度的定性口径取快照，避免明细变化影响正式成绩展示；重开期间同样固定展示上次发布口径。
-    Map<String,Object> quarterComponent="QUARTER".equals(period)?publishedQuarterComponent(employeeId,quarter,"QUALITATIVE"):null;
-    if(quarterComponent!=null){
-      detail.put("rawScore",quarterComponent.get("rawScore"));detail.put("classAverage",quarterComponent.get("classAverage"));
-      detail.put("adjustK",quarterComponent.get("adjustK"));detail.put("finalScore",quarterComponent.get("balancedScore"));
-      detail.put("sampleCount",quarterComponent.get("sampleCount"));detail.put("submittedCount",quarterComponent.get("submittedCount"));
-      detail.put("requiredCount",quarterComponent.get("requiredCount"));detail.put("scoreSource","SNAPSHOT");
-      boolean quarterDraft=quarterDraftExists(employeeId,quarter);
-      detail.put("draftExists",quarterDraft);if(quarterDraft)detail.put("notice",QUARTER_DRAFT_NOTICE);
+    // 已发布周期的定性口径取快照，月度与季度同一处理；重开期间同样固定展示上次发布口径。
+    Map<String,Object> publishedQualitative="QUARTER".equals(period)
+      ?publishedComponent(employeeId,"QUARTER",quarter,"quarter_snapshot","QUALITATIVE")
+      :publishedComponent(employeeId,"MONTH",month.toString(),"component_snapshot","QUALITATIVE");
+    String periodKey="QUARTER".equals(period)?quarter:month.toString();
+    if(publishedQualitative!=null){
+      detail.put("rawScore",publishedQualitative.get("rawScore"));detail.put("classAverage",publishedQualitative.get("classAverage"));
+      detail.put("adjustK",publishedQualitative.get("adjustK"));detail.put("finalScore",publishedQualitative.get("balancedScore"));
+      detail.put("sampleCount",publishedQualitative.get("sampleCount"));detail.put("submittedCount",publishedQualitative.get("submittedCount"));
+      detail.put("requiredCount",publishedQualitative.get("requiredCount"));detail.put("scoreSource","SNAPSHOT");
+      boolean draftExists=summaryDraftExists(employeeId,period,periodKey);
+      detail.put("draftExists",draftExists);if(draftExists)detail.put("notice",DRAFT_NOTICE);
     }else detail.put("scoreSource","LIVE");
     if(!SecurityUtils.current().can(Permissions.EVALUATION_MANAGE)){
       long reviewerId=SecurityUtils.current().id();
@@ -415,10 +418,10 @@ public class EvaluationController {
   public ApiResponse<Long> periodAdjustment(@Valid @RequestBody PeriodAdjustmentRequest q){
     if("QUARTER".equals(q.period())){
       if(q.quarter()==null)throw new BusinessException(400,"请选择季度");
-      return quarterAdjustment(new QuarterAdjustmentRequest(q.employeeId(),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId()));
+      return quarterAdjustment(new QuarterAdjustmentRequest(q.employeeId(),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId(),q.categoryId()));
     }
     if(q.month()==null)throw new BusinessException(400,"请选择月份");
-    return adjustment(new AdjustmentRequest(q.employeeId(),q.month(),q.type(),q.points(),q.reason(),q.evidenceFileId()));
+    return adjustment(new AdjustmentRequest(q.employeeId(),q.month(),q.type(),q.points(),q.reason(),q.evidenceFileId(),q.categoryId()));
   }
 
   private List<Map<String,Object>> candidates(String period,YearMonth month,String quarter,Long classId,Long classPositionId,String keyword,String status){
@@ -520,9 +523,12 @@ public class EvaluationController {
   @PostMapping("/adjustments")
   @Transactional
   public ApiResponse<Long> adjustment(@Valid @RequestBody AdjustmentRequest q) {
-    permissions.require(Permissions.EVALUATION_MANAGE); ensureUnlocked(q.employeeId(),q.month());
-    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,created_by,source) values(?,?,'MONTH',?,?,?,?,?,?,'MANUAL')",q.employeeId(),q.month().atDay(1),q.month().toString(),q.type(),q.points(),q.reason(),q.evidenceFileId(),SecurityUtils.current().id());
-    Long id=db.queryForObject("select last_insert_id()",Long.class); service.refreshDraftIfPresent(q.employeeId(),q.month()); audit.log("CREATE_SCORE_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,q); return ApiResponse.ok(id);
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    requireAdjustmentEditable(q.employeeId(),q.month(),null);
+    BigDecimal registered=requireAdjustmentWithinCap(q.employeeId(),q.month(),null,q.type(),q.points(),q.categoryId());
+    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,category_id,created_by,source) values(?,?,'MONTH',?,?,?,?,?,?,?,'MANUAL')",q.employeeId(),q.month().atDay(1),q.month().toString(),q.type(),q.points(),q.reason(),q.evidenceFileId(),q.categoryId(),SecurityUtils.current().id());
+    Long id=db.queryForObject("select last_insert_id()",Long.class); service.refreshDraftIfPresent(q.employeeId(),q.month());
+    audit.log("CREATE_SCORE_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,Map.of("request",q,"registeredBefore",registered)); return ApiResponse.ok(id);
   }
 
   @PostMapping("/summaries/generate-month") public ApiResponse<Integer> generateMonth(@RequestParam YearMonth month){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.generateMonth(month));}
@@ -543,7 +549,7 @@ public class EvaluationController {
    */
   private Map<String,Object> quarterDetailView(long employeeId,String quarter){
     Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
-    boolean draftExists=quarterDraftExists(employeeId,quarter);
+    boolean draftExists=summaryDraftExists(employeeId,"QUARTER",quarter);
     if(snapshot==null){
       Map<String,Object> live=service.quarterDetail(employeeId,quarter);
       live.put("scoreSource","LIVE");live.put("draftExists",draftExists);
@@ -552,31 +558,66 @@ public class EvaluationController {
     Map<String,Object> detail=new LinkedHashMap<>(snapshot);
     detail.put("employeeId",employeeId);detail.put("locked",true);detail.put("period","QUARTER");detail.put("periodKey",quarter);
     detail.put("scoreSource","SNAPSHOT");detail.put("draftExists",draftExists);
-    if(draftExists)detail.put("notice",QUARTER_DRAFT_NOTICE);
+    if(draftExists)detail.put("notice",DRAFT_NOTICE);
+    return detail;
+  }
+
+  /**
+   * 月度明细口径与季度一致：已发布周期读 `score_summary.component_snapshot` 与汇总行的加分/扣分，
+   * 重开期间仍展示上次发布口径；草稿或从未发布过按实时计算，用 `scoreSource` 标记。
+   */
+  private Map<String,Object> monthlyDetailView(long employeeId,YearMonth month){
+    Map<String,Object> row=publishedSummaryRow(employeeId,"MONTH",month.toString(),"component_snapshot");
+    boolean draftExists=summaryDraftExists(employeeId,"MONTH",month.toString());
+    if(row==null){
+      Map<String,Object> live=service.monthlyDetail(employeeId,month);
+      live.put("scoreSource","LIVE");live.put("draftExists",draftExists);
+      return live;
+    }
+    Map<String,Object> detail=new LinkedHashMap<>();
+    detail.put("employeeId",employeeId);detail.put("month",month.toString());detail.put("period","MONTH");detail.put("periodKey",month.toString());
+    Map<String,Object> snapshot=parseSnapshot(row.get("snapshot"));
+    detail.put("schemeId",snapshot.get("schemeId"));detail.put("schemeVersion",snapshot.get("schemeVersion"));
+    detail.put("components",snapshot.getOrDefault("components",List.of()));
+    detail.put("bonus",row.get("bonus"));detail.put("deduction",row.get("deduction"));
+    detail.put("finalScore",row.get("final_score"));detail.put("missingItems",row.get("missing_items"));
+    detail.put("locked",true);detail.put("scoreSource","SNAPSHOT");detail.put("draftExists",draftExists);
+    if(draftExists)detail.put("notice",DRAFT_NOTICE);
     return detail;
   }
 
   /** 已发布后重开（或重新生成）会留下草稿版本：明细仍展示上次发布快照，提示语固定一句。 */
-  static final String QUARTER_DRAFT_NOTICE="当前存在草稿，以下为上次发布口径";
+  static final String DRAFT_NOTICE="当前存在草稿，以下为上次发布口径";
 
-  private boolean quarterDraftExists(long employeeId,String quarter){
-    Integer count=db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type='QUARTER' and period_key=? and status='DRAFT'",Integer.class,employeeId,quarter);
+  private boolean summaryDraftExists(long employeeId,String summaryType,String periodKey){
+    Integer count=db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type=? and period_key=? and status='DRAFT'",Integer.class,employeeId,summaryType,periodKey);
     return count!=null&&count>0;
   }
 
-  /** 已发布季度快照：无论是否重开，正式明细都取最近一次 PUBLISHED 版本的快照。 */
-  @SuppressWarnings("unchecked")
-  private Map<String,Object> publishedQuarterSnapshot(long employeeId,String quarter){
-    var rows=db.queryForList("select cast(s.quarter_snapshot as char) snapshot from score_summary s where s.employee_id=? and s.summary_type='QUARTER' and s.period_key=? and s.status='PUBLISHED' order by s.version desc limit 1",employeeId,quarter);
-    if(rows.isEmpty()||rows.get(0).get("snapshot")==null)return null;
-    try{return json.readValue(String.valueOf(rows.get(0).get("snapshot")),new TypeReference<LinkedHashMap<String,Object>>(){});}
-    catch(Exception ignored){return null;}
+  /** 最近一次已发布汇总（含快照、加分/扣分与缺项），月度与季度共用。 */
+  private Map<String,Object> publishedSummaryRow(long employeeId,String summaryType,String periodKey,String snapshotColumn){
+    var rows=db.queryForList("select cast("+snapshotColumn+" as char) snapshot,bonus,deduction,final_score,missing_items,scheme_id from score_summary where employee_id=? and summary_type=? and period_key=? and status='PUBLISHED' order by version desc limit 1",employeeId,summaryType,periodKey);
+    return rows.isEmpty()?null:rows.get(0);
   }
 
-  /** 已发布季度快照里的某个评分项（用于定性明细的正式口径）。 */
-  private Map<String,Object> publishedQuarterComponent(long employeeId,String quarter,String code){
-    Map<String,Object> snapshot=publishedQuarterSnapshot(employeeId,quarter);
-    if(snapshot==null||!(snapshot.get("components") instanceof List<?> components))return null;
+  private Map<String,Object> parseSnapshot(Object raw){
+    if(raw==null)return Map.of();
+    try{return json.readValue(String.valueOf(raw),new TypeReference<LinkedHashMap<String,Object>>(){});}
+    catch(Exception ignored){return Map.of();}
+  }
+
+  /** 已发布季度快照：无论是否重开，正式明细都取最近一次 PUBLISHED 版本的快照。 */
+  private Map<String,Object> publishedQuarterSnapshot(long employeeId,String quarter){
+    Map<String,Object> row=publishedSummaryRow(employeeId,"QUARTER",quarter,"quarter_snapshot");
+    return row==null?null:parseSnapshot(row.get("snapshot"));
+  }
+
+  /** 已发布汇总里的某个评分项（月度/季度共用，用于定性明细的正式口径）。 */
+  private Map<String,Object> publishedComponent(long employeeId,String summaryType,String periodKey,String snapshotColumn,String code){
+    Map<String,Object> row=publishedSummaryRow(employeeId,summaryType,periodKey,snapshotColumn);
+    if(row==null)return null;
+    Map<String,Object> snapshot=parseSnapshot(row.get("snapshot"));
+    if(!(snapshot.get("components") instanceof List<?> components))return null;
     for(Object raw:components)if(raw instanceof Map<?,?> component&&code.equals(Objects.toString(component.get("code"),"")))return castMap(component);
     return null;
   }
@@ -614,10 +655,48 @@ public class EvaluationController {
   @Transactional
   public ApiResponse<Long> quarterAdjustment(@Valid @RequestBody QuarterAdjustmentRequest q){
     permissions.require(Permissions.EVALUATION_MANAGE);permissions.requireEmployee(q.employeeId());
-    if(service.isQuarterLocked(q.employeeId(),q.quarter()))throw new BusinessException(409,"季度评价已发布，请由管理员重开后修改");
-    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,created_by,source) values(?,?, 'QUARTER',?,?,?,?,?,?,'MANUAL')",q.employeeId(),EvaluationService.quarterEnd(q.quarter()).atDay(1),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId(),SecurityUtils.current().id());
-    Long id=db.queryForObject("select last_insert_id()",Long.class);service.refreshQuarterIfPresent(q.employeeId(),q.quarter());audit.log("CREATE_QUARTER_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,q);return ApiResponse.ok(id);
+    requireAdjustmentEditable(q.employeeId(),null,q.quarter());
+    BigDecimal registered=requireAdjustmentWithinCap(q.employeeId(),null,q.quarter(),q.type(),q.points(),q.categoryId());
+    db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,evidence_file_id,category_id,created_by,source) values(?,?, 'QUARTER',?,?,?,?,?,?,?,'MANUAL')",q.employeeId(),EvaluationService.quarterEnd(q.quarter()).atDay(1),q.quarter(),q.type(),q.points(),q.reason(),q.evidenceFileId(),q.categoryId(),SecurityUtils.current().id());
+    Long id=db.queryForObject("select last_insert_id()",Long.class);service.refreshQuarterIfPresent(q.employeeId(),q.quarter());
+    audit.log("CREATE_QUARTER_ADJUSTMENT","SCORE_ADJUSTMENT",id,null,Map.of("request",q,"registeredBefore",registered));return ApiResponse.ok(id);
   }
+
+  /**
+   * 已发布周期不允许再登记加减分：避免“登记成功但已发布成绩不重算”的假象，统一引导到「修订与重开」。
+   */
+  private void requireAdjustmentEditable(long employeeId,YearMonth month,String quarter){
+    if(month!=null){
+      db.queryForMap("select id from employee where id=? for update",employeeId);
+      if(service.isLocked(employeeId,month)||revisions.pending(employeeId,month))throw new BusinessException(409,"月度结果已发布（或存在待处理修订），无法再登记加减分；如需变更请走「修订与重开」");
+      return;
+    }
+    if(service.isQuarterLocked(employeeId,quarter))throw new BusinessException(409,"季度结果已发布，无法再登记加减分；如需变更请走「修订与重开」");
+  }
+
+  /**
+   * 手工登记写入前校验：单类上限（传 categoryId 时）与本期同类合计上限，超限直接中文提示拒绝；
+   * 读分时仍保留 `min(上限)` 截断作为兜底。返回写入前已登记的合计，便于审计。
+   */
+  private BigDecimal requireAdjustmentWithinCap(long employeeId,YearMonth month,String quarter,String type,BigDecimal points,Long categoryId){
+    if(categoryId!=null){
+      var rows=db.queryForList("select name,max_points from evaluation_adjustment_category where id=?",categoryId);
+      if(rows.isEmpty())throw new BusinessException(400,"加减分类别不存在");
+      BigDecimal max=decimal(rows.get(0).get("max_points"));
+      if(max!=null&&points.compareTo(max)>0)throw new BusinessException(400,"本次 "+plain(points)+" 分超过类别「"+rows.get(0).get("name")+"」的单项上限 "+plain(max)+" 分");
+    }
+    Map<String,Object> scheme=quarter==null?service.schemeFor(employeeId,month):service.quarterSchemeFor(employeeId,quarter);
+    String capColumn=("BONUS".equals(type))?(quarter==null?"bonus_cap":"quarter_bonus_cap"):(quarter==null?"deduction_cap":"quarter_deduction_cap");
+    BigDecimal cap=decimal(scheme.get(capColumn));
+    String periodKey=quarter==null?month.toString():quarter;
+    BigDecimal registered=db.queryForObject("select coalesce(sum(points),0) from score_adjustment where employee_id=? and adjustment_type=? and period_type=? and period_key=?",BigDecimal.class,employeeId,type,quarter==null?"MONTH":"QUARTER",periodKey);
+    BigDecimal total=registered==null?points:registered.add(points);
+    if(cap!=null&&total.compareTo(cap)>0)throw new BusinessException(400,"本期"+(("BONUS".equals(type))?"加分":"扣分")+"合计不能超过上限 "+plain(cap)+" 分（已登记 "+plain(registered)+" 分，本次 "+plain(points)+" 分）；如需更高额度请先调整方案上限");
+    return registered==null?BigDecimal.ZERO:registered;
+  }
+
+  /** 分值统一按两位小数展示，避免 10.00 与 10 混用。 */
+  private static String plain(BigDecimal value){return value==null?"0":value.stripTrailingZeros().toPlainString();}
 
   @GetMapping("/summaries")
   public ApiResponse<List<Map<String,Object>>> summaries(@RequestParam Long employeeId) {

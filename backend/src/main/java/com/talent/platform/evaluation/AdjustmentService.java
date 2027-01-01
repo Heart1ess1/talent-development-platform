@@ -276,8 +276,8 @@ public class AdjustmentService {
     BigDecimal points=new BigDecimal(String.valueOf(claim.get("awarded_points")));
     if("MONTH".equals(periodType)){
       YearMonth month=YearMonth.parse(periodKey);
-      if(evaluation.isLocked(employee,month)||revisions.pending(employee,month))throw new BusinessException(409,"目标月份评价已发布，请先由管理员重开再评定");
-    }else if(evaluation.isQuarterLocked(employee,periodKey))throw new BusinessException(409,"目标季度评价已发布，请先由管理员重开再评定");
+      if(evaluation.isLocked(employee,month)||revisions.pending(employee,month))throw new BusinessException(409,"目标月份评价已发布，无法再登记加减分；如需变更请走「修订与重开」");
+    }else if(evaluation.isQuarterLocked(employee,periodKey))throw new BusinessException(409,"目标季度评价已发布，无法再登记加减分；如需变更请走「修订与重开」");
     String reason=task.get("title")+" · "+category.get("name")+"："+summarize(text(claim.get("content")));
     db.update("insert into score_adjustment(employee_id,period_month,period_type,period_key,adjustment_type,points,reason,source,category_id,task_id,claim_id,created_by) values(?,?,?,?,?,?,?,?,?,?,?,?)",
       employee,settleMonth(periodType,periodKey),periodType,periodKey,task.get("adjust_type"),points,reason,claim.get("source"),categoryId,taskId,claimId,operator==null?claim.get("reviewer_user_id"):operator);
