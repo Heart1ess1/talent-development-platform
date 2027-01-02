@@ -231,6 +231,14 @@ public class EvaluationAssignmentService {
   }
 
   public List<Map<String,Object>> list(YearMonth month,String component,String status,Long reviewerId,String keyword){
+    return list(month,component,status,reviewerId,keyword,false);
+  }
+
+  /**
+   * excludeClosed=true 用于「我的评分任务」：方案删除后任务已被级联置为 CLOSED，这类废任务不能再出现在导师待办里。
+   * 已发布成绩锁定的任务靠 decorate 的 locked 状态显示「已锁定」，不依赖库里的 CLOSED 状态。
+   */
+  public List<Map<String,Object>> list(YearMonth month,String component,String status,Long reviewerId,String keyword,boolean excludeClosed){
     StringBuilder sql=new StringBuilder("""
       select t.id,t.employee_id,t.period_month,t.component_type,t.scope_id,t.starts_at,t.schedule_mode,t.schedule_version,t.due_at,t.note,t.status task_status,
         e.employee_no,e.name employee_name,e.class_id,cls.label class_name,
@@ -243,6 +251,7 @@ public class EvaluationAssignmentService {
       where t.period_month=?
       """);
     List<Object> args=new ArrayList<>();args.add(month.atDay(1));
+    if(excludeClosed)sql.append(" and t.status<>'CLOSED'");
     if(component!=null&&!component.isBlank()){String code=component.toUpperCase(Locale.ROOT);requireComponent(code);sql.append(" and t.component_type=?");args.add(code);}
     if(reviewerId!=null){sql.append(" and exists(select 1 from evaluation_rating_reviewer rr where rr.task_id=t.id and rr.reviewer_user_id=? and rr.status='ACTIVE')");args.add(reviewerId);}
     if(keyword!=null&&!keyword.isBlank()){sql.append(" and (e.name like ? or e.employee_no like ? or b.name like ? or bu.name like ? or s.name like ?)");String q="%"+keyword.trim()+"%";args.addAll(List.of(q,q,q,q,q));}
@@ -258,6 +267,11 @@ public class EvaluationAssignmentService {
   public Map<String,Object> detail(Long taskId){return decorate(taskRow(taskId));}
 
   public List<Map<String,Object>> quarterList(String key,String component,String status,Long reviewerId,String keyword){
+    return quarterList(key,component,status,reviewerId,keyword,false);
+  }
+
+  /** excludeClosed=true 用于「我的评分任务」：已删除方案留下的季度任务不再出现在导师待办里。 */
+  public List<Map<String,Object>> quarterList(String key,String component,String status,Long reviewerId,String keyword,boolean excludeClosed){
     StringBuilder sql=new StringBuilder("""
       select t.id,t.employee_id,t.period_key,t.component_type,t.scope_id,t.due_at,t.status task_status,
         e.employee_no,e.name employee_name,e.class_id,cls.label class_name,
@@ -270,6 +284,7 @@ public class EvaluationAssignmentService {
       where t.period_key=?
       """);
     List<Object> args=new ArrayList<>();args.add(key);
+    if(excludeClosed)sql.append(" and t.status<>'CLOSED'");
     if(component!=null&&!component.isBlank()){String code=component.toUpperCase(Locale.ROOT);requireComponent(code);sql.append(" and t.component_type=?");args.add(code);}
     if(reviewerId!=null){sql.append(" and exists(select 1 from evaluation_quarter_rating_reviewer rr where rr.task_id=t.id and rr.reviewer_user_id=? and rr.status='ACTIVE')");args.add(reviewerId);}
     if(keyword!=null&&!keyword.isBlank()){sql.append(" and (e.name like ? or e.employee_no like ? or b.name like ? or bu.name like ? or s.name like ?)");String q="%"+keyword.trim()+"%";args.addAll(List.of(q,q,q,q,q));}

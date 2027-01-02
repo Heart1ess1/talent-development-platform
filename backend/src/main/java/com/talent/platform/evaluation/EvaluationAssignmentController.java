@@ -98,7 +98,7 @@ public class EvaluationAssignmentController {
   @GetMapping("/reviewers")
   public ApiResponse<List<Map<String,Object>>> reviewers(@RequestParam String component){permissions.require(Permissions.EVALUATION_MANAGE);return ApiResponse.ok(service.reviewerOptions(component));}
 
-  /** 我的评分任务：月度按 month、季度按 quarter，定性评价任务走同一入口。 */
+  /** 我的评分任务：月度按 month、季度按 quarter，定性评价任务走同一入口；已关闭（方案删除/作废）的任务不再下发。 */
   @GetMapping("/mine")
   public ApiResponse<List<Map<String,Object>>> mine(
     @RequestParam(required=false) YearMonth month,
@@ -108,10 +108,10 @@ public class EvaluationAssignmentController {
     permissions.require(Permissions.EVALUATION_SUBMIT);
     if("QUARTER".equals(period)){
       if(quarter==null)throw new com.talent.platform.common.BusinessException(400,"请选择季度");
-      return ApiResponse.ok(service.quarterList(quarter,component,status,SecurityUtils.current().id(),null));
+      return ApiResponse.ok(service.quarterList(quarter,component,status,SecurityUtils.current().id(),null,true));
     }
     if(month==null)throw new com.talent.platform.common.BusinessException(400,"请选择月份");
-    return ApiResponse.ok(service.list(month,component,status,SecurityUtils.current().id(),null));
+    return ApiResponse.ok(service.list(month,component,status,SecurityUtils.current().id(),null,true));
   }
 
   @PostMapping("/generate")

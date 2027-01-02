@@ -31,19 +31,20 @@ class EvaluationAssignmentControllerTest {
 
   @AfterEach void clearSecurityContext(){SecurityContextHolder.clearContext();}
 
+  /** 我的评分任务只认当前评分人，且排除已关闭（方案删除后失效）的任务。 */
   @Test void myTasksAreAlwaysScopedToTheCurrentReviewer() {
     YearMonth month=YearMonth.of(2026,8);
-    when(service.list(month,"MENTOR","PENDING",17L,null)).thenReturn(List.of());
+    when(service.list(month,"MENTOR","PENDING",17L,null,true)).thenReturn(List.of());
 
     assertEquals(0,controller.mine(month,null,"MONTH","PENDING","MENTOR").data().size());
-    verify(service).list(month,"MENTOR","PENDING",17L,null);
+    verify(service).list(month,"MENTOR","PENDING",17L,null,true);
   }
 
   @Test void myQuarterTasksUseTheQuarterList() {
-    when(service.quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null)).thenReturn(List.of());
+    when(service.quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null,true)).thenReturn(List.of());
 
     assertEquals(0,controller.mine(null,"2026-Q3","QUARTER","PENDING","QUALITATIVE").data().size());
-    verify(service).quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null);
+    verify(service).quarterList("2026-Q3","QUALITATIVE","PENDING",17L,null,true);
   }
 
   @Test void generateDelegatesMonthAndDeadline() {

@@ -44,6 +44,8 @@ class EvaluationSourceWeightTest {
     db = mock(JdbcTemplate.class);
     controller = new EvaluationController(db, mock(PermissionService.class), mock(AuditService.class),
         new EvaluationService(db, new ObjectMapper()), mock(EvaluationAssignmentService.class), new ObjectMapper());
+    // 生成方案前会先按「批次 + 期间 + 板块」清理已删除方案的残留（本桩没有删除方案，返回空即视为无残留）。
+    org.springframework.test.util.ReflectionTestUtils.setField(controller,"invalidation",new EvaluationSchemeInvalidationService(db));
     SecurityContextHolder.getContext().setAuthentication(
         new UsernamePasswordAuthenticationToken(new CurrentUser(9L, "admin", "管理员", "ADMIN", false), null, List.of()));
     when(db.queryForObject("select last_insert_id()", Long.class)).thenReturn(SCHEME);
