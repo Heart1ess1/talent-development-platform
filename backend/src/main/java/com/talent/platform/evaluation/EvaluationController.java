@@ -40,6 +40,7 @@ public class EvaluationController {
   @org.springframework.beans.factory.annotation.Autowired private QuarterlyPerformanceService quarterPerformance;
   @org.springframework.beans.factory.annotation.Autowired private QualitativeEvaluationService qualitative;
   @org.springframework.beans.factory.annotation.Autowired private PerformanceSettlementService settlement;
+  @org.springframework.beans.factory.annotation.Autowired private EvaluationReviewerBackfillService backfill;
   public record TemplateRequest(
     @NotBlank @Size(max=128) String name, @Size(max=500) String description,
     boolean examEnabled, @NotNull @DecimalMin("0") @Digits(integer=5,fraction=2) BigDecimal examWeight, @NotNull @DecimalMin(value="0", inclusive=false) @Digits(integer=5,fraction=2) BigDecimal examMaxScore,
@@ -397,6 +398,27 @@ public class EvaluationController {
     automation.afterSchemePublished(scheme);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);
     return ApiResponse.ok(null);
+  }
+
+  /**
+   * 补推缺失评分人：按方案配置的定性推送角色逐一核对现有任务，用员工当前档案补齐缺失的评分人。
+   * GET 是 dry-run 预览（只算不写库），POST 执行；只新增，不删除也不改动已有评分人与任务状态。
+   */
+  @GetMapping("/schemes/{id}/reviewer-backfill")
+  public ApiResponse<Map<String,Object>> previewReviewerBackfill(@PathVariable Long id){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    return ApiResponse.ok(backfill.preview(id));
+  }
+
+  @PostMapping("/schemes/{id}/reviewer-backfill")
+  @Transactional
+  public ApiResponse<Map<String,Object>> executeReviewerBackfill(@PathVariable Long id){
+    permissions.require(Permissions.EVALUATION_MANAGE);
+    Map<String,Object> result=backfill.execute(id);
+    // 审计只记汇总，不把逐任务名单塞进操作日志。
+    Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("tasks");
+    audit.log("BACKFILL_SCHEME_REVIEWERS","SCORE_SCHEME",id,null,summary);
+    return ApiResponse.ok(result);
   }
 
   @GetMapping("/monthly/detail")

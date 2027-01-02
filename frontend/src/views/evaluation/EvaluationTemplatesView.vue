@@ -5,7 +5,8 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,type Envelope} from '@/api'
 import {useAuthStore} from '@/stores/auth'
 import {componentDefinitions,emptyTemplate,monthText,quarterStartMonth,schemeStatus} from '@/evaluation/model'
-import {detailComponents,schemeDetailRows,templateDetailRows} from '@/evaluation/detail'
+import {detailComponents,schemeDetailRows,schemeQualitativeDetail,templateDetailRows} from '@/evaluation/detail'
+import {backfillHasChanges,backfillResultText,backfillRoleRows,reviewerBackfillRequest} from '@/evaluation/backfill'
 import {defaultDueAt,dueAtText,normalizeDueAt,periodOfRow,schemesOfPeriod,templatePayload,visibleTemplateFields} from '@/evaluation/template'
 import {componentBlockedByRole,qualitativeDimensionDefinitions,qualitativeValidationError} from '@/evaluation/qualitative'
 import {examOptionLabel,examSourceKind} from '@/evaluation/examSource'
@@ -49,6 +50,10 @@ async function onGenerateTemplateChange(id:number){
 /** 应用模板时的板块下拉：只列该批次下实际有在职员工的板块（模板本身不绑定板块）。 */
 const applyUnits=ref<any[]>([])
 const deadlineOpen=ref(false),deadlineSaving=ref(false),deadlineRow=ref<any>(null),deadlineAt=ref<string>('')
+const backfillOpen=ref(false),backfillLoading=ref(false),backfillRunning=ref(false),backfillRow=ref<any>(null),backfillPreview=ref<any>(null),backfillResult=ref<any>(null),backfillError=ref('')
+const backfillView=computed(()=>backfillResult.value||backfillPreview.value)
+const backfillRoles=computed(()=>backfillRoleRows(backfillView.value))
+const qualitativeDetail=computed(()=>detailKind.value==='SCHEME'?schemeQualitativeDetail(detailRecord.value):null)
 const activeDefinitions=componentDefinitions
 const weightTotal=computed(()=>Number(activeDefinitions.reduce((sum,item)=>sum+(editor[item.enabled]?Number(editor[item.weight]||0):0),0).toFixed(2)))
 const activeTemplates=computed(()=>templates.value.filter(x=>x.status==='ACTIVE'&&periodOf(x)===templatePeriod.value))
@@ -113,6 +118,22 @@ function openDeadline(row:any){deadlineRow.value=row;deadlineAt.value=normalizeD
 async function saveDeadline(){if(!deadlineRow.value)return;deadlineSaving.value=true;try{await api.put(`/evaluation/schemes/${deadlineRow.value.id}/deadline`,{dueAt:deadlineAt.value?deadlineAt.value:null});ElMessage.success('整场截止时间已更新，只影响之后新生成的评分任务');deadlineOpen.value=false;await load()}finally{deadlineSaving.value=false}}
 async function publishScheme(row:any){const quarter=row.period_type==='QUARTER'?`季度 ${row.effective_quarter||''} `:monthText(row.effective_month);await ElMessageBox.confirm(`发布后，“${row.batch_name}”从 ${quarter}起采用此${row.period_type==='QUARTER'?'季度':'月度'}规则；只替换同周期的生效方案。确认发布吗？`,'发布评分方案',{type:'warning'});await api.post(`/evaluation/schemes/${row.id}/publish`);ElMessage.success('方案已发布并开始按周期匹配');await load()}
 async function deleteScheme(row:any){await ElMessageBox.confirm('确认删除该方案？历史汇总快照不会被删除。','删除方案',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});await api.delete(`/evaluation/schemes/${row.id}`);ElMessage.success('方案已删除');await load()}
+/** 补推缺失评分人：先 GET 预览（不写库），确认后再 POST 执行。 */
+async function openBackfill(row:any){
+  backfillRow.value=row;backfillPreview.value=null;backfillResult.value=null;backfillError.value='';backfillOpen.value=true;backfillLoading.value=true
+  try{backfillPreview.value=(await api.get<any,Envelope<any>>(reviewerBackfillRequest(row.id,true).url)).data}
+  catch(error:any){backfillError.value=error?.response?.data?.message||'预览失败，请稍后重试'}
+  finally{backfillLoading.value=false}
+}
+async function executeBackfill(){
+  if(!backfillRow.value||!backfillHasChanges(backfillPreview.value))return
+  const preview=backfillPreview.value
+  await ElMessageBox.confirm(`将为「${backfillRow.value.name||'未命名方案'}」补推 ${preview.addedCount} 条评分人（涉及 ${preview.reviewerCount} 人）；已有评分人、已提交评分与任务状态都不会改变。确认执行吗？`,'补推缺失评分人',{type:'warning',confirmButtonText:'确认补推',cancelButtonText:'取消'})
+  backfillRunning.value=true
+  try{backfillResult.value=(await api.post<any,Envelope<any>>(reviewerBackfillRequest(backfillRow.value.id,false).url)).data;ElMessage.success(backfillResultText(backfillResult.value));await load()}
+  catch(error:any){ElMessage.error(error?.response?.data?.message||'补推失败，请稍后重试')}
+  finally{backfillRunning.value=false}
+}
 onMounted(load)
 </script>
 
@@ -160,7 +181,7 @@ onMounted(load)
 
         <SectionCard title="已发布与历史方案" description="已发布方案为只读快照；被新版本替代的方案保留为历史方案。">
           <el-table :data="publishedSchemes" empty-text="暂无已发布方案">
-            <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column label="方案名称" min-width="180"><template #default="s">{{s.row.name||'未命名方案'}}</template></el-table-column><el-table-column label="板块" min-width="110"><template #default="s">{{s.row.business_unit_name||'不限板块'}}</template></el-table-column><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" :label="schemeStatus(s.row.status)"/></template></el-table-column><el-table-column label="操作" width="170"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><el-button v-if="canManage" link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
+            <el-table-column prop="batch_name" label="培养批次" min-width="140"/><el-table-column label="方案名称" min-width="180"><template #default="s">{{s.row.name||'未命名方案'}}</template></el-table-column><el-table-column label="板块" min-width="110"><template #default="s">{{s.row.business_unit_name||'不限板块'}}</template></el-table-column><el-table-column prop="template_name" label="来源模板" min-width="150"><template #default="s">{{s.row.template_name||'历史手工方案'}}</template></el-table-column><el-table-column label="周期" width="90"><template #default="s"><el-tag :type="s.row.period_type==='QUARTER'?'warning':'info'" effect="plain">{{s.row.period_type==='QUARTER'?'季度':'月度'}}</el-tag></template></el-table-column><el-table-column label="生效周期" width="120"><template #default="s">{{s.row.period_type==='QUARTER'?(s.row.effective_quarter||'—'):monthText(s.row.effective_month)}}</template></el-table-column><el-table-column prop="version" label="版本" width="75"><template #default="s">V{{s.row.version}}</template></el-table-column><el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" :label="schemeStatus(s.row.status)"/></template></el-table-column><el-table-column label="操作" width="230"><template #default="s"><el-button link type="primary" @click="openDetail('SCHEME',s.row)">查看详情</el-button><el-button v-if="canManage&&s.row.status==='PUBLISHED'" link type="primary" @click="openBackfill(s.row)">补推缺失评分人</el-button><el-button v-if="canManage" link type="danger" @click="deleteScheme(s.row)">删除</el-button></template></el-table-column>
           </el-table>
         </SectionCard>
       </el-tab-pane>
@@ -231,6 +252,33 @@ onMounted(load)
       <template #footer><el-button @click="deadlineOpen=false">取消</el-button><el-button type="primary" :loading="deadlineSaving" @click="saveDeadline">保存</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="backfillOpen" title="补推缺失评分人" width="min(760px, 96vw)" :close-on-click-modal="false">
+      <el-alert title="按方案里配置的推送角色逐一核对：站长/区域经理取员工当前站点，技能导师取档案技能导师，技管导师取档案技管导师，培训管理员取当前带班班级；不做月份或季度在站校验。只新增缺失的评分人，不删除也不改动已有评分人、已提交评分与任务状态。" type="info" :closable="false" show-icon/>
+      <div v-if="backfillRow" class="evaluation-muted" style="margin-top:10px">{{backfillRow.batch_name||''}} · {{backfillRow.name||'未命名方案'}} · {{backfillRow.period_type==='QUARTER'?(backfillRow.effective_quarter||'—'):monthText(backfillRow.effective_month)}} · {{backfillRow.business_unit_name||'不限板块'}}</div>
+      <div v-loading="backfillLoading" style="min-height:60px">
+        <ErrorState v-if="backfillError" :message="backfillError" @retry="openBackfill(backfillRow)"/>
+        <template v-else-if="backfillView">
+          <el-alert v-if="backfillResult" :title="`已执行：${backfillResultText(backfillResult)}`" type="success" :closable="false" show-icon style="margin-top:12px"/>
+          <div class="detail-grid" style="margin-top:12px">
+            <div class="detail-item"><small>定性任务</small><strong>{{backfillView.taskCount}} 条</strong></div>
+            <div class="detail-item"><small>需补任务</small><strong>{{backfillView.missingTaskCount}} 条</strong></div>
+            <div class="detail-item"><small>{{backfillResult?'已新增':'将新增'}}</small><strong>{{backfillView.addedCount}} 条</strong></div>
+            <div class="detail-item"><small>涉及评分人</small><strong>{{backfillView.reviewerCount}} 人</strong></div>
+            <div class="detail-item"><small>跳过</small><strong>{{backfillView.skippedCount}} 条</strong></div>
+          </div>
+          <el-table :data="backfillRoles" size="small" empty-text="没有需要补推的角色" style="margin-top:12px">
+            <el-table-column prop="label" label="推送角色" width="110"/>
+            <el-table-column label="新增" width="90"><template #default="s">{{s.row.addedCount}} 条</template></el-table-column>
+            <el-table-column label="涉及人数" width="100"><template #default="s">{{s.row.reviewerCount}} 人</template></el-table-column>
+            <el-table-column label="跳过" width="90"><template #default="s">{{s.row.skippedCount}} 条</template></el-table-column>
+            <el-table-column label="本次新增评分人" min-width="220"><template #default="s">{{s.row.reviewerNames.join('、')||'—'}}</template></el-table-column>
+          </el-table>
+          <div v-if="!backfillHasChanges(backfillView)" class="evaluation-muted" style="margin-top:10px">没有缺失的评分人，无需补推。</div>
+        </template>
+      </div>
+      <template #footer><el-button @click="backfillOpen=false">关闭</el-button><el-button v-if="!backfillResult" type="primary" :loading="backfillRunning" :disabled="backfillLoading||!!backfillError||!backfillHasChanges(backfillPreview)" @click="executeBackfill">确认补推</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="detailOpen" :title="detailKind==='TEMPLATE'?'评价模板详情':'评分方案详情'" width="min(760px, 95vw)">
       <div class="detail-grid"><div v-for="item in detailRows" :key="item.label" class="detail-item"><small>{{item.label}}</small><strong>{{item.value}}</strong></div></div>
       <el-divider content-position="left">评分项与权重</el-divider>
@@ -243,6 +291,26 @@ onMounted(load)
       <template v-if="detailKind==='SCHEME'">
         <el-divider content-position="left">本场考试场次与任务成果</el-divider>
         <div class="evaluation-muted" style="line-height:1.9">任务：{{detailTaskWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)} ${x.weight}%`).join('；')||'未单独指定'}}<br/>考试：{{detailExamWeights.map((x:any)=>`${x.sourceName||('#'+x.sourceId)}${examSourceKind(x.sourceCode)==='LEGACY'?'（历史导入）':''} ${x.weight}%`).join('；')||'未单独指定'}}</div>
+        <template v-if="qualitativeDetail&&qualitativeDetail.enabled">
+          <el-divider content-position="left">定性评价设置</el-divider>
+          <div class="detail-grid">
+            <div class="detail-item"><small>定性评价权重</small><strong>{{qualitativeDetail.weight}}%</strong></div>
+            <div class="detail-item"><small>调整系数 k</small><strong>{{qualitativeDetail.adjustK??'—'}}</strong></div>
+            <div class="detail-item"><small>整场截止时间</small><strong>{{qualitativeDetail.dueAt}}</strong></div>
+          </div>
+          <el-alert v-if="qualitativeDetail.hint" :title="qualitativeDetail.hint" type="warning" :closable="false" show-icon style="margin-top:12px"/>
+          <template v-else>
+            <el-table :data="qualitativeDetail.dimensions" size="small" style="margin-top:12px">
+              <el-table-column prop="label" label="定性四维" min-width="140"/>
+              <el-table-column label="子权重" width="110"><template #default="s">{{s.row.weight}}%</template></el-table-column>
+            </el-table>
+            <div class="template-total" style="margin-top:8px"><span>四维子权重合计</span><strong :class="{bad:qualitativeDetail.dimensionTotal!==100}">{{qualitativeDetail.dimensionTotal}}%</strong></div>
+            <el-table :data="qualitativeDetail.roles" size="small" empty-text="未配置推送角色" style="margin-top:12px">
+              <el-table-column prop="label" label="推送角色" min-width="140"/>
+              <el-table-column label="画像标签" width="120"><template #default="s">{{s.row.tagEnabled?'可打标签':'仅打分'}}</template></el-table-column>
+            </el-table>
+          </template>
+        </template>
       </template>
       <el-alert v-if="detailKind==='SCHEME'" title="已发布方案为只读快照，不开放编辑；需要调整请复制模板并应用到新周期。" type="info" :closable="false" show-icon style="margin-top:16px"/>
       <template #footer><el-button type="primary" @click="detailOpen=false">关闭</el-button></template>
