@@ -35,6 +35,7 @@ public class EvaluationController {
   @org.springframework.beans.factory.annotation.Autowired private com.talent.platform.schedule.ScheduleService schedules;
   @org.springframework.beans.factory.annotation.Autowired private EvaluationRevisionService revisions;
   @org.springframework.beans.factory.annotation.Autowired private EvaluationAutomationService automation;
+  @org.springframework.beans.factory.annotation.Autowired private EvaluationSchemeInvalidationService invalidation;
   @org.springframework.beans.factory.annotation.Autowired private MonthlyPerformanceService performance;
   @org.springframework.beans.factory.annotation.Autowired private QuarterlyPerformanceService quarterPerformance;
   @org.springframework.beans.factory.annotation.Autowired private QualitativeEvaluationService qualitative;
@@ -203,6 +204,8 @@ public class EvaluationController {
     }
     validateDueAt(q.dueAt(),effectiveMonth);
     requireApplicableBusinessUnit(q.batchId(),q.businessUnitId(),periodType,effectiveMonth);
+    // 旧方案作废后重新应用：先清掉挂在已删除方案上的残留任务/评分人/未发布草稿，发布后才能按唯一键重新生成。
+    invalidation.purgeDeletedSchemeResidue(q.batchId(),periodType,effectiveMonth,q.businessUnitId(),SecurityUtils.current().id());
     Integer version=db.queryForObject("select coalesce(max(version),0)+1 from score_scheme where batch_id=?",Integer.class,q.batchId());
     db.update("insert into score_scheme(batch_id,name,business_unit_id,template_id,period_type,version,effective_month,effective_quarter,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,bonus_cap,quarter_bonus_cap,quarter_deduction_cap,deduction_cap,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,qualitative_adjust_k,due_at,created_by) select ?,?,?,id,period_type,?,?,?,exam_enabled,exam_weight,exam_max_score,task_enabled,task_weight,task_max_score,mentor_enabled,mentor_weight,mentor_max_score,station_enabled,station_weight,station_max_score,station_aggregation_mode,training_enabled,training_weight,training_max_score,defense_enabled,defense_weight,defense_max_score,defense_scope,quarter_month1_weight,quarter_month2_weight,quarter_month3_weight,case when period_type='QUARTER' then 0 else 10 end,case when period_type='QUARTER' then 10 else 0 end,case when period_type='QUARTER' then 10 else 0 end,case when period_type='QUARTER' then 0 else 10 end,dimension_version,skill_mentor_enabled,skill_mentor_weight,skill_mentor_max_score,tech_manager_enabled,tech_manager_weight,tech_manager_max_score,area_manager_enabled,area_manager_weight,area_manager_max_score,class_teacher_enabled,class_teacher_weight,class_teacher_max_score,qualitative_enabled,qualitative_weight,qualitative_max_score,1.00,?,? from evaluation_template where id=?",
       q.batchId(),schemeName(q.name()),q.businessUnitId(),version,effectiveMonth,quarterKey,q.dueAt(),SecurityUtils.current().id(),q.templateId());
@@ -253,7 +256,8 @@ public class EvaluationController {
     if(businessUnitId==null)return;
     var units=db.queryForList("select id,name from business_unit where id=?",businessUnitId);
     if(units.isEmpty())throw new BusinessException(400,"所选板块不存在");
-    Integer used=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and effective_month=? and business_unit_id=? and status<>'RETIRED'",Integer.class,batchId,periodType,effectiveMonth,businessUnitId);
+    // 已删除的方案不再占位：否则旧方案作废后同板块同期间永远无法重新应用（与方案列表 status<>'DELETED' 同口径）。
+    Integer used=db.queryForObject("select count(*) from score_scheme where batch_id=? and period_type=? and effective_month=? and business_unit_id=? and status not in ('RETIRED','DELETED')",Integer.class,batchId,periodType,effectiveMonth,businessUnitId);
     if(used!=null&&used>0)throw new BusinessException(409,"该批次在此期间的「"+units.get(0).get("name")+"」板块已经应用过方案，不能重复应用；不同板块可以各应用一次");
   }
 
@@ -357,22 +361,9 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> scheme=db.queryForMap("select * from score_scheme where id=? and status<>'DELETED'",id);
     if(!"DRAFT".equals(scheme.get("status")))throw new BusinessException(400,"只能修改草稿方案的截止时间；已发布方案请在评分任务详情里点「调整时限／个人补评分」单独延后");
-    validateDueAt(q.dueAt(),schemePeriodStart(scheme));
+    validateDueAt(q.dueAt(),EvaluationSchemeInvalidationService.periodStart(scheme));
     db.update("update score_scheme set due_at=? where id=?",q.dueAt(),id);
     audit.log("UPDATE_SCORE_SCHEME_DEADLINE","SCORE_SCHEME",id,scheme,q);return ApiResponse.ok(null);
-  }
-
-  /** 方案所属周期的第一天：月度取生效月首日，季度取该季度首月首日。 */
-  private java.time.LocalDate schemePeriodStart(Map<String,Object> scheme){
-    Object effective=scheme.get("effective_month");
-    java.time.LocalDate first;
-    if(effective instanceof java.time.LocalDate date)first=date;
-    else if(effective instanceof java.sql.Date date)first=date.toLocalDate();
-    else if(effective instanceof java.time.LocalDateTime time)first=time.toLocalDate();
-    else if(effective instanceof java.util.Date date)first=date.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
-    else first=java.time.LocalDate.parse(String.valueOf(effective).substring(0,10));
-    java.time.YearMonth month=java.time.YearMonth.from(first);
-    return "QUARTER".equals(String.valueOf(scheme.get("period_type")))?EvaluationService.quarterStart(scheme.get("effective_quarter")==null?quarterKey(month):String.valueOf(scheme.get("effective_quarter"))).atDay(1):month.atDay(1);
   }
 
   @DeleteMapping("/schemes/{id}")
@@ -381,7 +372,11 @@ public class EvaluationController {
     permissions.require(Permissions.EVALUATION_MANAGE);
     Map<String,Object> before=db.queryForMap("select * from score_scheme where id=? and status<>'DELETED'",id);
     if("DRAFT".equals(before.get("status")))db.update("delete from score_scheme where id=?",id);
-    else db.update("update score_scheme set status='DELETED' where id=?",id);
+    else{
+      db.update("update score_scheme set status='DELETED' where id=?",id);
+      // 软删必须级联失效：任务关闭、评分人移出、未发布草稿清理，导师端待办才不会继续显示废任务。
+      invalidation.invalidateDeletedScheme(before,SecurityUtils.current().id());
+    }
     audit.log("DELETE_SCORE_SCHEME","SCORE_SCHEME",id,before,null);return ApiResponse.ok(null);
   }
 
@@ -394,6 +389,8 @@ public class EvaluationController {
     requireEightDimensionScheme(scheme);
     // 只退役同板块的方案：不同板块各应用一次、互不影响；板块为空时按 null 安全比较，行为与改造前一致。
     db.update("update score_scheme set status='RETIRED' where batch_id=? and period_type=? and status='PUBLISHED' and business_unit_id <=> ?",scheme.get("batch_id"),periodType(scheme.get("period_type")),scheme.get("business_unit_id"));
+    // 发布前清一遍已删除方案的残留：残留任务占着唯一键，新方案就会生成不出评分任务。
+    invalidation.purgeDeletedSchemeResidue(((Number)scheme.get("batch_id")).longValue(),periodType(scheme.get("period_type")),EvaluationSchemeInvalidationService.periodStart(scheme),scheme.get("business_unit_id") instanceof Number unit?unit.longValue():null,SecurityUtils.current().id());
     db.update("update score_scheme set status='PUBLISHED',published_at=now(),published_by=? where id=?",SecurityUtils.current().id(),id);
     automation.afterSchemePublished(scheme);
     audit.log("PUBLISH_SCORE_SCHEME","SCORE_SCHEME",id,scheme,null);
