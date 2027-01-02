@@ -373,6 +373,8 @@ public class EvaluationController {
     Map<String,Object> before=db.queryForMap("select * from score_scheme where id=? and status<>'DELETED'",id);
     if("DRAFT".equals(before.get("status")))db.update("delete from score_scheme where id=?",id);
     else{
+      // 已有真实评分明细的方案不允许删除，避免把已提交成绩一起作废；没有明细才走级联失效。
+      invalidation.requireNoSubmittedDetails(before);
       db.update("update score_scheme set status='DELETED' where id=?",id);
       // 软删必须级联失效：任务关闭、评分人移出、未发布草稿清理，导师端待办才不会继续显示废任务。
       invalidation.invalidateDeletedScheme(before,SecurityUtils.current().id());

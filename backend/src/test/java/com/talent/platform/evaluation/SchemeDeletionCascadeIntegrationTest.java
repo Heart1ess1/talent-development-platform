@@ -168,35 +168,41 @@ class SchemeDeletionCascadeIntegrationTest {
     assertThat(myMonthTasks(month)).extracting(row->row.get("employee_id")).contains(employeeA,employeeB);
   }
 
-  /** (d) 清理只动占位/派生数据：已提交的打分明细、已发布快照与审计日志一律保留。 */
-  @Test void reapplyingSchemeKeepsSubmittedDetailsAndPublishedSnapshots(){
+  /** (d) 已有真实评分明细时删除被拦截，且数据零变化（方案、任务、评分人、草稿、明细、审计都不动）。 */
+  @Test void deletingSchemeWithSubmittedDetailsIsRejected(){
     long scheme=apply(monthTemplate,month,unitA,true);
-    // 旧方案已有人提交：一条人工评分明细 + 一条定性打分（定性按 task_id 关联，最容易被误删）。
+    // 一条人工评分明细 + 一条定性打分（定性按 task_id 关联，最容易被误删）。
     db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,scope_id,evaluator_user_id,score,comment,submitted_at) values(?,?,'TECH_MANAGER',0,?,88,'旧方案已提交',now())",employeeC,month.atDay(1),mentor);
     db.update("insert into evaluation_rating_task(employee_id,period_month,component_type,scope_id,status,created_by,updated_by) values(?,?,'QUALITATIVE',0,'ACTIVE',?,?)",employeeC,month.atDay(1),admin,admin);
     long qualitativeTask=db.queryForObject("select id from evaluation_rating_task where employee_id=? and period_month=? and component_type='QUALITATIVE'",Long.class,employeeC,month.atDay(1));
     db.update("insert into qualitative_review(task_type,task_id,reviewer_user_id,total_score,comment) values('MONTH',?,?,91,'旧方案定性提交')",qualitativeTask,mentor);
-    // 已发布成绩快照挂在被删方案上，必须原样保留。
-    db.update("insert into score_summary(employee_id,summary_type,period_key,version,scheme_id,status,published_at) values(?,'MONTH',?,1,?,'PUBLISHED',now())",employeeC,month.minusMonths(1).toString(),scheme);
 
-    controller.deleteScheme(scheme);
-    // 模拟上线前的生产残留：方案已删，任务与评分人却仍是 ACTIVE。
-    db.update("update evaluation_rating_task set status='ACTIVE' where employee_id=?",employeeC);
-    db.update("update evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id set r.status='ACTIVE',r.removed_at=null where t.employee_id=?",employeeC);
+    assertThatThrownBy(()->controller.deleteScheme(scheme))
+      .isInstanceOf(BusinessException.class).hasMessageContaining("评分明细").hasMessageContaining("不能删除");
 
-    long reapplied=apply(monthTemplate,month,unitA,false);
-    // 有提交明细的旧任务只关闭、不删行，明细逐条还在。
-    assertThat(db.queryForObject("select status from evaluation_rating_task where id=?",String.class,qualitativeTask)).isEqualTo("CLOSED");
-    assertThat(db.queryForObject("select count(*) from qualitative_review where task_type='MONTH' and task_id=?",Integer.class,qualitativeTask)).isEqualTo(1);
+    // 零变化：方案仍 PUBLISHED、任务与评分人仍 ACTIVE、草稿还在、明细原样、没有删除审计。
+    assertThat(db.queryForObject("select status from score_scheme where id=?",String.class,scheme)).isEqualTo("PUBLISHED");
+    assertThat(taskStatus(employeeC,month)).isEqualTo("ACTIVE");
+    assertThat(db.queryForObject("select r.status from evaluation_rating_reviewer r join evaluation_rating_task t on t.id=r.task_id where t.employee_id=? and t.component_type='TECH_MANAGER'",String.class,employeeC)).isEqualTo("ACTIVE");
+    assertThat(db.queryForObject("select count(*) from score_summary where employee_id=? and summary_type='MONTH' and period_key=? and status='DRAFT'",Integer.class,employeeC,month.toString())).isEqualTo(1);
     assertThat(db.queryForObject("select total_score from qualitative_review where task_type='MONTH' and task_id=?",BigDecimal.class,qualitativeTask)).isEqualByComparingTo("91");
     assertThat(db.queryForObject("select score from monthly_evaluation where employee_id=? and evaluator_type='TECH_MANAGER'",BigDecimal.class,employeeC)).isEqualByComparingTo("88");
-    assertThat(taskStatus(employeeC,month)).isEqualTo("CLOSED");
-    assertThat(db.queryForObject("select count(*) from score_summary where scheme_id=? and status='PUBLISHED'",Integer.class,scheme)).isEqualTo(1);
-    assertThat(db.queryForObject("select count(*) from operation_log where action='DELETE_SCORE_SCHEME' and target_id=?",Integer.class,scheme)).isEqualTo(1);
+    assertThat(db.queryForObject("select count(*) from operation_log where action='DELETE_SCORE_SCHEME' and target_id=?",Integer.class,scheme)).isZero();
+    // 导师端待办也还在。
+    login(mentor);
+    assertThat(myMonthTasks(month)).extracting(row->row.get("employee_id")).contains(employeeC);
+  }
 
-    // 同一批次里没有提交的同事照常清理并重新生成，证明清理范围只针对占位数据。
-    assertThat(db.queryForObject("select count(*) from evaluation_rating_task where employee_id=?",Integer.class,employeeA)).isZero();
-    controller.publishScheme(reapplied);
-    assertThat(taskStatus(employeeA,month)).isEqualTo("ACTIVE");
+  /** (e) 历史残留（方案已删但任务上带评分明细）重新应用时同样拦截，不静默把明细变成孤儿。 */
+  @Test void reapplyingSchemeOverResidueWithSubmittedDetailsIsRejected(){
+    long scheme=apply(monthTemplate,month,unitA,true);
+    db.update("insert into monthly_evaluation(employee_id,period_month,evaluator_type,scope_id,evaluator_user_id,score,comment,submitted_at) values(?,?,'TECH_MANAGER',0,?,77,'历史已提交',now())",employeeC,month.atDay(1),mentor);
+    // 模拟上线前的生产残留：方案被直接改成 DELETED，任务仍是 ACTIVE 且带着明细。
+    db.update("update score_scheme set status='DELETED' where id=?",scheme);
+
+    assertThatThrownBy(()->apply(monthTemplate,month,unitA,false))
+      .isInstanceOf(BusinessException.class).hasMessageContaining("评分明细").hasMessageContaining("不能直接重新应用");
+    assertThat(db.queryForObject("select score from monthly_evaluation where employee_id=? and evaluator_type='TECH_MANAGER'",BigDecimal.class,employeeC)).isEqualByComparingTo("77");
+    assertThat(taskStatus(employeeC,month)).isEqualTo("ACTIVE");
   }
 }
